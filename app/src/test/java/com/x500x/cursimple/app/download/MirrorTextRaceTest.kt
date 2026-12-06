@@ -3,6 +3,7 @@ package com.x500x.cursimple.app.download
 import kotlinx.coroutines.runBlocking
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.EventListener
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
@@ -59,6 +60,9 @@ class MirrorTextRaceTest {
         override fun isCanceled(): Boolean = cancelled
         override fun timeout(): Timeout = Timeout()
         override fun clone(): Call = FixtureCall(original, fastBad)
+        override fun addEventListener(eventListener: EventListener) {
+            // This fixture delivers responses through the callback without network events.
+        }
         override fun <T : Any> tag(type: kotlin.reflect.KClass<T>): T? = null
         override fun <T> tag(type: Class<out T>): T? = null
         override fun <T : Any> tag(type: kotlin.reflect.KClass<T>, computeIfAbsent: () -> T): T = computeIfAbsent()
