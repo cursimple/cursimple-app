@@ -517,6 +517,10 @@ class MirrorDownloader(
                         }
                     }
                     output.flush()
+                    // A connection closed early can look like a clean EOF; reject it so the mirror fails over.
+                    if (total > 0L && downloaded != total) {
+                        throw IOException("Incomplete download: $downloaded / $total bytes")
+                    }
                     // Publish final progress after the stream completes.
                     onProgress(downloaded, if (total > 0L) total else downloaded)
                 }

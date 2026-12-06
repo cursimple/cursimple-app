@@ -27,7 +27,8 @@ class WebLoginCredentialsTest {
     @Test
     fun scriptReportsThroughTheLoginBridge() {
         val script = webLoginAssistScript("cas.example.edu.cn", saved = null)
-        assertTrue(script.contains("window.${WebLoginAssist.BRIDGE_NAME}.onLoginSubmit("))
+        assertTrue(script.contains("window.${WebLoginAssist.BRIDGE_NAME}.postMessage("))
+        assertTrue(script.contains("op: \"submit\""))
     }
 
     @org.junit.Test
@@ -38,6 +39,8 @@ class WebLoginCredentialsTest {
         org.junit.Assert.assertTrue(off.contains("if (false && user"))
         org.junit.Assert.assertTrue(on.contains("if (true && user"))
         // The page must ask the host before pressing, so one sheet presses at most once.
-        org.junit.Assert.assertTrue(on.contains("claimAutoSubmit()"))
+        org.junit.Assert.assertTrue(on.contains("op: \"claimAutoSubmit\""))
+        // A press waits for the host's reply; the page never clicks on its own claim.
+        org.junit.Assert.assertTrue(on.contains("reply.allowed === true"))
     }
 }

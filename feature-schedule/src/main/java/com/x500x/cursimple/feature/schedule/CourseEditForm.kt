@@ -165,6 +165,8 @@ internal fun decodeWeekLocations(raw: String): Map<Int, String> {
 @Composable
 internal fun CourseEditFormFields(
     initial: CourseItem?,
+    copyFrom: CourseItem? = null,
+    copyMode: Boolean = false,
     existingCourses: List<CourseItem>,
     maxNodeCount: Int,
     maxWeekCount: Int,
@@ -182,31 +184,34 @@ internal fun CourseEditFormFields(
     termStartDate: LocalDate? = null,
     defaultDate: LocalDate? = null,
 ) {
+    val source = copyFrom ?: initial
     val reuse = rememberCourseReuseValues(existingCourses, initial)
-    var title by rememberSaveable(initial, sourceWeekNumber) {
-        mutableStateOf(sourceWeekNumber?.let { initial?.titleForWeek(it) } ?: initial?.title.orEmpty())
+    var title by rememberSaveable(initial, copyFrom, sourceWeekNumber) {
+        mutableStateOf(sourceWeekNumber?.let { source?.titleForWeek(it) } ?: source?.title.orEmpty())
     }
-    var teacher by rememberSaveable(initial, sourceWeekNumber) {
-        mutableStateOf(sourceWeekNumber?.let { initial?.teacherForWeek(it) } ?: initial?.teacher.orEmpty())
+    var teacher by rememberSaveable(initial, copyFrom, sourceWeekNumber) {
+        mutableStateOf(sourceWeekNumber?.let { source?.teacherForWeek(it) } ?: source?.teacher.orEmpty())
     }
-    var location by rememberSaveable(initial, sourceWeekNumber) {
-        mutableStateOf(sourceWeekNumber?.let { initial?.locationForWeek(it) } ?: initial?.location.orEmpty())
+    var location by rememberSaveable(initial, copyFrom, sourceWeekNumber) {
+        mutableStateOf(sourceWeekNumber?.let { source?.locationForWeek(it) } ?: source?.location.orEmpty())
     }
-    var selectedDays by rememberSaveable(initial) { mutableStateOf(listOfNotNull(initial?.time?.dayOfWeek)) }
+    var selectedDays by rememberSaveable(initial, copyFrom) { mutableStateOf(listOfNotNull(source?.time?.dayOfWeek)) }
     val periods = remember(slotTimes, maxNodeCount) { coursePeriodSlots(slotTimes, maxNodeCount) }
     var selectedStartNode by rememberSaveable(initial, periods) {
-        mutableIntStateOf(initial?.time?.startNode ?: periods.first().startNode)
+        mutableIntStateOf(source?.time?.startNode ?: periods.first().startNode)
     }
     var selectedEndNode by rememberSaveable(initial, periods) {
-        mutableIntStateOf(initial?.time?.endNode ?: if (slotTimes.isEmpty()) minOf(2, maxNodeCount) else periods.first().endNode)
+        mutableIntStateOf(source?.time?.endNode ?: if (slotTimes.isEmpty()) minOf(2, maxNodeCount) else periods.first().endNode)
     }
-    var byDate by rememberSaveable(initial) { mutableStateOf(false) }
+    var byDate by rememberSaveable(initial, copyFrom) { mutableStateOf(copyMode) }
     val appZone = LocalAppZone.current
     val today = remember(defaultDate, appZone) { defaultDate ?: appZone.today() }
-    var pickedDates by rememberSaveable(initial) { mutableStateOf(emptyList<LocalDate>()) }
-    val draftId = rememberSaveable(initial) { initial?.id ?: "manual-" + UUID.randomUUID().toString().take(12) }
+    var pickedDates by rememberSaveable(initial, copyFrom) { mutableStateOf(emptyList<LocalDate>()) }
+    var dateTimeOverrides by remember(initial) { mutableStateOf(emptyMap<Long, CourseTimeSlot>()) }
+    var selectedDatesForTime by remember(initial) { mutableStateOf(emptyList<LocalDate>()) }
+    val draftId = rememberSaveable(initial, copyFrom) { "manual-" + UUID.randomUUID().toString().take(12) }
     // Placeholders keep their own times; only real courses switch between periods and clock.
-    val initialClock = initial?.takeUnless { it.reminderOnly }?.typedClock()
+    val initialClock = source?.takeUnless { it.reminderOnly }?.typedClock()
     var byClock by rememberSaveable(initial) { mutableStateOf(initialClock != null) }
     var clockStart by rememberSaveable(initial) {
         mutableIntStateOf(initialClock?.first?.let { it.hour * 60 + it.minute } ?: DEFAULT_CLOCK_START)
@@ -216,31 +221,31 @@ internal fun CourseEditFormFields(
     }
     // Leave new-course weeks unset rather than assuming a misleading default range.
     var startWeekText by rememberSaveable(initial) {
-        mutableStateOf(initial?.weeks?.minOrNull()?.toString().orEmpty())
+        mutableStateOf(source?.weeks?.minOrNull()?.toString().orEmpty())
     }
     var endWeekText by rememberSaveable(initial) {
-        mutableStateOf(initial?.weeks?.maxOrNull()?.toString().orEmpty())
+        mutableStateOf(source?.weeks?.maxOrNull()?.toString().orEmpty())
     }
-    var parity by rememberSaveable(initial) { mutableStateOf(weekParityOf(initial?.weeks)) }
+    var parity by rememberSaveable(initial, copyFrom) { mutableStateOf(weekParityOf(source?.weeks)) }
     var customWeeksRaw by rememberSaveable(initial) {
-        mutableStateOf(encodeCustomWeeks(initial?.weeks.orEmpty()))
+        mutableStateOf(encodeCustomWeeks(source?.weeks.orEmpty()))
     }
     var pickingWeeks by rememberSaveable(initial) { mutableStateOf(false) }
     var category by rememberSaveable(initial, initialCategory) {
-        mutableStateOf(initial?.category ?: initialCategory)
+        mutableStateOf(source?.category ?: initialCategory)
     }
     LaunchedEffect(initialCategory) {
-        if (initial == null) {
+        if (initial == null && !copyMode) {
             category = initialCategory
         }
     }
-    var fillArgb by rememberSaveable(initial) { mutableStateOf(initial?.colorArgb ?: legacyColorArgb) }
-    var fillEndArgb by rememberSaveable(initial) { mutableStateOf(initial?.colorEndArgb) }
-    var borderArgb by rememberSaveable(initial) { mutableStateOf(initial?.borderArgb) }
+    var fillArgb by rememberSaveable(initial, copyFrom) { mutableStateOf(source?.colorArgb ?: legacyColorArgb) }
+    var fillEndArgb by rememberSaveable(initial, copyFrom) { mutableStateOf(source?.colorEndArgb) }
+    var borderArgb by rememberSaveable(initial, copyFrom) { mutableStateOf(source?.borderArgb) }
     // A new course named like an existing one starts with that course's look, until the user picks their own.
     var appearanceTouched by rememberSaveable(initial) { mutableStateOf(false) }
     LaunchedEffect(title) {
-        if (initial == null && !appearanceTouched) {
+        if (initial == null && !copyMode && !appearanceTouched) {
             val match = existingCourses.firstOrNull { it.title.trim() == title.trim() && title.isNotBlank() && !it.appearance().isDefault }
             if (match != null) {
                 fillArgb = match.colorArgb; fillEndArgb = match.colorEndArgb; borderArgb = match.borderArgb
@@ -249,15 +254,15 @@ internal fun CourseEditFormFields(
     }
     var pickingWeekTitles by rememberSaveable(initial) { mutableStateOf(false) }
     var weekTitlesRaw by rememberSaveable(initial) {
-        mutableStateOf(encodeWeekLocations(initial?.weekTitles.orEmpty()))
+        mutableStateOf(encodeWeekLocations(source?.weekTitles.orEmpty()))
     }
     var pickingWeekLocations by rememberSaveable(initial) { mutableStateOf(false) }
     var weekLocationsRaw by rememberSaveable(initial) {
-        mutableStateOf(encodeWeekLocations(initial?.weekLocations.orEmpty()))
+        mutableStateOf(encodeWeekLocations(source?.weekLocations.orEmpty()))
     }
     var pickingWeekTeachers by rememberSaveable(initial) { mutableStateOf(false) }
     var weekTeachersRaw by rememberSaveable(initial) {
-        mutableStateOf(encodeWeekLocations(initial?.weekTeachers.orEmpty()))
+        mutableStateOf(encodeWeekLocations(source?.weekTeachers.orEmpty()))
     }
 
     val titleTrimmed = title.trim()
@@ -271,7 +276,7 @@ internal fun CourseEditFormFields(
         startWeek in 1..maxWeekCount && endWeek in startWeek..maxWeekCount
     // Use expanded bounds for both week selection and decoding.
     val weekLimit = remember(maxWeekCount, initial) {
-        customWeekLimit(maxWeekCount, initial?.weeks)
+        customWeekLimit(maxWeekCount, source?.weeks)
     }
     val customWeeks = remember(customWeeksRaw, weekLimit) {
         decodeCustomWeeks(customWeeksRaw, weekLimit)
@@ -287,45 +292,67 @@ internal fun CourseEditFormFields(
     val nodesValid = if (byClock) {
         clockValid && endNode >= startNode
     } else {
-        val nodeLimit = maxOf(maxNodeCount, periods.maxOf { it.endNode }, initial?.time?.endNode ?: 1)
+        val nodeLimit = maxOf(maxNodeCount, periods.maxOf { it.endNode }, source?.time?.endNode ?: 1)
         startNode in 1..nodeLimit && endNode in startNode..nodeLimit
     }
     val weekLocationsMap = remember(weekLocationsRaw) { decodeWeekLocations(weekLocationsRaw) }
     val weekTeachersMap = remember(weekTeachersRaw) { decodeWeekLocations(weekTeachersRaw) }
     val weekTitlesMap = remember(weekTitlesRaw) { decodeWeekLocations(weekTitlesRaw) }
-    val drafts = if (titleTrimmed.isNotBlank() && nodesValid) weeksByDay.map { (courseDay, dayWeeks) ->
-        buildCourse(
-            id = initial?.id ?: "$draftId-$courseDay",
-            title = titleTrimmed,
-            teacher = teacher.trim(),
-            location = location.trim(),
-            dayOfWeek = courseDay,
-            startNode = startNode,
-            endNode = endNode,
-            weeks = dayWeeks,
-            category = category,
-            weekLocations = weekLocationsMap.selectedWeekValues(dayWeeks),
-            weekTeachers = weekTeachersMap.selectedWeekValues(dayWeeks),
-            weekTitles = weekTitlesMap.selectedWeekValues(dayWeeks),
-            existing = initial,
-            clock = if (byClock) clockStart to clockEnd else null,
-            appearance = ItemAppearance(fillArgb, fillEndArgb, borderArgb),
+    val defaultCourseTime = CourseTimeSlot(
+        dayOfWeek = selectedDays.firstOrNull() ?: 1,
+        startNode = startNode,
+        endNode = endNode,
+    )
+    val dateSplits = if (byDate) {
+        splitCourseDates(
+            dates = pickedDates,
+            dateTimes = dateTimeOverrides,
+            defaultTime = defaultCourseTime,
+            termStart = termStartDate,
+            maxWeekCount = maxWeekCount,
         )
+    } else {
+        emptyList()
+    }
+    val courseTimings = if (byDate) dateSplits else weeksByDay.map { (day, dayWeeks) ->
+        CourseDateSplit(day, defaultCourseTime.copy(dayOfWeek = day), dayWeeks)
+    }
+    val drafts = if (titleTrimmed.isNotBlank() && nodesValid) {
+        courseTimings.map { (day, time, dayWeeks) ->
+            val useClock = byClock && time.copy(dayOfWeek = defaultCourseTime.dayOfWeek) == defaultCourseTime
+            buildCourse(
+                id = initial?.id ?: "$draftId-$day-${time.startNode}-${time.endNode}",
+                title = titleTrimmed,
+                teacher = teacher.trim(),
+                location = location.trim(),
+                dayOfWeek = day,
+                startNode = time.startNode,
+                endNode = time.endNode,
+                weeks = dayWeeks,
+                category = category,
+                weekLocations = weekLocationsMap.selectedWeekValues(dayWeeks),
+                weekTeachers = weekTeachersMap.selectedWeekValues(dayWeeks),
+                weekTitles = weekTitlesMap.selectedWeekValues(dayWeeks),
+                existing = initial,
+                clock = if (useClock) clockStart to clockEnd else null,
+                appearance = ItemAppearance(fillArgb, fillEndArgb, borderArgb),
+            ).let { course -> if (copyFrom != null) course.copy(details = copyFrom.details) else course }
+        }
     } else emptyList()
     val currentOnDraftChange by rememberUpdatedState(onDraftChange)
     LaunchedEffect(drafts) { currentOnDraftChange(drafts) }
 
     val conflictWarning = remember(
-        existingCourses, weeksByDay, startNode, endNode, category, maxNodeCount, maxWeekCount,
+        existingCourses, courseTimings, category, maxNodeCount, maxWeekCount,
     ) {
         addCourseConflictWarning(
-            weeksByDay.flatMap { (courseDay, dayWeeks) ->
+            courseTimings.flatMap { timing ->
                 draftCourseConflicts(
                     existingCourses = existingCourses,
-                    dayOfWeek = courseDay,
-                    startNode = startNode,
-                    endNode = endNode,
-                    weeks = dayWeeks,
+                    dayOfWeek = timing.dayOfWeek,
+                    startNode = timing.time.startNode,
+                    endNode = timing.time.endNode,
+                    weeks = timing.weeks,
                     category = category,
                     maxNodeCount = maxNodeCount,
                     maxWeekCount = maxWeekCount,
@@ -380,7 +407,22 @@ internal fun CourseEditFormFields(
         }
 
         if (initial == null) {
-            CourseDateMode(byDate, { byDate = it }, pickedDates, today, termStartDate, maxWeekCount) { pickedDates = it }
+            CourseDateMode(
+                byDate = byDate,
+                onModeChange = { byDate = it },
+                dates = pickedDates,
+                defaultDate = today,
+                termStart = termStartDate,
+                maxWeekCount = maxWeekCount,
+                onDatesChange = { dates ->
+                    pickedDates = dates
+                    selectedDatesForTime = selectedDatesForTime.filter { it in dates }
+                },
+                dateTimes = dateTimeOverrides,
+                defaultTime = defaultCourseTime,
+                datesBeingEdited = selectedDatesForTime,
+                onSetSelectedDates = { selectedDatesForTime = it },
+            )
         }
         if (!byDate) CourseWeeksSection(
             parity = parity,
@@ -448,7 +490,19 @@ internal fun CourseEditFormFields(
                 })
             }
 
-            if (byClock) CourseClockFields(clockStart, clockEnd, onStartChange = { clockStart = it }, onEndChange = { clockEnd = it })
+            val dateTime = selectedDatesForTime.firstOrNull()?.let { dateTimeOverrides[it.toEpochDay()] ?: defaultCourseTime }
+            if (byDate && selectedDatesForTime.isNotEmpty() && dateTime != null) {
+                Text(
+                    text = stringResource(R.string.schedule_course_setting_selected_dates, selectedDatesForTime.size),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                CoursePeriodRangeFields(periods, dateTime.startNode, dateTime.endNode) { start, end ->
+                    dateTimeOverrides = dateTimeOverrides + selectedDatesForTime.associate { date ->
+                        date.toEpochDay() to CourseTimeSlot(date.dayOfWeek.value, start, end)
+                    }
+                }
+            } else if (byClock) CourseClockFields(clockStart, clockEnd, onStartChange = { clockStart = it }, onEndChange = { clockEnd = it })
             else CoursePeriodRangeFields(periods, selectedStartNode, selectedEndNode) { start, end ->
                 selectedStartNode = start
                 selectedEndNode = end
@@ -782,6 +836,7 @@ private fun WeekCourseValueDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
         modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth().testTag("course-week-values-dialog"),
+        fillBody = true,
         icon = { Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(22.dp)) },
         title = { Text(stringResource(titleRes)) },
         text = {
@@ -831,10 +886,13 @@ private fun WeekCourseValueDialog(
                         AppFilterChip(selected = selected.isNotEmpty() && selected == even, onClick = { select(even) },
                             label = { Text(stringResource(R.string.schedule_week_batch_even)) }, modifier = Modifier.testTag("week-pick-even"))
                     }
-                    if (selected.isNotEmpty()) {
-                        AppFilterChip(selected = false, onClick = { select(emptySet()) },
-                            label = { Text(stringResource(R.string.schedule_week_values_select_none)) }, modifier = Modifier.testTag("week-pick-none"))
-                    }
+                    AppFilterChip(
+                        selected = false,
+                        enabled = selected.isNotEmpty(),
+                        onClick = { select(emptySet()) },
+                        label = { Text(stringResource(R.string.schedule_week_values_select_none)) },
+                        modifier = Modifier.testTag("week-pick-none"),
+                    )
                 }
                 if (visible.isEmpty()) {
                     Text(

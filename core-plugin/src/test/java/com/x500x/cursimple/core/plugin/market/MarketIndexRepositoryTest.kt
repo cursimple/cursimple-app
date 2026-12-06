@@ -1,10 +1,19 @@
 package com.x500x.cursimple.core.plugin.market
 
 import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody
+import okio.Buffer
+import okio.BufferedSource
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Test
+import java.io.IOException
 
 class MarketIndexRepositoryTest {
     @Test
@@ -55,6 +64,23 @@ class MarketIndexRepositoryTest {
     }
 
     @Test
+    fun `oversized market index is refused instead of being read into memory`() = runBlocking {
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(object : ResponseBody() {
+                    override fun contentType(): MediaType? = null
+                    override fun contentLength() = -1L
+                    override fun source(): BufferedSource = Buffer().write(ByteArray(8 * 1024 * 1024 + 1))
+                }).build()
+        }.build()
+        val repository = MarketIndexRepository(client = client)
+
+        val error = runCatching { repository.fetch("https://example.test/index.json") }.exceptionOrNull()
+
+        assertTrue(error.toString(), error is IOException)
+    }
+
+    @Test
     fun `component market manifest decodes components`() = runBlocking {
         val repository = MarketIndexRepository(
             fetchText = {
@@ -82,5 +108,19 @@ class MarketIndexRepositoryTest {
         assertEquals("components", payload.indexId)
         assertEquals(1, payload.components.size)
         assertEquals("engine.chromium.android", payload.components.single().id)
+    }
+
+    @Test
+    fun `remote market resources reject local and non-https urls before fetching`() = runBlocking {
+        val repository = MarketIndexRepository(fetchText = { error("fetch should not run") })
+
+        listOf(
+            "file:///data/user/0/com.x500x.cursimple/plugin.zip",
+            "http://example.test/plugins.json",
+        ).forEach { url ->
+            assertThrows(IllegalArgumentException::class.java) {
+                runBlocking { repository.fetch(url) }
+            }
+        }
     }
 }

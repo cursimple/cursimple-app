@@ -60,7 +60,8 @@ internal class PluginPageController(
     /** One page call in, one response out. Unknown commands and malformed input are refused. */
     fun handle(id: String, method: String, args: String) {
         if (id.length > 32 || method.length > 64 || args.length > MAX_PAGE_REQUEST_CHARS) return
-        scope.launch {
+        // JavaScript bridge calls arrive off the UI thread. Keep the page and its login state on Main.
+        scope.launch(Dispatchers.Main.immediate) {
             try {
                 respond(id, true, dispatch(method, parseArgs(args)).toString())
             } catch (cancelled: CancellationException) {

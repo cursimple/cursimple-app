@@ -1,12 +1,13 @@
 package com.x500x.cursimple.feature.plugin.extension
 
 import com.x500x.cursimple.feature.plugin.hardenLocalAccess
+import com.x500x.cursimple.feature.plugin.installMainFrameMessageBridge
+import com.x500x.cursimple.feature.plugin.removeMainFrameMessageBridge
 import com.x500x.cursimple.feature.plugin.LegacySiteCompat
 
 import android.annotation.SuppressLint
 import android.content.Context
 import android.webkit.CookieManager
-import android.webkit.JavascriptInterface
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -17,6 +18,7 @@ import com.x500x.cursimple.core.plugin.manifest.PluginManifest
 import com.x500x.cursimple.core.plugin.manifest.PluginPermission
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -155,7 +157,14 @@ class ExtensionRuntime(
             val legacySiteCompat = if (!request.isolated && request.waitForRunUrl) {
                 LegacySiteCompat(appContext, request.allowedHosts, { request.userAgent.orEmpty() }).also { it.install(webView) }
             } else null
-            webView.addJavascriptInterface(ExtensionBridge(token, request, done, webView, nativeScope, nativeFetch, messages), BRIDGE_NAME)
+            if (request.isolated) {
+                // Only the isolated extension origin reaches the native bridge; remote pages get none.
+                val bridge = ExtensionBridge(token, request, done, webView, nativeScope, nativeFetch, messages)
+                val installed = webView.installMainFrameMessageBridge(BRIDGE_NAME, setOf(ISOLATED_ORIGIN)) { raw, _ ->
+                    bridge.handle(raw)
+                }
+                if (!installed) return@withContext ExtensionRunResult.Failed(messages.scriptError())
+            }
             webView.webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(view: WebView?, req: WebResourceRequest?): android.webkit.WebResourceResponse? =
                     req?.let { legacySiteCompat?.interceptDocument(it) }
@@ -170,7 +179,9 @@ class ExtensionRuntime(
                     if (!request.isolated && !ExtensionUrls.isAllowed(url.orEmpty(), request.allowedHosts)) return
                     if (!extensionEntryPageReached(request, url.orEmpty())) return
                     injected = true
-                    view.evaluateJavascript(buildExtensionScript(request, token, useBridge = true, messages = messages), null)
+                    view.evaluateJavascript(buildExtensionScript(request, token, useBridge = request.isolated, messages = messages), null)
+                    // Without a native bridge, remote pages publish their result on window; poll for it.
+                    if (!request.isolated) nativeScope.launch { pollPageResult(view, done, request, messages) }
                 }
 
                 override fun onReceivedError(view: WebView?, req: WebResourceRequest?, error: WebResourceError?) {
@@ -182,7 +193,7 @@ class ExtensionRuntime(
                     }
                 }
             }
-            if (request.isolated) webView.loadDataWithBaseURL("https://cursimple-extension.invalid/",
+            if (request.isolated) webView.loadDataWithBaseURL("$ISOLATED_ORIGIN/",
                 "<!doctype html><html><head></head><body></body></html>", "text/html", "UTF-8", null)
             else webView.loadUrl(request.url)
             withTimeoutOrNull(request.timeoutMs) { done.await() }
@@ -191,8 +202,25 @@ class ExtensionRuntime(
             nativeJob.cancel()
             runCatching {
                 webView.stopLoading()
-                webView.removeJavascriptInterface(BRIDGE_NAME)
+                webView.removeMainFrameMessageBridge(BRIDGE_NAME)
                 webView.destroy()
+            }
+        }
+    }
+
+    /** Poll a remote page's window result (no bridge on remote origins) until the run completes. */
+    private suspend fun pollPageResult(
+        view: WebView,
+        done: CompletableDeferred<ExtensionRunResult>,
+        request: ExtensionRunRequest,
+        messages: ExtensionRunMessages,
+    ) {
+        while (!done.isCompleted) {
+            delay(NON_ISOLATED_RESULT_POLL_MILLIS)
+            if (done.isCompleted) break
+            view.evaluateJavascript("window.__cursimpleExtensionResult || null") { raw ->
+                val result = parseLoginPollResult(raw, request.maxOutputBytes, messages) ?: return@evaluateJavascript
+                done.complete(result)
             }
         }
     }
@@ -207,9 +235,22 @@ class ExtensionRuntime(
         private val nativeFetch: suspend (ExtensionRunRequest, JsonObject) -> JsonObject,
         private val messages: ExtensionRunMessages,
     ) {
-        @JavascriptInterface
-        fun request(callToken: String?, id: String?, command: String?, payload: String?) {
-            if (callToken != token || id == null || id.length > 64 || payload == null || payload.length > 128 * 1024) return
+        /** The only entry point: the listener delivers each script message as JSON carrying the run token. */
+        fun handle(raw: String) {
+            val message = runCatching { extensionJson.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return
+            if (message.text("token") != token) return
+            when (message.text("op")) {
+                "request" -> nativeCall(message.text("id"), message.text("command"), message.text("payload"))
+                "complete" -> done.complete(parseExtensionPayload(message.text("payload"), request.maxOutputBytes, messages))
+                "fail" -> done.complete(ExtensionRunResult.Failed(message.text("payload")?.take(500)?.ifBlank { null } ?: messages.scriptError()))
+                "log" -> log(message.text("level"), message.text("message"))
+            }
+        }
+
+        private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
+
+        private fun nativeCall(id: String?, command: String?, payload: String?) {
+            if (id == null || id.length > 64 || payload == null || payload.length > 128 * 1024) return
             scope.launch {
                 val response = try {
                     check(request.isolated && request.mode == ExtensionRunMode.DeliverNotifications) { messages.bridge(BridgeError.UnsupportedMode) }
@@ -235,21 +276,7 @@ class ExtensionRuntime(
                     "window.__CurSimpleNativeReply && window.__CurSimpleNativeReply(${JsonPrimitive(id)},${componentUiJsonForScript(response.toString())});", null)
             }
         }
-        @JavascriptInterface
-        fun complete(callToken: String?, payload: String?) {
-            if (callToken != token) return
-            done.complete(parseExtensionPayload(payload, request.maxOutputBytes, messages))
-        }
-
-        @JavascriptInterface
-        fun fail(callToken: String?, message: String?) {
-            if (callToken != token) return
-            done.complete(ExtensionRunResult.Failed(message?.take(500)?.ifBlank { null } ?: messages.scriptError()))
-        }
-
-        @JavascriptInterface
-        fun log(callToken: String?, level: String?, message: String?) {
-            if (callToken != token) return
+        private fun log(level: String?, message: String?) {
             val fields = mapOf("pluginId" to request.pluginId, "message" to message?.take(1_000))
             when (level) {
                 "error" -> PluginLogger.error("extension.script.log", fields)
@@ -261,6 +288,8 @@ class ExtensionRuntime(
 
     companion object {
         internal const val BRIDGE_NAME = "CurSimpleExtension"
+        internal const val ISOLATED_ORIGIN = "https://cursimple-extension.invalid"
+        private const val NON_ISOLATED_RESULT_POLL_MILLIS = 250L
     }
 }
 
@@ -387,10 +416,11 @@ internal fun buildExtensionScript(
     return """
 (function () {
   var CONFIG = ${componentUiJsonForScript(config.toString())};
-  if (window.__cursimpleExtensionToken === CONFIG.token) return;
-  window.__cursimpleExtensionToken = CONFIG.token;
+  if (CONFIG.useBridge && window.__cursimpleExtensionToken === CONFIG.token) return;
+  if (CONFIG.useBridge) window.__cursimpleExtensionToken = CONFIG.token;
   window.__cursimpleExtensionResult = null;
-  var bridge = CONFIG.useBridge ? window.$BRIDGE_JS_NAME : null;
+  var bridge = CONFIG.useBridge && window.$BRIDGE_JS_NAME && typeof window.$BRIDGE_JS_NAME.postMessage === "function" ? window.$BRIDGE_JS_NAME : null;
+  function send(message) { message.token = CONFIG.token; bridge.postMessage(JSON.stringify(message)); }
   function say(key, value) { return String(CONFIG.messages[key]).replace("{0}", value === undefined ? "" : value); }
   var nativePending = new Map(), nativeSequence = 0;
   window.__CurSimpleNativeReply = function(id, response) {
@@ -398,13 +428,13 @@ internal fun buildExtensionScript(
     nativePending.delete(id); response.ok ? pending.resolve(response.value) : pending.reject(new Error(response.error));
   };
   function nativeRequest(command, payload) {
-    if (!CONFIG.isolated || !bridge || !bridge.request) return Promise.reject(new Error(say("transportUnavailable")));
+    if (!CONFIG.isolated || !bridge) return Promise.reject(new Error(say("transportUnavailable")));
     return new Promise(function(resolve,reject) { var id = String(++nativeSequence);
-      nativePending.set(id, {resolve:resolve,reject:reject}); bridge.request(CONFIG.token,id,command,JSON.stringify(payload)); });
+      nativePending.set(id, {resolve:resolve,reject:reject}); send({op:"request",id:id,command:command,payload:JSON.stringify(payload)}); });
   }
   function report(kind, payload) {
     if (bridge) {
-      if (kind === "ok") bridge.complete(CONFIG.token, payload); else bridge.fail(CONFIG.token, payload);
+      send({op: kind === "ok" ? "complete" : "fail", payload: payload});
     } else {
       window.__cursimpleExtensionResult = JSON.stringify({ kind: kind, payload: payload });
     }
@@ -422,7 +452,7 @@ internal fun buildExtensionScript(
     var text;
     try { text = Array.prototype.map.call(args, function (a) { return typeof a === "string" ? a : JSON.stringify(a); }).join(" "); }
     catch (_) { text = String(args[0]); }
-    if (bridge && bridge.log) bridge.log(CONFIG.token, level, String(text).slice(0, 1000));
+    if (bridge) send({op: "log", level: level, message: String(text).slice(0, 1000)});
     else if (window.console) console[level === "error" ? "error" : level === "warn" ? "warn" : "log"]("[extension]", text);
   }
   var state = CONFIG.state || {};

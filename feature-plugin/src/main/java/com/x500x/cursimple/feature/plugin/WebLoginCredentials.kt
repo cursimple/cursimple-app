@@ -6,8 +6,8 @@ import android.net.Uri
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
-import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import androidx.webkit.JavaScriptReplyProxy
 import com.x500x.cursimple.core.plugin.logging.PluginLogger
 import com.x500x.cursimple.core.plugin.school.SchoolPortalCatalog
 import java.security.KeyStore
@@ -18,7 +18,9 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
 /**
  * Remember credentials per owner and exact host with Keystore encryption, excluded from backups.
@@ -32,13 +34,16 @@ internal data class WebLoginCredential(
 
 internal class WebLoginCredentialStore(
     context: Context,
-    private val policy: WebLoginCredentialPolicy = WebLoginCredentialPolicy(
-        runCatching { SchoolPortalCatalog.load(context.applicationContext) }.getOrDefault(emptyList()),
-    ),
+    policyOverride: WebLoginCredentialPolicy? = null,
 ) {
 
+    private val appContext = context.applicationContext
+
+    /** Built on first use and shared process-wide, so the school catalog is parsed once, not per screen. */
+    private val policy: WebLoginCredentialPolicy by lazy { policyOverride ?: sharedPolicy(appContext) }
+
     private val prefs: SharedPreferences =
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     fun find(pluginId: String, host: String): WebLoginCredential? {
         val owners = policy.owners(pluginId, host)
@@ -206,6 +211,16 @@ internal class WebLoginCredentialStore(
         private const val GCM_IV_BYTES = 12
         private const val GCM_TAG_BITS = 128
         private val json = Json { ignoreUnknownKeys = true }
+
+        @Volatile
+        private var sharedPolicyInstance: WebLoginCredentialPolicy? = null
+
+        private fun sharedPolicy(context: Context): WebLoginCredentialPolicy =
+            sharedPolicyInstance ?: synchronized(this) {
+                sharedPolicyInstance ?: WebLoginCredentialPolicy(
+                    runCatching { SchoolPortalCatalog.load(context) }.getOrDefault(emptyList()),
+                ).also { sharedPolicyInstance = it }
+            }
     }
 }
 
@@ -227,8 +242,14 @@ internal class WebLoginAssist(
     @Volatile
     var autoSubmitOnce = false
 
-    fun install(webView: WebView) {
-        webView.addJavascriptInterface(Bridge(webView), BRIDGE_NAME)
+    /** Returns false when the WebView cannot scope the bridge to the allowlist; autofill stays off then. */
+    fun install(webView: WebView): Boolean =
+        webView.installMainFrameMessageBridge(BRIDGE_NAME, hostOriginRules(allowedHosts)) { message, reply ->
+            handleBridgeMessage(webView, message, reply)
+        }
+
+    fun uninstall(webView: WebView) {
+        webView.removeMainFrameMessageBridge(BRIDGE_NAME)
     }
 
     fun onPageFinished(webView: WebView, url: String?) {
@@ -238,45 +259,58 @@ internal class WebLoginAssist(
         webView.evaluateJavascript(webLoginAssistScript(host, saved, autoSubmit = autoSubmitOnce && saved != null), null)
     }
 
-    private inner class Bridge(private val webView: WebView) {
-        /** Clear other portal sessions while the user moves from username to password. */
-        @JavascriptInterface
-        fun onAccountInput(host: String?, username: String?) {
-            val reportedHost = normalizeHost(host.orEmpty())
-            val user = username.orEmpty().trim()
-            if (reportedHost.isBlank() || user.isBlank() || user.length > MAX_FIELD_CHARS) return
-            webView.post {
-                val currentHost = hostOf(webView.url) ?: return@post
-                if (currentHost != reportedHost || !isLoginPageAllowed(webView.url)) return@post
-                if (store.rememberAccount(pluginId, currentHost, user)) onAccountChanged(currentHost)
+    /**
+     * Messages arrive on the main thread from the top frame of allowlisted origins only.
+     * Every request is a JSON object with an `op` field; replies go back through [reply].
+     */
+    private fun handleBridgeMessage(webView: WebView, message: String, reply: JavaScriptReplyProxy) {
+        val payload = runCatching { Json.parseToJsonElement(message) as? JsonObject }.getOrNull() ?: return
+        fun field(key: String): String = (payload[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
+        when (field("op")) {
+            // Clear other portal sessions while the user moves from username to password.
+            "account" -> onAccountInput(webView, field("host"), field("username"))
+            "submit" -> onLoginSubmit(webView, field("host"), field("username"), field("password"))
+            // The page is about to press sign-in by itself; allowed only for the first such request.
+            "claimAutoSubmit" -> {
+                val allowed = isLoginPageAllowed(webView.url) && claimAutoSubmit()
+                val response = JsonObject(
+                    mapOf("op" to JsonPrimitive("claimAutoSubmit"), "allowed" to JsonPrimitive(allowed)),
+                )
+                runCatching { reply.postMessage(response.toString()) }
             }
         }
-        /** The page is about to press sign-in by itself; true only for the first such request. */
-        @JavascriptInterface
-        fun claimAutoSubmit(): Boolean {
-            if (!autoSubmitOnce) return false
-            autoSubmitOnce = false
-            return true
-        }
+    }
 
-        /** Accept credential reports only from the current allowlisted top-level host. */
-        @JavascriptInterface
-        fun onLoginSubmit(host: String?, username: String?, password: String?) {
-            val reportedHost = normalizeHost(host.orEmpty())
-            val user = username.orEmpty().trim().take(MAX_FIELD_CHARS)
-            val pass = password.orEmpty().take(MAX_FIELD_CHARS)
-            if (reportedHost.isBlank() || user.isBlank() || pass.isBlank()) return
-            webView.post {
-                val currentHost = hostOf(webView.url) ?: return@post
-                if (currentHost != reportedHost) return@post
-                if (!isLoginPageAllowed(webView.url)) return@post
-                if (store.rememberAccount(pluginId, currentHost, user)) onAccountChanged(currentHost)
-                if (store.isNeverSave(pluginId, currentHost)) return@post
-                val saved = store.find(pluginId, currentHost)
-                if (saved != null && saved.username == user && saved.password == pass) return@post
-                onCaptured(WebLoginCredential(host = currentHost, username = user, password = pass))
-            }
-        }
+    /** Clear other portal sessions while the user moves from username to password. */
+    private fun onAccountInput(webView: WebView, host: String, username: String) {
+        val reportedHost = normalizeHost(host)
+        val user = username.trim()
+        if (reportedHost.isBlank() || user.isBlank() || user.length > MAX_FIELD_CHARS) return
+        val currentHost = hostOf(webView.url) ?: return
+        if (currentHost != reportedHost || !isLoginPageAllowed(webView.url)) return
+        if (store.rememberAccount(pluginId, currentHost, user)) onAccountChanged(currentHost)
+    }
+
+    private fun claimAutoSubmit(): Boolean {
+        if (!autoSubmitOnce) return false
+        autoSubmitOnce = false
+        return true
+    }
+
+    /** Accept credential reports only from the current allowlisted top-level host. */
+    private fun onLoginSubmit(webView: WebView, host: String, username: String, password: String) {
+        val reportedHost = normalizeHost(host)
+        val user = username.trim().take(MAX_FIELD_CHARS)
+        val pass = password.take(MAX_FIELD_CHARS)
+        if (reportedHost.isBlank() || user.isBlank() || pass.isBlank()) return
+        val currentHost = hostOf(webView.url) ?: return
+        if (currentHost != reportedHost) return
+        if (!isLoginPageAllowed(webView.url)) return
+        if (store.rememberAccount(pluginId, currentHost, user)) onAccountChanged(currentHost)
+        if (store.isNeverSave(pluginId, currentHost)) return
+        val saved = store.find(pluginId, currentHost)
+        if (saved != null && saved.username == user && saved.password == pass) return
+        onCaptured(WebLoginCredential(host = currentHost, username = user, password = pass))
     }
 
     private fun isLoginPageAllowed(url: String?): Boolean =
@@ -394,9 +428,21 @@ internal fun webLoginAssistScript(host: String, saved: WebLoginCredential?, auto
                 var label = (b.value || b.textContent || "").trim();
                 if (b.type === "submit" || LOGIN_TEXT.test(label)) { target = b; }
               }
-              if (!target) { return; }
-              try { if (!window.${WebLoginAssist.BRIDGE_NAME}.claimAutoSubmit()) { return; } } catch (e) { return; }
-              target.click();
+              if (!target || !window.${WebLoginAssist.BRIDGE_NAME}) { return; }
+              // The host answers asynchronously; a press happens only on an explicit allow.
+              var settled = false;
+              window.${WebLoginAssist.BRIDGE_NAME}.onmessage = function (event) {
+                if (settled) { return; }
+                var reply = null;
+                try { reply = JSON.parse(event.data); } catch (e) { return; }
+                if (!reply || reply.op !== "claimAutoSubmit") { return; }
+                settled = true;
+                if (reply.allowed === true && target.isConnected) { target.click(); }
+              };
+              bridgeSend({ op: "claimAutoSubmit" });
+            }
+            function bridgeSend(payload) {
+              try { window.${WebLoginAssist.BRIDGE_NAME}.postMessage(JSON.stringify(payload)); } catch (e) {}
             }
             state.fill = function (value) { currentSaved = value; fillNow(); };
             // Typing another account must not submit the saved account's password.
@@ -413,7 +459,7 @@ internal fun webLoginAssistScript(host: String, saved: WebLoginCredential?, auto
               if (!pwd) { return; }
               var user = usernameField(pwd);
               if (event.target !== user || !user.value) { return; }
-              try { window.${WebLoginAssist.BRIDGE_NAME}.onAccountInput(location.hostname, user.value); } catch (e) {}
+              bridgeSend({ op: "account", host: location.hostname, username: user.value });
             }, true);
             function report(root) {
               var pwd = passwordField(root) || passwordField();
@@ -424,9 +470,7 @@ internal fun webLoginAssistScript(host: String, saved: WebLoginCredential?, auto
               var key = username + "\u0000" + pwd.value;
               if (key === state.lastReport) { return; }
               state.lastReport = key;
-              try {
-                window.${WebLoginAssist.BRIDGE_NAME}.onLoginSubmit(location.hostname, username, pwd.value);
-              } catch (e) {}
+              bridgeSend({ op: "submit", host: location.hostname, username: username, password: pwd.value });
             }
             var LOGIN_TEXT = /^\s*(登\s*录|登\s*入|login|log\s*in|sign\s*in|确\s*定|提\s*交)\s*$/i;
             document.addEventListener("submit", function (event) { report(event.target); }, true);

@@ -2,6 +2,7 @@ package com.x500x.cursimple.feature.schedule
 
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import com.x500x.cursimple.core.kernel.model.MemoDocumentRef
 import com.x500x.cursimple.core.kernel.model.MemoImageRef
 import org.junit.Assert.*
 import org.junit.Test
@@ -40,6 +41,33 @@ class MemoMediaEditingTest {
             assertNull(memoBackspaceAtStart(lines, 1))
             assertEquals(body, serializeMemoLines(lines))
         }
+    }
+    @Test fun `saved adjacent images have a writable gap without changing stored Markdown`() {
+        val second = MemoImageRef.markdown("b".repeat(64), "第二张图")
+        val body = "$image\n$second"
+        val editor = MemoBlockEditorState(body, clock = { 0L })
+        val secondIndex = editor.lines.indexOfLast { it.kind == MemoLineKind.Image }
+        val gap = editor.lines[secondIndex - 1]
+        assertTrue(gap.editorGap)
+        assertEquals(body, serializeMemoLines(editor.lines))
+        editor.onFocusChanged(gap.id, true)
+        editor.onFieldChange(gap.id, TextFieldValue("\u200B这里是第二张图的说明", TextRange(11)))
+        assertEquals("$image\n这里是第二张图的说明\n$second", editor.body)
+        editor.undo()
+        assertEquals(body, editor.body)
+        editor.redo()
+        assertEquals("$image\n这里是第二张图的说明\n$second", editor.body)
+    }
+
+    @Test fun `document inserts before an adjacent photo and keeps an editable place after it`() {
+        val doc = MemoDocumentRef("c".repeat(64), "课件.pdf").markdown()
+        val editor = MemoBlockEditorState("Intro\n$image", clock = { 0L })
+        val first = editor.lines.first().id
+        editor.onFocusChanged(first, true)
+        editor.insertBlock(doc)
+        assertEquals(listOf(MemoLineKind.Plain, MemoLineKind.Document, MemoLineKind.Plain, MemoLineKind.Image, MemoLineKind.Plain),
+            editor.lines.map { it.kind })
+        assertTrue(parseMemoBlocks(editor.body)[1] is MemoBlock.Document)
     }
     @Test fun `image-only notes remain content and render as images`() {
         assertTrue(MemoRichTextState(image).hasContent)

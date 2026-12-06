@@ -8,6 +8,11 @@ import android.graphics.Color
 import android.provider.MediaStore
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -15,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.assertTextEquals
@@ -26,6 +32,7 @@ import com.x500x.cursimple.core.data.memo.DataStoreMemoRepository
 import com.x500x.cursimple.core.kernel.model.MemoImageRef
 import com.x500x.cursimple.core.kernel.model.MemoNote
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -54,7 +61,7 @@ class MemoImageAndCopyUiQaTest {
     private val galleryIds = List(2) { (UUID.randomUUID().toString() + UUID.randomUUID().toString()).replace("-", "").take(64) }
     private val galleryNote = MemoNote(
         "qa-memo-gallery-${UUID.randomUUID()}", title = "QA Memo 双图",
-        body = galleryIds.mapIndexed { i, id -> MemoImageRef.markdown(id, "pic${i + 1}") }.joinToString("\n\n"),
+        body = galleryIds.mapIndexed { i, id -> MemoImageRef.markdown(id, "pic${i + 1}") }.joinToString("\n"),
     )
 
     private val setup = object : ExternalResource() {
@@ -126,6 +133,26 @@ class MemoImageAndCopyUiQaTest {
         compose.onNodeWithText(activity.getString(ScheduleR.string.memo_stat_todo)).performClick()
         compose.onNodeWithText(target.title).performScrollTo().performClick()
         compose.onNodeWithText(activity.getString(ScheduleR.string.memo_editor_view)).assertIsDisplayed()
+    }
+
+    @Test fun aTapBetweenAdjacentPhotosPlacesTheCaretBeforeTheSecondPhoto() {
+        assumeTrue(enabled())
+        openNote(galleryNote)
+        val activity = compose.activity
+        compose.onNodeWithContentDescription(activity.getString(ScheduleR.string.schedule_action_edit)).performClick()
+        val gap = compose.onNodeWithTag("memo-editor-gap-2")
+        gap.performScrollTo().performTouchInput { click() }
+        val caption = "第二张图的说明"
+        gap.performTextInput(caption)
+        ScreenshotCapture.save(ScreenshotCapture.take(), File(context.filesDir, "memo-qa/between-photos.png"))
+        val save = activity.getString(ScheduleR.string.schedule_action_save)
+        compose.onNodeWithText(save).performClick()
+        val confirmation = hasText(activity.getString(ScheduleR.string.memo_editor_save_confirm_title))
+        compose.onNode(hasText(save) and hasAnyAncestor(isDialog() and hasAnyDescendant(confirmation))).performClick()
+        val expectedBody = galleryNote.body.replaceFirst("\n", "\n$caption\n")
+        compose.waitUntil(5_000) {
+            runBlocking { DataStoreMemoRepository(context).notesFlow.first().any { it.id == galleryNote.id && it.body == expectedBody } }
+        }
     }
 
     @Test fun longPressingAnImageOffersShareSaveAndCopy() {

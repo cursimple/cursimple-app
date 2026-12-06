@@ -2,6 +2,7 @@ package com.x500x.cursimple.core.data.memo
 
 import com.x500x.cursimple.core.kernel.model.MemoNote
 import com.x500x.cursimple.core.kernel.model.MemoPriority
+import com.x500x.cursimple.core.kernel.model.MemoReminder
 import com.x500x.cursimple.core.kernel.model.parseChecklistLine
 
 data class MemoTodoEditDraft(
@@ -12,12 +13,15 @@ data class MemoTodoEditDraft(
     val dueAt: String?,
     val courseKey: String? = null,
     val courseTitle: String = "",
+    val reminders: List<MemoReminder> = emptyList(),
 ) {
     companion object {
         fun from(note: MemoNote, lineIndex: Int?): MemoTodoEditDraft? {
             val text = if (lineIndex == null) note.title else
                 note.body.lines().getOrNull(lineIndex)?.let(::parseChecklistLine)?.second ?: return null
-            return MemoTodoEditDraft(text, note.body, note.priority, note.pinned, note.dueAt, note.courseKey, note.courseTitle)
+            return MemoTodoEditDraft(
+                text, note.body, note.priority, note.pinned, note.dueAt, note.courseKey, note.courseTitle, note.reminders,
+            )
         }
     }
 }
@@ -56,6 +60,7 @@ internal fun editedMemoTodo(current: MemoNote, original: MemoNote, lineIndex: In
             priority = merge(current.priority, base.priority, draft.priority),
             pinned = merge(current.pinned, base.pinned, draft.pinned),
             dueAt = merge(current.dueAt, base.dueAt, draft.dueAt),
+            reminders = merge(current.reminders, base.reminders, draft.reminders),
             courseKey = course.first, courseTitle = course.second, updatedAt = nowMillis)
     } catch (_: EditConflict) { null }
 }

@@ -13,11 +13,8 @@ import com.x500x.cursimple.core.kernel.model.MemoNote
 import com.x500x.cursimple.feature.plugin.ui.AppOutlinedButton
 import com.x500x.cursimple.feature.plugin.ui.rememberAppHaptics
 import android.content.Context
-import android.graphics.BitmapFactory
-import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,6 +26,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -54,6 +53,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import com.x500x.cursimple.feature.plugin.ui.AppMotion
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Edit
@@ -72,10 +74,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.layout.onSizeChanged
@@ -87,14 +91,11 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.annotation.StringRes
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -170,6 +171,7 @@ import com.x500x.cursimple.core.kernel.model.teacherForWeek
 import com.x500x.cursimple.core.kernel.model.titleForWeek
 import com.x500x.cursimple.core.kernel.model.coursesMovedToWithOrigin
 import com.x500x.cursimple.core.kernel.model.visibleScheduleCourses
+import com.x500x.cursimple.core.data.InactiveCourseDisplayMode
 import com.x500x.cursimple.core.kernel.model.weekdayNameRes
 import com.x500x.cursimple.core.kernel.model.startLocalTime
 import com.x500x.cursimple.core.kernel.time.BeijingTime
@@ -185,9 +187,7 @@ import com.x500x.cursimple.core.reminder.model.ReminderRule
 import com.x500x.cursimple.core.reminder.model.ReminderScopeType
 import com.x500x.cursimple.feature.schedule.time.LocalAppZone
 import com.x500x.cursimple.feature.schedule.time.today
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.withContext
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.ZoneId
@@ -280,6 +280,15 @@ fun ScheduleRoute(
         onRestoreExamReminder = viewModel::restoreExamReminder,
         onRemoveReminderRule = viewModel::removeReminderRule,
         onRemoveManualCourse = viewModel::removeManualCourse,
+        onRemoveCourseOccurrence = { course, date ->
+            viewModel.removeCourseOccurrence(
+                course = course,
+                date = date,
+                termStart = overrideTermStart,
+                maxWeekCount = termWeekCount ?: DEFAULT_TERM_WEEK_COUNT,
+            )
+        },
+        onRestorePluginCourse = viewModel::restoreHiddenCourse,
         onAddManualCourse = viewModel::addManualCourse,
         onAddManualCourses = viewModel::addManualCourses,
         onSaveCourse = viewModel::updateManualCourse,
@@ -329,6 +338,7 @@ fun ScheduleRoute(
 /** Receives the end-of-course legend flags for the settled week page. */
 internal val LocalEndWarningLegendSink = androidx.compose.runtime.staticCompositionLocalOf<(Boolean, Boolean) -> Unit> { { _, _ -> } }
 internal val LocalScheduleEventReminder = androidx.compose.runtime.staticCompositionLocalOf { EventReminderPreferences() }
+private val LocalMinimumScheduleSlots = androidx.compose.runtime.staticCompositionLocalOf { 8 }
 
 @Composable
 fun ScheduleScreen(
@@ -338,6 +348,8 @@ fun ScheduleScreen(
     onRestoreExamReminder: (String) -> Unit,
     onRemoveReminderRule: (String) -> Unit,
     onRemoveManualCourse: (String) -> Unit,
+    onRemoveCourseOccurrence: (CourseItem, LocalDate) -> Unit = { _, _ -> },
+    onRestorePluginCourse: (String) -> Unit = {},
     onAddManualCourse: (CourseItem) -> Unit = {},
     onAddManualCourses: (List<CourseItem>) -> Unit = { courses -> courses.forEach(onAddManualCourse) },
     onSaveCourse: (CourseItem) -> Unit = {},
@@ -387,6 +399,15 @@ fun ScheduleScreen(
     onShowEventsChange: (Boolean) -> Unit = {},
 ) {
     var detailRequest by remember { mutableStateOf<CourseDetailRequest?>(null) }
+    var memoCompletion by remember { mutableStateOf<MemoCompletionRequest?>(null) }
+    memoCompletion?.let { request ->
+        MemoCompletionDialog(request.label, request.wasCompleted, onConfirm = {
+            memoCompletion = null
+            state.memos.firstOrNull { it.id == request.noteId }?.let(request::applyTo)?.let { memo ->
+                onSaveMemo(memo.copy(updatedAt = System.currentTimeMillis()))
+            }
+        }, onDismiss = { memoCompletion = null })
+    }
     val rowPreferences = LocalPluginTimetableRowPreferences.current
     val rowDefinitions = LocalPluginTimetableRowDefinitions.current
     val rowOwner = state.schedule?.let { it.sourcePluginId ?: it.legacyDisplayPluginId }
@@ -494,6 +515,7 @@ fun ScheduleScreen(
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
     var showBulkReminder by rememberSaveable { mutableStateOf(false) }
     var actionSheetRequest by remember { mutableStateOf<CourseActionRequest?>(null) }
+    var copyRequest by remember { mutableStateOf<CourseItem?>(null) }
     var quickAddRequest by remember { mutableStateOf<QuickAddPositionRequest?>(null) }
     var editRequest by remember { mutableStateOf<CourseItem?>(null) }
     var moveRequest by remember { mutableStateOf<CourseItem?>(null) }
@@ -502,6 +524,9 @@ fun ScheduleScreen(
 
     val allVisibleCourses = remember(state.schedule, state.manualCourses) {
         state.schedule.allCoursesWith(state.manualCourses).visibleScheduleCourses()
+    }
+    val allVisibleCoursesById = remember(allVisibleCourses) {
+        allVisibleCourses.distinctBy { it.id }.associateBy { it.id }
     }
     val weekPreview = remember(allVisibleCourses, overrideTermStart) {
         if (overrideTermStart == null) courseWeekPreview(allVisibleCourses) else null
@@ -517,11 +542,10 @@ fun ScheduleScreen(
     }
     // Show today's overview only for today's day view.
     var todaySheetOpen by rememberSaveable { mutableStateOf(false) }
-    val todayCardVisible = state.initialized && scheduleDisplay.todayOverviewEnabled &&
-        viewMode == ScheduleViewMode.Day && dayOffset == 0
+    val todayCardVisible = scheduleDisplay.todayOverviewEnabled && dayOffset == 0
     val sheetVisible = todaySheetOpen && scheduleDisplay.todayOverviewEnabled
     val closeTodaySheet = { todaySheetOpen = false }
-    val overviewActive = todayCardVisible || sheetVisible
+    val overviewActive = (state.initialized && todayCardVisible && viewMode == ScheduleViewMode.Day) || sheetVisible
     val now by remember(zone, overviewActive) {
         kotlinx.coroutines.flow.flow {
             do {
@@ -532,6 +556,7 @@ fun ScheduleScreen(
             } while (true)
         }
     }.collectAsStateWithLifecycle(initialValue = BeijingTime.nowDateTimeIn(zone))
+    // Create the snapshot only where the overview is rendered, including the tablet side pane.
     val todayOverview = remember(
         allVisibleCourses,
         weekPreview,
@@ -542,22 +567,24 @@ fun ScheduleScreen(
         now,
         zone,
     ) {
-        buildTodayOverview(
-            now = now,
-            courses = if (weekPreview == null) allVisibleCourses
-                else activeCoursesForWeek(allVisibleCourses, weekPreview.firstCourseWeek),
-            timingProfile = state.timingProfile,
-            termStartDate = overrideTermStart,
-            overrides = temporaryScheduleOverrides,
-            holidayCalendar = holidayCalendar,
-        )
+        lazy(LazyThreadSafetyMode.NONE) {
+            buildTodayOverview(
+                now = now,
+                courses = if (weekPreview == null) allVisibleCourses
+                    else activeCoursesForWeek(allVisibleCourses, weekPreview.firstCourseWeek),
+                timingProfile = state.timingProfile,
+                termStartDate = overrideTermStart,
+                overrides = temporaryScheduleOverrides,
+                holidayCalendar = holidayCalendar,
+            )
+        }
     }
     if (sheetVisible) {
         TodayOverviewSheet(
-            state = todayOverview, display = scheduleDisplay, onDismiss = closeTodaySheet,
+            state = todayOverview.value, display = scheduleDisplay, onDismiss = closeTodaySheet,
             onOpenCourse = { course ->
                 closeTodaySheet()
-                detailRequest = CourseDetailRequest(listOf(course), todayOverview.date)
+                detailRequest = CourseDetailRequest(listOf(course), todayOverview.value.date)
             },
         )
     }
@@ -602,7 +629,7 @@ fun ScheduleScreen(
                     if (multiSelectMode) {
                         selectedIds = selectedIds + id
                     } else {
-                        val target = allVisibleCourses.firstOrNull { it.id == id }
+                        val target = allVisibleCoursesById[id]
                         if (target == null) {
                             multiSelectMode = true
                             selectedIds = selectedIds + id
@@ -613,7 +640,7 @@ fun ScheduleScreen(
                                 displayedDate,
                                 siblings = siblings
                                     .takeIf { list -> list.size > 1 && list.any { it.id == id } }
-                                    ?.mapNotNull { sib -> allVisibleCourses.firstOrNull { it.id == sib.id } }
+                                    ?.mapNotNull { sib -> allVisibleCoursesById[sib.id] }
                                     .orEmpty(),
                             )
                         }
@@ -673,6 +700,7 @@ fun ScheduleScreen(
                             scheduleTextStyle = scheduleTextStyle,
                             scheduleCardStyle = scheduleCardStyle,
                             scheduleBackground = scheduleBackground,
+                            backgroundPlaybackActive = viewMode == ScheduleViewMode.Week,
                             scheduleDisplay = scheduleDisplay,
                             customColorsAdaptToTheme = customColorsAdaptToTheme,
                             temporaryScheduleOverrides = temporaryScheduleOverrides,
@@ -709,20 +737,32 @@ fun ScheduleScreen(
                                 modifier = Modifier
                                     .width(minOf(this@BoxWithConstraints.maxWidth * 0.36f, 360.dp).coerceAtLeast(280.dp))
                                     .fillMaxHeight(),
-                                todayOverview = todayOverview,
+                                todayOverview = todayOverview.value,
                                 scheduleDisplay = scheduleDisplay,
                                 memos = state.memos,
                                 onOpenCourse = { course ->
-                                    detailRequest = CourseDetailRequest(listOf(course), todayOverview.date)
+                                    detailRequest = CourseDetailRequest(listOf(course), todayOverview.value.date)
                                 },
                                 onOpenTodaySheet = { todaySheetOpen = true },
-                                onToggleMemo = { memo ->
-                                    onSaveMemo(memo.copy(completed = !memo.completed, updatedAt = System.currentTimeMillis()))
-                                },
+                                onToggleMemo = { memo -> memoCompletion = MemoCompletionRequest.from(memo) },
                             )
                         }
                     } else {
-                        when (viewMode) {
+                        // Week and Day slide along the same axis instead of snapping; reduced motion swaps instantly.
+                        val motionOn = AppMotion.isMotionEnabled(LocalContext.current)
+                        AnimatedContent(
+                            targetState = viewMode,
+                            modifier = Modifier.fillMaxSize(),
+                            transitionSpec = {
+                                if (motionOn) {
+                                    AppMotion.sharedAxisX(forward = targetState == ScheduleViewMode.Day)
+                                } else {
+                                    (EnterTransition.None togetherWith ExitTransition.None)
+                                }
+                            },
+                            label = "schedule_view_mode",
+                        ) { mode ->
+                        when (mode) {
                             ScheduleViewMode.Week -> weeklySectionContent(Modifier.fillMaxSize())
 
                             ScheduleViewMode.Day -> Column(Modifier.fillMaxSize()) {
@@ -732,7 +772,7 @@ fun ScheduleScreen(
                                     exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.shrinkVertically(),
                                 ) {
                                     TodayOverviewCard(
-                                        state = todayOverview,
+                                        state = todayOverview.value,
                                         display = scheduleDisplay,
                                         onClick = { todaySheetOpen = true },
                                         modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 8.dp),
@@ -775,6 +815,7 @@ fun ScheduleScreen(
                                     onEventLongClick = { event, _ -> eventAction = event },
                                 )
                             }
+                        }
                         }
                     }
                 }
@@ -875,7 +916,7 @@ fun ScheduleScreen(
                     )
                 },
                 onRestorePluginCourse = { c ->
-                    onRemoveManualCourse(c.id)
+                    onRestorePluginCourse(c.id)
                     detailRequest = null
                 },
                 onTemporaryCancel = { c ->
@@ -919,6 +960,19 @@ fun ScheduleScreen(
                     detailRequest = remaining.takeIf { it.isNotEmpty() }?.let {
                         request.copy(courses = it)
                     }
+                },
+                onDeleteCurrent = { c ->
+                    onRemoveCourseOccurrence(c, request.targetDate)
+                    detailRequest = null
+                },
+                canDeleteCurrent = { c ->
+                    detailCourseWeekNumber(
+                        targetDate = request.targetDate,
+                        course = c,
+                        termStart = overrideTermStart,
+                        overrides = temporaryScheduleOverrides,
+                        holidays = holidayCalendar,
+                    )?.let(c::isActiveInWeek) == true
                 },
                 scheduleCardStyle = scheduleCardStyle,
                 onSetCustomCourseColor = onSetCustomCourseColor,
@@ -968,6 +1022,10 @@ fun ScheduleScreen(
                     actionSheetRequest = null
                     moveRequest = course
                 },
+                onCopy = {
+                    actionSheetRequest = null
+                    copyRequest = course
+                },
                 onSetReminder = {
                     actionSheetRequest = null
                     alarmPermissionGate.require(context) { pendingReminderCourse = course }
@@ -981,9 +1039,23 @@ fun ScheduleScreen(
                     actionSheetRequest = null
                     onRemoveManualCourse(course.id)
                 },
+                onDeleteCurrent = {
+                    actionSheetRequest = null
+                    request.date?.let { onRemoveCourseOccurrence(course, it) }
+                },
+                canDeleteCurrent = request.date?.let { date ->
+                    val isCurrentOccurrence = detailCourseWeekNumber(
+                        targetDate = date,
+                        course = course,
+                        termStart = overrideTermStart,
+                        overrides = temporaryScheduleOverrides,
+                        holidays = holidayCalendar,
+                    )?.let(course::isActiveInWeek) == true
+                    isCurrentOccurrence
+                } ?: false,
                 onRestorePlugin = {
                     actionSheetRequest = null
-                    onRemoveManualCourse(course.id)
+                    onRestorePluginCourse(course.id)
                 },
             )
         }
@@ -1014,6 +1086,23 @@ fun ScheduleScreen(
                     onSaveEvent(addedEvent)
                     quickAddRequest = null
                 },
+            )
+        }
+
+        copyRequest?.let { source ->
+            AddCourseDialog(
+                onDismiss = { copyRequest = null },
+                onConfirm = {},
+                onConfirmBatch = { courses ->
+                    onAddManualCourses(courses)
+                    copyRequest = null
+                },
+                copyFrom = source,
+                existingCourses = allVisibleCourses,
+                maxNodeCount = maxNodeCount,
+                maxWeekCount = editableMaxWeek,
+                slotTimes = state.timingProfile?.slotTimes.orEmpty(),
+                termStartDate = overrideTermStart,
             )
         }
 
@@ -1108,16 +1197,19 @@ fun ScheduleAppearancePreview(
     /** Limit preview to the first periods when space is constrained. */
     maxSlots: Int = Int.MAX_VALUE,
     maxHeight: Dp = Dp.Unspecified,
+    viewMode: ScheduleViewMode = ScheduleViewMode.Week,
+    viewportHeight: Dp = PREVIEW_PAGE_HEIGHT,
+    exampleCourses: List<CourseItem>? = null,
 ) {
     // The scaled page is tall enough for every sample period; maxSlots only matters for callers that ask for fewer.
     val slotCount = maxSlots.coerceIn(1, PREVIEW_SLOT_TIMES.size)
     val zone = com.x500x.cursimple.feature.schedule.time.LocalAppZone.current
     // Week 1 is the current week, so the preview shows today highlighted just like the real page.
-    val termStart = remember(zone) {
-        val today = zone.today()
-        today.minusDays((today.dayOfWeek.value - 1).toLong())
-    }
-    val state = remember(termStart, slotCount) {
+    val today = zone.today()
+    val termStart = today.minusDays((today.dayOfWeek.value - 1).toLong())
+    val eventTitle = stringResource(R.string.schedule_preview_event_title)
+    val state = remember(today, termStart, slotCount, viewMode, eventTitle, exampleCourses) {
+        val courses = exampleCourses ?: appearancePreviewCourses(slotCount)
         ScheduleUiState(
             initialized = true,
             timingProfile = TermTimingProfile(
@@ -1126,11 +1218,22 @@ fun ScheduleAppearancePreview(
                     ClassSlotTime(index + 1, index + 1, start, end)
                 },
             ),
-            manualCourses = appearancePreviewCourses(slotCount),
+            manualCourses = if (viewMode == ScheduleViewMode.Day) {
+                courses.firstOrNull { it.time.dayOfWeek == DayOfWeek.MONDAY.value }
+                    ?.let { listOf(it.copy(time = it.time.copy(dayOfWeek = today.dayOfWeek.value))) }
+                    .orEmpty()
+            } else {
+                courses
+            },
+            events = if (viewMode == ScheduleViewMode.Day) {
+                listOf(ScheduleEvent("preview-event", eventTitle, today.toString(), "13:00", "13:45"))
+            } else {
+                emptyList()
+            },
         )
     }
     // A phone-sized page scaled down to fit: the same fitting, lanes and text rules as the real page, just smaller.
-    val boxHeight = if (maxHeight.isSpecified) maxHeight else PREVIEW_PAGE_HEIGHT * 0.5f
+    val boxHeight = if (maxHeight.isSpecified) maxHeight else viewportHeight * 0.5f
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
@@ -1138,49 +1241,55 @@ fun ScheduleAppearancePreview(
             .testTag("schedule-appearance-preview"),
         contentAlignment = Alignment.Center,
     ) {
-        val scale = minOf(maxWidth / PREVIEW_PAGE_WIDTH, boxHeight / PREVIEW_PAGE_HEIGHT).coerceAtMost(1f)
+        val scale = minOf(maxWidth / PREVIEW_PAGE_WIDTH, boxHeight / viewportHeight).coerceAtMost(1f)
         Box(
             modifier = Modifier
-                .size(PREVIEW_PAGE_WIDTH * scale, PREVIEW_PAGE_HEIGHT * scale)
+                .size(PREVIEW_PAGE_WIDTH * scale, viewportHeight * scale)
                 .clip(RoundedCornerShape(14.dp))
                 .background(MaterialTheme.colorScheme.surface),
         ) {
             Box(
                 modifier = Modifier
                     .wrapContentSize(Alignment.TopStart, unbounded = true)
-                    .requiredSize(PREVIEW_PAGE_WIDTH, PREVIEW_PAGE_HEIGHT)
+                    .requiredSize(PREVIEW_PAGE_WIDTH, viewportHeight)
                     .graphicsLayer {
                         scaleX = scale
                         scaleY = scale
                         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
                     },
             ) {
-                ScheduleScreen(
-                    state = state,
-                    onCreateCourseReminder = { _, _, _ -> },
-                    onMuteExamReminder = {},
-                    onRestoreExamReminder = {},
-                    onRemoveReminderRule = {},
-                    onRemoveManualCourse = {},
-                    onCreateBulkReminder = { _, _, _ -> },
-                    onPrevWeek = {},
-                    onNextWeek = {},
-                    onPrevDay = {},
-                    onNextDay = {},
-                    onResetDay = {},
-                    onOpenPluginMarket = {},
-                    overrideTermStart = termStart,
-                    weekOffset = 0,
-                    minWeekOffset = 0,
-                    maxWeekOffset = 0,
-                    termWeekCount = 20,
-                    scheduleTextStyle = scheduleTextStyle,
-                    scheduleCardStyle = scheduleCardStyle,
-                    scheduleBackground = scheduleBackground,
-                    scheduleDisplay = scheduleDisplay,
-                    customColorsAdaptToTheme = customColorsAdaptToTheme,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                CompositionLocalProvider(
+                    LocalMinimumScheduleSlots provides slotCount,
+                    LocalScheduleBackgroundAnimations provides false,
+                ) {
+                    ScheduleScreen(
+                        state = state,
+                        onCreateCourseReminder = { _, _, _ -> },
+                        onMuteExamReminder = {},
+                        onRestoreExamReminder = {},
+                        onRemoveReminderRule = {},
+                        onRemoveManualCourse = {},
+                        onCreateBulkReminder = { _, _, _ -> },
+                        onPrevWeek = {},
+                        onNextWeek = {},
+                        onPrevDay = {},
+                        onNextDay = {},
+                        onResetDay = {},
+                        onOpenPluginMarket = {},
+                        overrideTermStart = termStart,
+                        weekOffset = 0,
+                        minWeekOffset = 0,
+                        maxWeekOffset = 0,
+                        termWeekCount = 20,
+                        viewMode = viewMode,
+                        scheduleTextStyle = scheduleTextStyle,
+                        scheduleCardStyle = scheduleCardStyle,
+                        scheduleBackground = scheduleBackground,
+                        scheduleDisplay = scheduleDisplay,
+                        customColorsAdaptToTheme = customColorsAdaptToTheme,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
             // Swallow every touch: a preview must not open dialogs, switch weeks or add courses.
             Box(
@@ -1234,6 +1343,7 @@ private fun WeeklyScheduleSection(
     scheduleTextStyle: ScheduleTextStylePreferences,
     scheduleCardStyle: ScheduleCardStylePreferences,
     scheduleBackground: ScheduleBackgroundPreferences,
+    backgroundPlaybackActive: Boolean,
     scheduleDisplay: ScheduleDisplayPreferences,
     customColorsAdaptToTheme: Boolean,
     temporaryScheduleOverrides: List<TemporaryScheduleOverride> = emptyList(),
@@ -1251,8 +1361,9 @@ private fun WeeklyScheduleSection(
 ) {
     val slotContext = LocalContext.current
     val hiddenRows = LocalHiddenTimetableRows.current
-    val slots = remember(slotContext, schedule, timingProfile, manualCourses, hiddenRows) {
-        visibleTimetableSlots(displaySlots(slotContext, schedule, timingProfile, manualCourses), hiddenRows)
+    val minimumSlots = LocalMinimumScheduleSlots.current
+    val slots = remember(slotContext, schedule, timingProfile, manualCourses, hiddenRows, minimumSlots) {
+        visibleTimetableSlots(displaySlots(slotContext, schedule, timingProfile, manualCourses, minimumSlots), hiddenRows)
     }
     var zoom by rememberSaveable { mutableStateOf(1f) }
     if (!scheduleDisplay.pinchZoomEnabled && zoom != 1f) zoom = 1f
@@ -1285,13 +1396,21 @@ private fun WeeklyScheduleSection(
             } else {
                 val safeMin = minWeekOffset.coerceAtMost(weekOffset)
                 val safeMax = maxWeekOffset.coerceAtLeast(weekOffset)
-                val weekPageCount = safeMax - safeMin + 1
                 val addPageEnabled = onAddWeek != null
-                val pageCount = weekPageCount + if (addPageEnabled) 1 else 0
-                val initialPage = (weekOffset - safeMin).coerceIn(0, weekPageCount - 1)
+                val addPageCount = if (addPageEnabled) 1 else 0
+                val weekPageCount = (safeMax.toLong() - safeMin + 1L)
+                    .coerceAtMost(Int.MAX_VALUE.toLong() - addPageCount).toInt()
+                val pageCount = weekPageCount + addPageCount
+                val initialPage = (weekOffset.toLong() - safeMin)
+                    .coerceAtMost(weekPageCount.toLong() - 1L).toInt()
                 val pagerState = androidx.compose.foundation.pager.rememberPagerState(
                     initialPage = initialPage,
                     pageCount = { pageCount },
+                )
+                val backgroundImage = rememberScheduleBackgroundImage(
+                    scheduleBackground.imageUri?.takeIf {
+                        scheduleBackground.type == ScheduleBackgroundType.Image && it.isNotBlank()
+                    },
                 )
                 val context = androidx.compose.ui.platform.LocalContext.current
                 val lastEdgeToastAt = androidx.compose.runtime.remember { androidx.compose.runtime.mutableLongStateOf(0L) }
@@ -1329,7 +1448,7 @@ private fun WeeklyScheduleSection(
                     androidx.compose.runtime.mutableStateOf(false)
                 }
                 androidx.compose.runtime.LaunchedEffect(weekOffset, safeMin, weekPageCount) {
-                    val target = (weekOffset - safeMin).coerceIn(0, weekPageCount - 1)
+                    val target = initialPage
                     if (pagerState.currentPage == target && pagerLatestRequest.intValue == weekOffset) {
                         return@LaunchedEffect
                     }
@@ -1448,6 +1567,9 @@ private fun WeeklyScheduleSection(
                             columnDayOfWeeks = columnDayOfWeeks,
                         )
                     }
+                    val activeForLayout = remember(active, scheduleDisplay.inactiveCourseDisplayMode) {
+                        entriesForScheduleLayout(active, scheduleDisplay.inactiveCourseDisplayMode)
+                    }
                     val legendSink = LocalEndWarningLegendSink.current
                     if (page == pagerState.currentPage) {
                         val warnWeek = pageWeek.weekIndex.coerceAtLeast(1)
@@ -1473,7 +1595,7 @@ private fun WeeklyScheduleSection(
                             scaleY = scale
                         }
                     Box(modifier = pageModifier) {
-                        if (pageWeek.weekIndex < 1 && active.isEmpty()) {
+                        if (pageWeek.weekIndex < 1 && activeForLayout.isEmpty()) {
                             EmptyWeekState(
                                 schedule = schedule,
                                 notStarted = true,
@@ -1484,7 +1606,7 @@ private fun WeeklyScheduleSection(
                                 emptyScheduleHint(
                                     hasSchedule = schedule != null,
                                     hasAnyCourse = allCourses.isNotEmpty(),
-                                    hasCoursesThisWeek = active.isNotEmpty(),
+                                    hasCoursesThisWeek = activeForLayout.isNotEmpty(),
                                 )?.let { hint ->
                                     EmptyScheduleHintRow(
                                         text = LocalContext.current.emptyScheduleHintText(hint),
@@ -1505,7 +1627,7 @@ private fun WeeklyScheduleSection(
                                         pinnedHeaders = boxZoomed,
                                         week = pageWeek,
                                         slots = slots,
-                                        activeEntries = active,
+                                        activeEntries = activeForLayout,
                                         timingProfile = timingProfile,
                                         uiSchema = uiSchema,
                                         reminderRules = reminderRules,
@@ -1514,6 +1636,10 @@ private fun WeeklyScheduleSection(
                                         scheduleTextStyle = scheduleTextStyle,
                                         scheduleCardStyle = scheduleCardStyle,
                                         scheduleBackground = scheduleBackground,
+                                        backgroundImage = backgroundImage,
+                                        backgroundPlaybackActive = backgroundPlaybackActive &&
+                                            backgroundImage?.animated == true && page == pagerState.currentPage &&
+                                            !pagerState.isScrollInProgress,
                                         scheduleDisplay = scheduleDisplay,
                                         customColorsAdaptToTheme = customColorsAdaptToTheme,
                                         selectedCourseId = selectedCourseId,
@@ -1625,12 +1751,14 @@ private fun DailyScheduleSection(
 ) {
     val slotContext = LocalContext.current
     val hiddenRows = LocalHiddenTimetableRows.current
-    val slots = remember(slotContext, schedule, timingProfile, manualCourses, hiddenRows) {
-        visibleTimetableSlots(displaySlots(slotContext, schedule, timingProfile, manualCourses), hiddenRows)
+    val minimumSlots = LocalMinimumScheduleSlots.current
+    val slots = remember(slotContext, schedule, timingProfile, manualCourses, hiddenRows, minimumSlots) {
+        visibleTimetableSlots(displaySlots(slotContext, schedule, timingProfile, manualCourses, minimumSlots), hiddenRows)
     }
     val allCourses = remember(schedule, manualCourses) {
         schedule.allCoursesWith(manualCourses).visibleScheduleCourses()
     }
+    val allCoursesById = remember(allCourses) { allCourses.associateBy { it.id } }
     val today = LocalAppZone.current.today()
     val dayResolution = resolveScheduleDay(targetDate, temporaryScheduleOverrides, holidayCalendar)
     val sourceDate = dayResolution.sourceDate
@@ -1726,7 +1854,7 @@ private fun DailyScheduleSection(
                     val movedInHere = coursesMovedTo(
                         date = animatedDate,
                         overrides = temporaryScheduleOverrides,
-                        courseById = { id -> allCourses.firstOrNull { it.id == id } },
+                        courseById = allCoursesById::get,
                         isOriginallyActive = { course, from ->
                             val fromWeek = computeWeekNumberForDate(termStartDate, from)
                             beforeTerm || fromWeek == null || course.isActiveInWeek(fromWeek)
@@ -2618,6 +2746,8 @@ private fun ScheduleGrid(
     scheduleTextStyle: ScheduleTextStylePreferences,
     scheduleCardStyle: ScheduleCardStylePreferences,
     scheduleBackground: ScheduleBackgroundPreferences,
+    backgroundImage: ScheduleBackgroundImage?,
+    backgroundPlaybackActive: Boolean,
     scheduleDisplay: ScheduleDisplayPreferences,
     customColorsAdaptToTheme: Boolean,
     selectedCourseId: String?,
@@ -2652,8 +2782,8 @@ private fun ScheduleGrid(
     }
     val dayColumnCount = visibleDays.size.coerceAtLeast(1)
     val dayEvents = remember(events, visibleDays) { visibleDays.map { events.occurrencesOn(it.date) } }
-    val dayEventMarkers = remember(eventMarkers, visibleDays) {
-        visibleDays.map { eventMarkers.occurrencesOn(it.date) }
+    val dayEventMarkers = if (eventMarkers === events) dayEvents else {
+        remember(eventMarkers, visibleDays) { visibleDays.map { eventMarkers.occurrencesOn(it.date) } }
     }
     val timeline = remember(slots, dayEvents, activeEntries) {
         GridTimeline.build(
@@ -2712,6 +2842,7 @@ private fun ScheduleGrid(
     var dragOffset by androidx.compose.runtime.remember {
         androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Offset.Zero)
     }
+    val currentDragOffset = remember { { dragOffset } }
     var resizingCourseId by androidx.compose.runtime.remember {
         androidx.compose.runtime.mutableStateOf<String?>(null)
     }
@@ -2880,6 +3011,8 @@ private fun ScheduleGrid(
         // Apply backgrounds beneath both header and period columns.
         ScheduleGridBackground(
             scheduleBackground = scheduleBackground,
+            backgroundImage = backgroundImage,
+            backgroundPlaybackActive = backgroundPlaybackActive,
             scheduleCardStyle = scheduleCardStyle,
             customColorsAdaptToTheme = customColorsAdaptToTheme,
             modifier = Modifier
@@ -3144,26 +3277,34 @@ private fun ScheduleGrid(
                                 (target - endRow) * slotHeightPx
                             }
                         }
-                        val dragTarget = draggingCourseId?.let { id ->
-                            activeEntries.firstOrNull { it.course.id == id }?.let { entry ->
-                                resolveCourseDragTarget(
-                                    startDayIndex = entry.placement.dayIndex,
-                                    startRowIndex = entry.placement.rowIndex,
-                                    rowSpan = entry.placement.rowSpan,
-                                    dragOffsetX = snapDragX(entry.placement.dayIndex, dragOffset.x),
-                                    dragOffsetY = snapDragY(entry.placement.rowIndex, dragOffset.y),
-                                    dayColumnWidthPx = dayWidthPx,
-                                    slotHeightPx = slotHeightPx,
-                                    dayColumnCount = dayColumnCount,
-                                    slotCount = slots.size,
-                                    occupiedByOthers = occupiedByOthers,
-                                )
+                        val draggedPlacement = remember(draggingCourseId, activeEntries) {
+                            draggingCourseId?.let { id ->
+                                activeEntries.firstOrNull { it.course.id == id }?.placement
                             }
                         }
-                        dragTarget?.let { target ->
-                            val span = activeEntries
-                                .firstOrNull { it.course.id == draggingCourseId }
-                                ?.placement?.rowSpan ?: 1
+                        if (draggedPlacement != null) {
+                            // Drag coordinates are continuous. Only a change of target cell invalidates composition.
+                            val target by remember(
+                                draggedPlacement, timeline, fittedColumns, dayWidthPx, slotHeightPx,
+                                dayColumnCount, slots.size, occupiedByOthers,
+                            ) {
+                                derivedStateOf(structuralEqualityPolicy()) {
+                                    val offset = dragOffset
+                                    resolveCourseDragTarget(
+                                        startDayIndex = draggedPlacement.dayIndex,
+                                        startRowIndex = draggedPlacement.rowIndex,
+                                        rowSpan = draggedPlacement.rowSpan,
+                                        dragOffsetX = snapDragX(draggedPlacement.dayIndex, offset.x),
+                                        dragOffsetY = snapDragY(draggedPlacement.rowIndex, offset.y),
+                                        dayColumnWidthPx = dayWidthPx,
+                                        slotHeightPx = slotHeightPx,
+                                        dayColumnCount = dayColumnCount,
+                                        slotCount = slots.size,
+                                        occupiedByOthers = occupiedByOthers,
+                                    )
+                                }
+                            }
+                            val span = draggedPlacement.rowSpan
                             Box(
                                 modifier = Modifier
                                     .width(columnWidth(target.dayIndex) - 2.dp)
@@ -3310,7 +3451,7 @@ private fun ScheduleGrid(
                                     }
                                 },
                                 dragging = isDragging,
-                                dragPixelOffset = if (isDragging) dragOffset else androidx.compose.ui.geometry.Offset.Zero,
+                                dragPixelOffset = currentDragOffset.takeIf { isDragging },
                                 onDragStart = {
                                     haptics.heavy()
                                     draggingCourseId = course.id
@@ -3603,7 +3744,6 @@ private fun GridScrollIndicator(
 ) {
     val range = scrollState.maxValue
     if (range <= 0) return
-    val progress = (scrollState.value.toFloat() / range).coerceIn(0f, 1f)
     BoxWithConstraints(
         modifier = modifier
             .padding(top = topInset + 4.dp, bottom = 4.dp, end = 2.dp)
@@ -3620,7 +3760,10 @@ private fun GridScrollIndicator(
         )
         Box(
             modifier = Modifier
-                .offset(y = (maxHeight - thumbHeight) * progress)
+                .offset {
+                    val progress = (scrollState.value.toFloat() / range).coerceIn(0f, 1f)
+                    androidx.compose.ui.unit.IntOffset(0, ((maxHeight - thumbHeight) * progress).roundToPx())
+                }
                 .height(thumbHeight)
                 .width(4.dp)
                 .clip(RoundedCornerShape(2.dp))
@@ -3706,12 +3849,17 @@ private class DayOverflow(
 /** Overlapping courses of one day, shown as a single stacked cell; [entries] starts with the one on top. */
 internal class CourseCell(val entries: List<CourseRenderEntry>) {
     val main: CourseRenderEntry get() = entries.first()
-    val courses: List<CourseItem> get() = entries.map { it.course }
+    val courses: List<CourseItem> = entries.map { it.course }
     val dayIndex: Int get() = main.placement.dayIndex
 
     fun span(timeline: GridTimeline, minUnits: Float): Pair<Float, Float> {
-        val spans = entries.map { it.span(timeline, minUnits) }
-        return spans.minOf { it.first } to spans.maxOf { it.second }
+        var (top, bottom) = main.span(timeline, minUnits)
+        for (index in 1 until entries.size) {
+            val (entryTop, entryBottom) = entries[index].span(timeline, minUnits)
+            top = minOf(top, entryTop)
+            bottom = maxOf(bottom, entryBottom)
+        }
+        return top to bottom
     }
 }
 
@@ -3771,7 +3919,7 @@ private fun layoutDayLanes(
         }
     }
     // Partly overlapping course cells and event groups share a day as parallel lanes.
-    val items = cellGroups.map { cell ->
+    val courseItems = cellGroups.map { cell ->
         val (top, bottom) = cell.span(timeline, minEventUnits)
         LaneItem<Any>(
             key = cell,
@@ -3780,13 +3928,10 @@ private fun layoutDayLanes(
             order = 0,
             priority = lanePriority(top, bottom, nowUnitsByDay.getOrNull(cell.dayIndex), cell.main.inactive),
         ) to cell.dayIndex
-    } + dayEventGroups.flatMapIndexed { dayIndex, groups ->
+    }
+    val courseItemsByDay = courseItems.groupBy({ it.second }, { it.first })
+    val items = courseItems + dayEventGroups.flatMapIndexed { dayIndex, groups ->
         groups.flatMap { group ->
-            val courseOverlaps = cellGroups.any { cell ->
-                if (cell.dayIndex != dayIndex) return@any false
-                val (courseTop, courseBottom) = cell.span(timeline, minEventUnits)
-                courseTop < group.bottom && group.top < courseBottom
-            }
             val card = LaneItem<Any>(
                 key = EventLaneKey(dayIndex, group.key),
                 top = group.top,
@@ -3795,6 +3940,9 @@ private fun layoutDayLanes(
                 priority = lanePriority(group.top, group.bottom, nowUnitsByDay.getOrNull(dayIndex)) + 100_000f,
             ) to dayIndex
             if (group.events.size > 1) {
+                val courseOverlaps = courseItemsByDay[dayIndex].orEmpty().any { course ->
+                    course.top < group.bottom && group.top < course.bottom
+                }
                 val dots = LaneItem<Any>(
                     key = EventDotsLaneKey(dayIndex, group.key),
                     top = group.top,
@@ -3831,20 +3979,13 @@ private fun layoutDayLanes(
     val budgetUnits = availableDp / minColumnDp
     // A pair of overlapping items is the last thing to fold: crowds of three or more give up a lane first.
     // Only when that still does not fit does a pair fold into the chip too.
-    val hasPair = List(dayColumnCount) { day ->
-        itemsByDay[day].orEmpty().let { dayItems ->
-            clusterByOverlap(dayItems, { it.top }, { it.bottom })
-                .any { cluster -> (assignLanes(cluster).values.maxOfOrNull { it.laneCount } ?: 1) == 2 }
-        }
-    }
     val spared = chooseLaneLimits(
         weights = weights,
         itemCounts = itemCounts,
         budgetUnits = budgetUnits,
         maxLanes = laneCap,
-        foldable = hasPair.map { !it },
+        foldable = List(dayColumnCount) { day -> wide[day]?.hasTwoLaneCluster != true },
     )
-    val sparedUnits = weights.indices.sumOf { minOf(weights[it], spared[it].toFloat()).toDouble() }
     // Do not sacrifice a two-item overlap just to satisfy the nominal column budget. The grid
     // may become narrower, but the two cards remain side by side; three-item clusters still use
     // the overflow chip.
@@ -4268,7 +4409,6 @@ internal fun visibleLinesText(
 }
 
 /** Maximum decoded background edge; use power-of-two sampling above it. */
-private const val BACKGROUND_MAX_EDGE_PX = 2048
 
 /** Scale header height with system font size, including optional day-policy labels. */
 internal fun dayHeaderHeight(
@@ -4290,6 +4430,7 @@ private const val DAY_HEADER_EXTRA_TEXT_SIZE_SP = 10f
 private val DAY_HEADER_PADDING = 14.dp
 private val DAY_HEADER_MIN_HEIGHT = 52.dp
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DayHeader(
     day: DayHeaderModel,
@@ -4379,9 +4520,11 @@ private fun DayHeader(
             fontWeight = if (day.isToday) FontWeight.Medium else FontWeight.Normal,
             maxFontSize = headerSize,
         )
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        // Date keeps its natural width; the count badge wraps below only when the column is too narrow.
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             AutoFitHeaderText(
                 text = LocalContext.current.dayDateLabelText(day.dateLabel),
@@ -4813,7 +4956,7 @@ private fun CourseBlock(
     interactive: Boolean = true,
     dragEnabled: Boolean = false,
     dragging: Boolean = false,
-    dragPixelOffset: androidx.compose.ui.geometry.Offset = androidx.compose.ui.geometry.Offset.Zero,
+    dragPixelOffset: (() -> androidx.compose.ui.geometry.Offset)? = null,
     onDragStart: () -> Unit = {},
     onDragDelta: (androidx.compose.ui.geometry.Offset) -> Unit = {},
     onDragStop: () -> Unit = {},
@@ -4902,12 +5045,12 @@ private fun CourseBlock(
     Box(
         modifier = Modifier
             .offset(offsetX, offsetY)
-            .offset {
-                androidx.compose.ui.unit.IntOffset(
-                    dragPixelOffset.x.roundToInt(),
-                    dragPixelOffset.y.roundToInt(),
-                )
-            }
+            .then(
+                if (dragPixelOffset == null) Modifier else Modifier.offset {
+                    val offset = dragPixelOffset()
+                    androidx.compose.ui.unit.IntOffset(offset.x.roundToInt(), offset.y.roundToInt())
+                },
+            )
             .zIndex(if (dragging) 1f else 0f)
             .alpha(if (dragging) 0.9f else 1f)
             .width(width)
@@ -5040,7 +5183,7 @@ private fun CourseBlock(
                 horizontalAlignment = if (horizontalCentered) Alignment.CenterHorizontally else Alignment.Start,
             ) {
                 // Keep annotation badges compact so titles retain line space.
-                if (inactive) {
+                if (inactive && (onHoliday || width >= 68.dp)) {
                     Text(
                         text = stringResource(
                             if (onHoliday) R.string.schedule_status_on_holiday else R.string.schedule_status_other_week,
@@ -5551,14 +5694,11 @@ internal fun visibleColumnDayOfWeeks(display: ScheduleDisplayPreferences): List<
     saturdayVisible = display.saturdayVisible,
 )
 
-private data class ScheduleBackgroundImageState(
-    val image: ImageBitmap? = null,
-    val errorMessage: String? = null,
-)
-
 @Composable
 private fun ScheduleGridBackground(
     scheduleBackground: ScheduleBackgroundPreferences,
+    backgroundImage: ScheduleBackgroundImage?,
+    backgroundPlaybackActive: Boolean,
     scheduleCardStyle: ScheduleCardStylePreferences,
     customColorsAdaptToTheme: Boolean,
     modifier: Modifier = Modifier,
@@ -5577,53 +5717,16 @@ private fun ScheduleGridBackground(
     }
     val backgroundColor = baseBackgroundColor.withOpacityPercent(scheduleCardStyle.scheduleOpacityPercent)
     Box(modifier = modifier.background(backgroundColor)) {
-        val imageUri = scheduleBackground.imageUri?.takeIf(String::isNotBlank)
-        if (scheduleBackground.type == ScheduleBackgroundType.Image && imageUri != null) {
-            val context = LocalContext.current
-            val openFailedText = stringResource(R.string.schedule_bg_open_failed)
-            val decodeFailedText = stringResource(R.string.schedule_bg_decode_failed)
-            val readFailedText = stringResource(R.string.schedule_bg_read_failed)
-            val imageState by androidx.compose.runtime.produceState(
-                initialValue = ScheduleBackgroundImageState(),
-                key1 = imageUri,
-            ) {
-                value = withContext(Dispatchers.IO) {
-                    runCatching {
-                        // Downsample to display size rather than retaining a full-resolution background.
-                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                        context.contentResolver.openInputStream(Uri.parse(imageUri)).use { input ->
-                            requireNotNull(input) { openFailedText }
-                            BitmapFactory.decodeStream(input, null, bounds)
-                        }
-                        val longest = maxOf(bounds.outWidth, bounds.outHeight)
-                        var sample = 1
-                        while (longest > 0 && longest / sample > BACKGROUND_MAX_EDGE_PX) sample *= 2
-                        val options = BitmapFactory.Options().apply { inSampleSize = sample }
-                        context.contentResolver.openInputStream(Uri.parse(imageUri)).use { input ->
-                            requireNotNull(input) { openFailedText }
-                            requireNotNull(BitmapFactory.decodeStream(input, null, options)) { decodeFailedText }
-                                .asImageBitmap()
-                        }
-                    }.fold(
-                        onSuccess = { ScheduleBackgroundImageState(image = it) },
-                        onFailure = { ScheduleBackgroundImageState(errorMessage = it.message ?: readFailedText) },
-                    )
-                }
-            }
-            imageState.image?.let { bitmap ->
-                Image(
-                    bitmap = bitmap,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .alpha(
-                            scheduleCardStyle.scheduleOpacityPercent.asAlpha() *
-                                scheduleBackground.imageTransparencyPercent.asAlpha(),
-                        ),
-                )
-            }
-            imageState.errorMessage?.let { message ->
+        if (backgroundImage != null) {
+            ScheduleBackgroundImageLayer(
+                image = backgroundImage,
+                imageUri = scheduleBackground.imageUri,
+                active = backgroundPlaybackActive,
+                opacity = scheduleCardStyle.scheduleOpacityPercent.asAlpha() *
+                    scheduleBackground.imageTransparencyPercent.asAlpha(),
+                modifier = Modifier.matchParentSize(),
+            )
+            backgroundImage.errorMessage?.let { message ->
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -5836,12 +5939,13 @@ private fun appearancePreviewCourses(slotCount: Int): List<CourseItem> {
         start: Int,
         end: Int,
         category: CourseCategory = CourseCategory.Course,
+        weeks: List<Int> = (1..16).toList(),
     ) = CourseItem(
         id = "preview-$id",
         title = title,
         teacher = teacher,
         location = location,
-        weeks = (1..16).toList(),
+        weeks = weeks,
         category = category,
         time = com.x500x.cursimple.core.kernel.model.CourseTimeSlot(day, start, end),
     )
@@ -5851,16 +5955,18 @@ private fun appearancePreviewCourses(slotCount: Int): List<CourseItem> {
         sample("linear", "线性代数", "小邱", "东教学楼502", 1, 1, 3),
         sample("physics", "大学物理实验", "小刘", "物理实验中心B203", 1, 3, 4),
         // Tuesday: a long title spanning two periods plus a short one after it.
-        sample("english", "大学英语视听说", "Louis", "逸夫楼201", 2, 2, 3),
+        sample("english", "大学英语视听说", "Louis", "逸夫楼201", 2, 2, 3, weeks = listOf(1, 2)),
         sample("pe", "体育", "王老师", "东操场", 2, 4, 4),
         // Wednesday: a second overlapping pair, the most a real day tends to hold in a week view.
         sample("network", "计算机网络", "老陈", "信息楼A302", 3, 1, 3),
         sample("algo", "数据结构与算法设计", "老周", "信息楼A305", 3, 2, 4),
         // Thursday: regular morning, exam in the afternoon.
-        sample("os", "操作系统", "老陈", "信息楼A301", 4, 3, 4),
+        sample("os", "操作系统", "老陈", "信息楼A301", 4, 3, 4, weeks = listOf(1)),
         sample("exam", "大学英语四级", "", "第三教学楼", 4, 6, 6, CourseCategory.Exam),
         // Friday: a single late-starting course so gaps are visible.
         sample("policy", "形势与政策", "李老师", "线上", 5, 5, 6),
+        sample("design", "设计基础", "林老师", "艺术楼205", 4, 1, 2, weeks = (2..16).toList()),
+        sample("elective", "摄影选修", "周老师", "艺术楼302", 6, 3, 4),
     ).filter { it.time.startNode <= slotCount }
         .map { it.copy(time = it.time.copy(endNode = minOf(it.time.endNode, slotCount))) }
 }
@@ -5872,7 +5978,8 @@ private fun displaySlots(
     context: Context,
     schedule: TermSchedule?,
     timingProfile: TermTimingProfile?,
-    manualCourses: List<CourseItem> = emptyList(),
+    manualCourses: List<CourseItem>,
+    minimumSlots: Int,
 ): List<DisplaySlot> {
     val profileSlots = timingProfile?.slotTimes.orEmpty().sortedWith(
         compareBy<ClassSlotTime>({ it.startLocalTime() }, { it.startNode }, { it.endNode }),
@@ -5910,7 +6017,7 @@ private fun displaySlots(
         val padded = padToMinimumSlots(
             context = context,
             slots = combined,
-            minimum = 8,
+            minimum = minimumSlots,
             blockLabelFrom = (blockCount + 1).takeIf { blockCount == profileSlots.size },
             nodesPerPad = blockSpan,
         )
@@ -5927,7 +6034,7 @@ private fun displaySlots(
             endTime = "",
         )
     }
-    return padToMinimumSlots(context, derivedSlots, minimum = 8)
+    return padToMinimumSlots(context, derivedSlots, minimum = minimumSlots)
 }
 
 /** Pad to [minimum] rows; [blockLabelFrom] and [nodesPerPad] control generated block labels. */
@@ -6113,6 +6220,15 @@ internal fun activeCoursesForWeek(courses: List<CourseItem>, weekNumber: Int): L
     return courses.visibleScheduleCourses().filter { it.isActiveInWeek(weekNumber) }
 }
 
+internal fun entriesForScheduleLayout(
+    entries: List<CourseRenderEntry>,
+    mode: InactiveCourseDisplayMode,
+): List<CourseRenderEntry> = if (mode == InactiveCourseDisplayMode.Hidden) {
+    entries.filterNot { it.inactive }
+} else {
+    entries
+}
+
 internal fun buildWeekRenderEntries(
     allCourses: List<CourseItem>,
     slots: List<DisplaySlot>,
@@ -6154,6 +6270,7 @@ internal fun buildWeekRenderEntries(
         .toMap()
 
     val displayCourses = allCourses.visibleScheduleCourses()
+    val displayCoursesById = displayCourses.distinctBy { it.id }.associateBy { it.id }
     val showEveryCourse = totalScheduleDisplayEnabled || !weekNumberKnown
     val resolved = if (weekStart != null) {
         visibleColumns.keys.flatMap { dayOfWeek ->
@@ -6175,7 +6292,7 @@ internal fun buildWeekRenderEntries(
             val movedIn = coursesMovedTo(
                 date = actualDate,
                 overrides = temporaryScheduleOverrides,
-                courseById = { id -> displayCourses.firstOrNull { it.id == id } },
+                courseById = displayCoursesById::get,
                 isOriginallyActive = { course, from ->
                     val fromWeek = computeWeekNumberForDate(termStart, from)
                     showEveryCourse || fromWeek == null || course.isActiveInWeek(fromWeek)

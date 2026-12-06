@@ -3,7 +3,10 @@ package com.x500x.cursimple.app
 import com.x500x.cursimple.core.data.AppBackupPayload
 import com.x500x.cursimple.core.data.AppBackupStores
 import com.x500x.cursimple.core.data.PreferencesStoreSnapshot
+import com.x500x.cursimple.core.data.memo.MemoTransferDocument
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
@@ -37,6 +40,19 @@ class LocalBackupArchiveTest {
 
         assertEquals(listOf(AppBackupStores.MEMOS), decoded.manifest.storeNames)
         assertEquals(listOf(AppBackupStores.MEMOS), decoded.payload.stores.map { it.storeName })
+    }
+
+    @Test
+    fun `note documents travel with the selected memo store only`() {
+        val bytes = "Course handout".encodeToByteArray()
+        val source = payload.copy(memoDocuments = listOf(MemoTransferDocument.from(bytes)))
+        val notes = LocalBackupArchive.decode(LocalBackupArchive.encode(source, setOf(AppBackupStores.MEMOS)))
+        assertTrue(notes.manifest.includesMemoDocuments)
+        assertArrayEquals(bytes, notes.payload.memoDocuments.single().bytes())
+
+        val settings = LocalBackupArchive.decode(LocalBackupArchive.encode(source, setOf(AppBackupStores.USER_PREFERENCES)))
+        assertFalse(settings.manifest.includesMemoDocuments)
+        assertTrue(settings.payload.memoDocuments.isEmpty())
     }
 
     @Test

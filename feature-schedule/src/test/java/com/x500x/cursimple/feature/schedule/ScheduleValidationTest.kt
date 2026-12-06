@@ -1,5 +1,6 @@
 package com.x500x.cursimple.feature.schedule
 
+import com.x500x.cursimple.core.data.InactiveCourseDisplayMode
 import com.x500x.cursimple.core.data.ScheduleDisplayPreferences
 import com.x500x.cursimple.core.kernel.model.CourseItem
 import com.x500x.cursimple.core.kernel.model.CourseTimeSlot
@@ -281,6 +282,33 @@ class ScheduleValidationTest {
         assertEquals(listOf("active", "inactive"), entries.map { it.course.id })
         assertFalse(entries.first { it.course.id == "active" }.inactive)
         assertTrue(entries.first { it.course.id == "inactive" }.inactive)
+    }
+
+    @Test
+    fun `hidden inactive entries do not participate in grid layout`() {
+        val active = CourseRenderEntry(
+            course = course(id = "active", weeks = listOf(4)),
+            placement = CoursePlacement(dayIndex = 0, rowIndex = 0, rowSpan = 4),
+            inactive = false,
+            temporarilyCancelled = false,
+            onHoliday = false,
+            sourceWeekIndex = 4,
+            movedIn = false,
+        )
+        val inactive = active.copy(
+            course = course(id = "inactive", weeks = listOf(5)),
+            inactive = true,
+            sourceWeekIndex = 5,
+        )
+
+        assertEquals(
+            listOf(active),
+            entriesForScheduleLayout(listOf(active, inactive), InactiveCourseDisplayMode.Hidden),
+        )
+        assertEquals(
+            listOf(active, inactive),
+            entriesForScheduleLayout(listOf(active, inactive), InactiveCourseDisplayMode.Dimmed),
+        )
     }
 
     @Test

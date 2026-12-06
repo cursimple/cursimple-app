@@ -260,6 +260,7 @@ internal data class CollapsedLanes<K>(
     val overflows: List<LaneOverflow<K>>,
     /** Last-lane items shortened so the chip fits below them; maps to their new bottom. */
     val trimmedBottoms: Map<K, Float> = emptyMap(),
+    val hasTwoLaneCluster: Boolean = false,
 )
 
 /**
@@ -284,6 +285,7 @@ internal fun <K> assignLanesCollapsing(
     val positions = HashMap<K, LanePosition>()
     val overflows = mutableListOf<LaneOverflow<K>>()
     val trimmed = HashMap<K, Float>()
+    var hasTwoLaneCluster = false
 
     /** Folded result of one crowd: the card lanes it keeps and the chip over its full height. */
     class Fold(val laneItems: List<List<LaneItem<K>>>, val overflow: LaneOverflow<K>, val trimmed: Map<K, Float>)
@@ -362,14 +364,16 @@ internal fun <K> assignLanesCollapsing(
 
     for (cluster in clusterByOverlap(items, { it.top }, { it.bottom })) {
         val lanes = assignLanes(cluster)
-        if ((lanes.values.maxOfOrNull { it.laneCount } ?: 1) <= laneLimit) {
+        val clusterLaneCount = lanes.values.maxOfOrNull { it.laneCount } ?: 1
+        if (clusterLaneCount == 2) hasTwoLaneCluster = true
+        if (clusterLaneCount <= laneLimit) {
             positions += lanes
             continue
         }
         if (laneLimit > 1 && foldCrowdedStretches(cluster)) continue
         apply(fold(cluster))
     }
-    return CollapsedLanes(positions, overflows, trimmed)
+    return CollapsedLanes(positions, overflows, trimmed, hasTwoLaneCluster)
 }
 
 /**

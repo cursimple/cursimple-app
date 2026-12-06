@@ -53,6 +53,33 @@ class TermStatsTest {
     }
 
     @Test
+    fun courseProgressFillsOnlyWithItsOwnDoneSessions() {
+        assertEquals(0f, CourseTermStat("未开始", total = 8, done = 0).progressFraction(), 0f)
+        assertEquals(0.5f, CourseTermStat("一半", total = 8, done = 4).progressFraction(), 0.0001f)
+        assertEquals(1f, CourseTermStat("已完成", total = 8, done = 8).progressFraction(), 0f)
+        assertEquals(0f, CourseTermStat("无节次", total = 0, done = 0).progressFraction(), 0f)
+    }
+
+    @Test
+    fun courseBarTracksOwnProgressNotTheBiggestCourse() {
+        // Today is Monday of week 4: English has 3 of its 6 sessions done; the small course has none done yet.
+        val s = stats(
+            listOf(
+                course("a", "大学英语", 2, listOf(1, 2, 3, 4, 5, 6)),
+                course("b", "高等数学", 1, listOf(9, 10)),
+            ),
+            today = LocalDate.of(2026, 10, 5),
+            lastWeek = 10,
+        )
+        val english = s.courses.single { it.title == "大学英语" }
+        val math = s.courses.single { it.title == "高等数学" }
+        assertEquals(3, english.done)
+        assertEquals(0, math.done)
+        assertEquals(0.5f, english.progressFraction(), 0.0001f)
+        assertEquals(0f, math.progressFraction(), 0f)
+    }
+
+    @Test
     fun attendanceCountsAndRateIgnoreUnmarkedSessions() {
         val marks = AttendanceData()
             .withMark("高等数学", "2026-09-14", AttendanceStatus.Present, 1)

@@ -31,6 +31,7 @@ internal object LocalBackupArchive {
         val createdAt: Long?,
         val storeNames: List<String>,
         val includesMemoImages: Boolean,
+        val includesMemoDocuments: Boolean = false,
     )
 
     data class Decoded(
@@ -49,6 +50,7 @@ internal object LocalBackupArchive {
         val selectedPayload = payload.copy(
             stores = payload.stores.filter { it.storeName in selectedStores },
             memoImages = if (AppBackupStores.MEMOS in selectedStores) payload.memoImages else emptyList(),
+            memoDocuments = if (AppBackupStores.MEMOS in selectedStores) payload.memoDocuments else emptyList(),
         )
         val manifest = Manifest(
             formatVersion = FORMAT_VERSION,
@@ -56,6 +58,7 @@ internal object LocalBackupArchive {
             createdAt = selectedPayload.createdAt,
             storeNames = selectedPayload.stores.map { it.storeName },
             includesMemoImages = selectedPayload.memoImages.isNotEmpty(),
+            includesMemoDocuments = selectedPayload.memoDocuments.isNotEmpty(),
         )
         val output = ByteArrayOutputStream()
         ZipOutputStream(output).use { zip ->
@@ -100,6 +103,7 @@ internal object LocalBackupArchive {
         require(manifest.payloadVersion == payload.version) { "backup_manifest_mismatch" }
         require(manifest.storeNames == payload.stores.map { it.storeName }) { "backup_manifest_mismatch" }
         require(manifest.includesMemoImages == payload.memoImages.isNotEmpty()) { "backup_manifest_mismatch" }
+        require(manifest.includesMemoDocuments == payload.memoDocuments.isNotEmpty()) { "backup_manifest_mismatch" }
         require(payload.stores.isNotEmpty()) { "backup_no_stores" }
         require(payload.stores.all { it.storeName in AppBackupStores.ALL }) { "backup_unknown_store" }
         return Decoded(manifest, payload)

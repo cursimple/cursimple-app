@@ -133,34 +133,38 @@ internal fun calendarBlocksOf(day: CalendarDay): List<CalendarCourseBlock> {
     val sorted = day.courses
         .filter { it.time.startNode >= 1 && it.time.endNode >= it.time.startNode }
         .sortedWith(compareBy({ it.time.startNode }, { -it.time.endNode }, { it.title }))
-    val laneEnds = mutableListOf<Int>()
-    val assigned = sorted.map { course ->
-        val lane = laneEnds.indexOfFirst { end -> end < course.time.startNode }.takeIf { it >= 0 } ?: laneEnds.size
-        if (lane == laneEnds.size) laneEnds += course.time.endNode else laneEnds[lane] = course.time.endNode
-        course to lane
-    }
-    // Split lanes only within overlapping clusters, preserving full width elsewhere.
-    return assigned.map { (course, lane) ->
-        val overlapping = assigned.filter { (other, _) ->
-            other.time.startNode <= course.time.endNode && course.time.startNode <= other.time.endNode
+    return buildList {
+        val laneEnds = mutableListOf<Int>()
+        val cluster = mutableListOf<CalendarCourseBlock>()
+        var clusterEnd = 0
+
+        fun finishCluster() {
+            // All connected overlaps share a column subdivision, even where some lanes are empty.
+            cluster.forEach { add(it.copy(laneCount = laneEnds.size)) }
+            cluster.clear()
+            laneEnds.clear()
         }
-        CalendarCourseBlock(
-            id = course.id,
-            title = course.title,
-            location = course.location,
-            startNode = course.time.startNode,
-            endNode = course.time.endNode,
-            isExam = course.category == CourseCategory.Exam,
-            colorSeed = course.title,
-            inactive = day.onHoliday,
-            endWarning = if (day.courseEndWarningMode != com.x500x.cursimple.core.kernel.model.CourseEndWarningMode.Off) {
-                courseEndWarning(day.weekIndex, course.weeks, day.courseEndWarningMode)
-            } else {
-                CourseEndWarning.None
-            },
-            lane = lane,
-            laneCount = (overlapping.maxOf { it.second } + 1).coerceAtLeast(lane + 1),
-        )
+
+        for (course in sorted) {
+            if (course.time.startNode > clusterEnd) finishCluster()
+            clusterEnd = maxOf(clusterEnd, course.time.endNode)
+            val lane = laneEnds.indexOfFirst { end -> end < course.time.startNode }
+                .takeIf { it >= 0 } ?: laneEnds.size
+            if (lane == laneEnds.size) laneEnds += course.time.endNode else laneEnds[lane] = course.time.endNode
+            cluster += CalendarCourseBlock(
+                id = course.id,
+                title = course.title,
+                location = course.location,
+                startNode = course.time.startNode,
+                endNode = course.time.endNode,
+                isExam = course.category == CourseCategory.Exam,
+                colorSeed = course.title,
+                inactive = day.onHoliday,
+                endWarning = courseEndWarning(day.weekIndex, course.weeks, day.courseEndWarningMode),
+                lane = lane,
+            )
+        }
+        finishCluster()
     }
 }
 

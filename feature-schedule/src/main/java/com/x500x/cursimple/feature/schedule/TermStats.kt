@@ -15,6 +15,10 @@ import java.time.temporal.TemporalAdjusters
 /** One course's share of the term: how many sessions it has in total and how many already happened. */
 data class CourseTermStat(val title: String, val total: Int, val done: Int)
 
+/** Progress of one course's sessions, 0..1: it fills only as its own sessions happen, never from other courses. */
+fun CourseTermStat.progressFraction(): Float =
+    if (total <= 0) 0f else done.coerceIn(0, total).toFloat() / total
+
 /**
  * The term's numbers for the statistics page. Sessions come from the same scheduling rules as the timetable
  * (moves, cancellations, holidays), so the totals match what the timetable shows.

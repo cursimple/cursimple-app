@@ -2,6 +2,7 @@ package com.x500x.cursimple.core.data.memo
 
 import com.x500x.cursimple.core.kernel.model.MemoNote
 import com.x500x.cursimple.core.kernel.model.MemoPriority
+import com.x500x.cursimple.core.kernel.model.MemoReminder
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -30,6 +31,17 @@ class MemoTodoEditTest {
     @Test fun `conflicting fields are not overwritten`() {
         assertNull(editedMemoTodo(note.copy(priority = MemoPriority.Low), note, 1,
             draft.copy(priority = MemoPriority.High), 20))
+    }
+
+    @Test fun `saving quick edits merges reminders independently of other fields`() {
+        val originalReminder = MemoReminder("2026-12-04T18:00")
+        val laterReminder = MemoReminder("2026-12-05T12:00")
+        val latest = note.copy(reminders = listOf(originalReminder))
+        val saved = editedMemoTodo(latest, note, 1, draft.copy(priority = MemoPriority.High), 20)!!
+        assertEquals(latest.reminders, saved.reminders)
+        val reminderEdit = draft.copy(reminders = listOf(laterReminder))
+        assertNull(editedMemoTodo(latest, note, 1, reminderEdit, 20))
+        assertEquals(reminderEdit.reminders, editedMemoTodo(note, note, 1, reminderEdit, 20)!!.reminders)
     }
 
     @Test fun `plain notes can edit title content and deadline without clearing completion`() {

@@ -36,7 +36,7 @@ class RainSavedLoginNavigationTest {
     @Test fun savedAccountSkipsRootLoginAndRemovesItsDocument() = runBlocking {
         assumeTrue(InstrumentationRegistry.getArguments().getString("rainLoginNavigationQa") == "true")
         inst.runOnMainSync { android.graphics.HardwareRenderer.setDrawingEnabled(true) }
-        val directory = File(context.cacheDir, "rain-login-navigation-qa").apply { deleteRecursively(); mkdirs() }
+        val directory = File(context.filesDir, "plugins-v3/rain-login-navigation-qa").apply { deleteRecursively(); mkdirs() }
         ZipInputStream(File(context.filesDir, "qa-rain-component.zip").inputStream()).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
@@ -82,7 +82,7 @@ class RainSavedLoginNavigationTest {
                 image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
             }
             image.recycle()
-            compose.onNodeWithText("重试").performClick()
+            compose.onNodeWithText(context.getString(R.string.plugin_action_retry)).performClick()
             compose.waitUntil(15_000) { runCatching { js("!!document.querySelector('#saved-feed')") == "true" }.getOrDefault(false) }
             assertEquals(2, feedLoads)
             assertEquals("true", js("CurSimpleComponent.state.data.loginState === 'logged_in' && CurSimpleComponent.state.data.account.id === 'saved-student'"))

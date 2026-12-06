@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 
 private val ChipShape: Shape = RoundedCornerShape(50)
@@ -51,6 +52,7 @@ fun AppFilterChip(
         borderWidth = 1.5.dp,
     ),
     interactionSource: MutableInteractionSource? = null,
+    height: Dp = 36.dp,
 ) {
     FilterChip(
         selected = selected,
@@ -64,7 +66,7 @@ fun AppFilterChip(
                 ),
             ) { label() }
         },
-        modifier = modifier.height(36.dp),
+        modifier = modifier.height(height),
         enabled = enabled,
         leadingIcon = leadingIcon,
         trailingIcon = trailingIcon,

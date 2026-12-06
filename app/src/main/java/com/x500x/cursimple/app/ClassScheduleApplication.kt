@@ -76,6 +76,7 @@ class ClassScheduleApplication : Application() {
                         runCatching {
                             com.x500x.cursimple.app.notice.ClassNoticeGateway.catchUpIfMissed(activity.applicationContext)
                         }.onFailure { ReminderLogger.warn("class_notice.catch_up.failure", emptyMap(), it) }
+                        com.x500x.cursimple.app.notice.MemoReminderScheduler.refresh(this@ClassScheduleApplication)
                         syncDateDataIfDue()
                         runCatching { HolidayEveNoticeWorker.checkTonight(activity.applicationContext) }
                             .onFailure { ReminderLogger.warn("holiday.eve_notice.check_failed", emptyMap(), it) }
@@ -244,8 +245,20 @@ class ClassScheduleApplication : Application() {
                 .distinctUntilChanged()
                 .drop(1)
                 .collect {
-                    appContainer.refreshWidgets()
+                    appContainer.refreshWidgetPresentation()
                 }
+        }
+
+        appScope.launch {
+            appContainer.bootstrapJob.join()
+            combine(
+                appContainer.memoRepository.notesFlow.map { notes ->
+                    notes.filter { !it.completed && it.reminders.isNotEmpty() }
+                        .associate { it.id to it.reminders }
+                }.distinctUntilChanged(),
+                appContainer.userPreferencesRepository.preferencesFlow.map { it.appTimeZoneId }.distinctUntilChanged(),
+            ) { notes, zone -> notes to zone }
+                .collect { com.x500x.cursimple.app.notice.MemoReminderScheduler.refresh(this@ClassScheduleApplication) }
         }
 
         appScope.launch {
@@ -272,12 +285,20 @@ class ClassScheduleApplication : Application() {
 
         appScope.launch {
             appContainer.bootstrapJob.join()
+            var knownEventIds: Set<String> = emptySet()
             combine(
                 appContainer.scheduleEventRepository.eventsFlow,
                 appContainer.userPreferencesRepository.preferencesFlow.map { it.scheduleEventReminder },
-            ) { _, _ -> Unit }
+            ) { events, reminder -> events to reminder }
                 .distinctUntilChanged()
-                .collect {
+                .collect { (events, _) ->
+                    // Reschedule only covers surviving events; cancel alarms of events removed since the last pass.
+                    // Events deleted before this process started are not tracked, and their receiver ignores them anyway.
+                    val currentIds = events.mapTo(HashSet()) { it.id }
+                    (knownEventIds - currentIds).forEach { removedId ->
+                        runCatching { com.x500x.cursimple.app.notice.ScheduleEventReminderScheduler.cancel(this@ClassScheduleApplication, removedId) }
+                    }
+                    knownEventIds = currentIds
                     runCatching { com.x500x.cursimple.app.notice.ScheduleEventReminderScheduler.reschedule(this@ClassScheduleApplication) }
                         .onFailure { error -> ReminderLogger.warn("event_reminder.reschedule.failure", emptyMap(), error) }
                 }
@@ -289,7 +310,7 @@ class ClassScheduleApplication : Application() {
                 .distinctUntilChanged()
                 .drop(1)
                 .collect {
-                    appContainer.refreshWidgets()
+                    appContainer.refreshWidgetPresentation()
                 }
         }
     }

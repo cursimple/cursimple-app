@@ -1,6 +1,7 @@
 package com.x500x.cursimple.feature.schedule
 
 import com.x500x.cursimple.core.kernel.model.MemoPriority
+import com.x500x.cursimple.core.kernel.model.MemoDocumentRef
 import java.io.OutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -78,7 +79,7 @@ internal fun memoStripInline(text: String): String = memoInlineRuns(text).joinTo
 
 // ---- Markdown ----
 
-internal fun memoShareMarkdown(doc: MemoShareDocument): String = buildString {
+internal fun memoShareMarkdown(doc: MemoShareDocument, documentPaths: Map<String, String> = emptyMap()): String = buildString {
     val noteLevel = if (doc.single) 1 else 2
     doc.title?.let { title ->
         append("# ").append(title).append("\n\n")
@@ -93,9 +94,14 @@ internal fun memoShareMarkdown(doc: MemoShareDocument): String = buildString {
             append('\n')
             body.split('\n').forEach { line ->
                 val image = com.x500x.cursimple.core.kernel.model.MemoImageRef.parse(line)
+                val attachment = MemoDocumentRef.parse(line)
                 val heading = SHARE_HEADING.matchEntire(line)
                 if (image != null && doc.images.containsKey(image.id)) {
                     append("![").append(image.alt).append("](").append(doc.images.getValue(image.id).path).append(')')
+                } else if (attachment != null) {
+                    val path = documentPaths[attachment.id]
+                    if (path != null) append('[').append(attachment.name).append("](").append(path).append(')')
+                    else append(line)
                 } else if (heading != null) {
                     // Nest body headings under the note title.
                     append("#".repeat((heading.groupValues[1].length + noteLevel).coerceAtMost(6))).append(heading.groupValues[2])
@@ -137,6 +143,7 @@ private fun plainLine(block: MemoBlock): String = when (block) {
     is MemoBlock.Paragraph -> memoStripInline(block.text)
     is MemoBlock.Blank -> ""
     is MemoBlock.Image -> "[${block.ref.alt.ifBlank { "Image" }}]"
+    is MemoBlock.Document -> "[${block.ref.name}]"
     is MemoBlock.Divider -> "──────────"
 }
 
@@ -211,6 +218,7 @@ internal fun memoDocxDocumentXml(doc: MemoShareDocument, accentArgb: Int): Strin
                     color = MUTED_HEX,
                 )
                 is MemoBlock.Paragraph -> paragraph(runs = memoInlineRuns(block.text))
+                is MemoBlock.Document -> paragraph(runs = listOf(MemoInlineRun(block.ref.name)))
                 is MemoBlock.Blank -> Unit
                 is MemoBlock.Divider -> paragraph(runs = emptyList(), props = "<w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:color=\"$MUTED_HEX\"/></w:pBdr>")
                 is MemoBlock.Image -> {

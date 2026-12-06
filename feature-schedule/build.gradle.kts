@@ -13,6 +13,7 @@ android {
 
     defaultConfig {
         minSdk = 24
+        consumerProguardFiles("consumer-rules.pro")
     }
 
     buildFeatures {
@@ -30,6 +31,38 @@ android {
 tasks.withType<KotlinJvmCompile>().configureEach {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
+    }
+}
+
+// WordExtractor reads an InputStream. POI's desktop memory-map cleaner uses invokeExact,
+// which D8 cannot package for Android 24–25. Keep the read-only Word reader and its runtime.
+val desktopPoi = configurations.dependencyScope("desktopPoi")
+val desktopPoiJar = configurations.resolvable("desktopPoiJar") {
+    extendsFrom(desktopPoi.get())
+    isTransitive = false
+}
+val desktopOnlyPoiClasses = listOf(
+    "module-info.class",
+    "org/apache/poi/poifs/nio/CleanerUtil*.class",
+    "org/apache/poi/util/GenericRecordJsonWriter*.class",
+)
+val poiNoticePath = "META-INF/cursimple-poi"
+val androidPoiJar = tasks.register<Jar>("androidPoiJar") {
+    archiveFileName.set("poi-android-core.jar")
+    inputs.property("desktopOnlyPoiClasses", desktopOnlyPoiClasses)
+    inputs.property("poiNoticePath", poiNoticePath)
+    from({ desktopPoiJar.get().map { zipTree(it) } })
+    exclude(desktopOnlyPoiClasses)
+    eachFile {
+        if (path == "META-INF/LICENSE" || path == "META-INF/NOTICE") {
+            path = "$poiNoticePath/$name"
+        }
+    }
+}
+
+configurations.configureEach {
+    if (name != desktopPoi.name && name != desktopPoiJar.name) {
+        exclude(group = "org.apache.poi", module = "poi")
     }
 }
 
@@ -56,6 +89,11 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons.extended)
     implementation(libs.zxing.core)
+    implementation(libs.apache.poi.scratchpad)
+    add(desktopPoi.name, libs.apache.poi.core)
+    implementation(files(androidPoiJar))
+    implementation(libs.apache.commons.collections)
+    implementation(libs.sparse.bitset)
     implementation(libs.androidx.camera.core)
     implementation(libs.androidx.camera.camera2)
     implementation(libs.androidx.camera.lifecycle)

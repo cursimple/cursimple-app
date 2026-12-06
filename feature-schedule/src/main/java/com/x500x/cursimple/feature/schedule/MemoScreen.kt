@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -67,6 +68,9 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,8 +85,6 @@ import com.x500x.cursimple.core.kernel.model.allCoursesWith
 import com.x500x.cursimple.core.kernel.model.dueState
 import com.x500x.cursimple.core.kernel.model.memoComparator
 import com.x500x.cursimple.core.kernel.model.memoCourseKey
-import com.x500x.cursimple.core.kernel.model.toggleChecklistLine
-import com.x500x.cursimple.core.kernel.model.parseChecklistLine
 import com.x500x.cursimple.core.kernel.model.visibleScheduleCourses
 import com.x500x.cursimple.core.kernel.time.BeijingTime
 import com.x500x.cursimple.feature.plugin.ui.AppOutlinedButton
@@ -361,9 +363,9 @@ internal fun MemoScreen(
     fun update(note: MemoNote) = onSave(note.copy(updatedAt = System.currentTimeMillis()))
 
     pendingCompletion?.let { request ->
-        MemoCompletionDialog(request.label, onConfirm = {
+        MemoCompletionDialog(request.label, request.wasCompleted, onConfirm = {
             pendingCompletion = null
-            memos.firstOrNull { it.id == request.noteId }?.let(request::completedNote)?.let(::update)
+            memos.firstOrNull { it.id == request.noteId }?.let(request::applyTo)?.let(::update)
         }, onDismiss = { pendingCompletion = null })
     }
 
@@ -437,11 +439,7 @@ internal fun MemoScreen(
                             notebook = notebookOf[note.courseKey],
                             showNotebook = inAll || searching,
                             onOpen = { editing = note },
-                            onToggleLine = { line ->
-                                if (note.body.lines().getOrNull(line)?.let(::parseChecklistLine)?.first == true) {
-                                    update(note.copy(body = toggleChecklistLine(note.body, line)))
-                                } else pendingCompletion = MemoCompletionRequest.from(note, line)
-                            },
+                            onToggleLine = { line -> pendingCompletion = MemoCompletionRequest.from(note, line) },
                             onToggleCompleted = { pendingCompletion = MemoCompletionRequest.from(note) },
                             onTogglePinned = { update(note.copy(pinned = !note.pinned)) },
                             onShare = { sharingNote = note },
@@ -469,7 +467,7 @@ internal fun MemoScreen(
                                 showNotebook = inAll || searching,
                                 onOpen = { editing = note },
                                 onToggleLine = null,
-                                onToggleCompleted = { update(note.copy(completed = !note.completed)) },
+                                onToggleCompleted = { pendingCompletion = MemoCompletionRequest.from(note) },
                                 onTogglePinned = { update(note.copy(pinned = !note.pinned)) },
                                 onShare = { sharingNote = note },
                                 onDelete = { pendingDelete = note },
@@ -890,22 +888,24 @@ private fun MemoCard(
 private fun MemoDoneToggle(done: Boolean, onClick: () -> Unit) {
     val haptics = rememberAppHaptics()
     val primary = MaterialTheme.colorScheme.primary
+    val label = stringResource(if (done) R.string.memo_mark_undone else R.string.memo_mark_done)
     Box(
         modifier = Modifier
             .size(24.dp)
             .clip(CircleShape)
             .background(if (done) primary else Color.Transparent)
             .border(2.dp, if (done) primary else MaterialTheme.colorScheme.outline, CircleShape)
-            .clickable {
-                if (!done) haptics.confirm() else haptics.click()
+            .toggleable(value = done, role = Role.Checkbox) {
+                haptics.click()
                 onClick()
-            },
+            }
+            .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
         if (done) {
             Icon(
                 imageVector = Icons.Rounded.Check,
-                contentDescription = stringResource(R.string.memo_mark_undone),
+                contentDescription = null,
                 tint = MaterialTheme.colorScheme.onPrimary,
                 modifier = Modifier.size(16.dp),
             )

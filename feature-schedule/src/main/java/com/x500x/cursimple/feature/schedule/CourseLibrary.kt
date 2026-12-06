@@ -35,10 +35,13 @@ internal fun buildCourseLibrary(
     pluginCourses: List<CourseItem>,
     manualCourses: List<CourseItem>,
 ): List<CourseLibraryEntry> {
-    val manual = manualCourses.visibleScheduleCourses()
-    val pluginIds = pluginCourses.mapTo(mutableSetOf()) { it.id }
+    val hiddenIds = manualCourses.filter { it.hidden || it.purged }.mapTo(hashSetOf()) { it.id }
+    val manual = manualCourses.visibleScheduleCourses().filterNot { it.hidden || it.purged }
+    val visiblePluginCourses = pluginCourses.visibleScheduleCourses()
+        .filterNot { it.hidden || it.purged || it.id in hiddenIds }
+    val pluginIds = visiblePluginCourses.mapTo(mutableSetOf()) { it.id }
     val manualIds = manual.mapTo(mutableSetOf()) { it.id }
-    val plugin = pluginCourses.visibleScheduleCourses().filterNot { it.id in manualIds }
+    val plugin = visiblePluginCourses.filterNot { it.id in manualIds }
     return plugin.map { CourseLibraryEntry(it, CourseSource.Plugin) } +
         manual.map { CourseLibraryEntry(it, CourseSource.Manual, overridesPlugin = it.id in pluginIds) }
 }

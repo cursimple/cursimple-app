@@ -202,6 +202,8 @@ internal class FastTransfer(
         onProgress: (downloaded: Long, total: Long) -> Unit,
     ): DownloadCandidate {
         require(mirrors.isNotEmpty() && total > 0L)
+        // total comes from a remote Content-Range; cap it before setLength so a hostile mirror cannot reserve arbitrary disk.
+        if (total > MAX_SEGMENTED_BYTES) throw IOException("Advertised size $total exceeds download limit")
         target.parentFile?.mkdirs()
         val chunkSize = chunkSizeFor(total)
         val state = SegmentState(((total + chunkSize - 1) / chunkSize).toInt(), clock)
@@ -356,6 +358,7 @@ internal class FastTransfer(
         const val MAX_CHUNK_ATTEMPTS = 5
         private const val BUFFER_BYTES = 32 * 1024
         private const val MAX_IN_MEMORY = 64L * 1024 * 1024
+        const val MAX_SEGMENTED_BYTES = 1L * 1024 * 1024 * 1024
         private const val PROGRESS_INTERVAL_MILLIS = 120L
         private const val WORKER_IDLE_MILLIS = 40L
         private const val MIN_SPEED_SAMPLE_BYTES = 64L * 1024

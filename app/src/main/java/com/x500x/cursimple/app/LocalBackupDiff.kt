@@ -26,9 +26,12 @@ internal data class LocalBackupDiffResult(
     val currentMemoImageCount: Int,
     val incomingMemoImageCount: Int,
     val memoImagesChanged: Boolean,
+    val currentMemoDocumentCount: Int,
+    val incomingMemoDocumentCount: Int,
+    val memoDocumentsChanged: Boolean,
 ) {
     val isEmpty: Boolean
-        get() = stores.isEmpty() && !memoImagesChanged
+        get() = stores.isEmpty() && !memoImagesChanged && !memoDocumentsChanged
 }
 
 data class LocalBackupExportSummary(
@@ -59,6 +62,10 @@ internal object LocalBackupDiff {
             incomingMemoImageCount = incoming.memoImages.size,
             memoImagesChanged = includesMemos &&
                 current.memoImages.associateBy { it.id } != incoming.memoImages.associateBy { it.id },
+            currentMemoDocumentCount = current.memoDocuments.size,
+            incomingMemoDocumentCount = incoming.memoDocuments.size,
+            memoDocumentsChanged = includesMemos &&
+                current.memoDocuments.associateBy { it.id } != incoming.memoDocuments.associateBy { it.id },
         )
     }
 

@@ -17,6 +17,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.background
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
@@ -76,6 +79,7 @@ import com.x500x.cursimple.app.update.autoUpdateCheckDue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.lifecycle.repeatOnLifecycle
 import com.x500x.cursimple.app.update.UpdatePanelStatus
+import com.x500x.cursimple.app.update.UpdateStatusReason
 import com.x500x.cursimple.app.update.UpdateDownloadSession
 import com.x500x.cursimple.app.update.UpdateDownloadState
 import androidx.compose.runtime.collectAsState
@@ -96,6 +100,7 @@ import com.x500x.cursimple.feature.plugin.ui.AppAlertDialog
 import com.x500x.cursimple.feature.plugin.ui.AppDialogTone
 import com.x500x.cursimple.feature.plugin.ui.AppDialogPrimaryButton
 import com.x500x.cursimple.feature.plugin.ui.AppDialogSecondaryButton
+import com.x500x.cursimple.feature.plugin.ui.AppMotion
 import androidx.compose.material.icons.rounded.Restore
 
 /** Drawer update dialog shares the About page's check and download controls. */
@@ -214,18 +219,25 @@ private fun UpdateHistoryRow(
                     tint = MaterialTheme.colorScheme.primary,
                 )
             }
-            if (expanded) {
-                Spacer(Modifier.height(6.dp))
-                if (release.notes.isBlank()) {
-                    Text(
-                        text = stringResource(R.string.update_history_no_notes),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    // Render release descriptions as Markdown.
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ReleaseNotesBody(release.notes)
+            val motionOn = AppMotion.isMotionEnabled(LocalContext.current)
+            AnimatedVisibility(
+                visible = expanded,
+                enter = if (motionOn) AppMotion.revealEnter else EnterTransition.None,
+                exit = if (motionOn) AppMotion.revealExit else ExitTransition.None,
+            ) {
+                Column {
+                    Spacer(Modifier.height(6.dp))
+                    if (release.notes.isBlank()) {
+                        Text(
+                            text = stringResource(R.string.update_history_no_notes),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        // Render release descriptions as Markdown.
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ReleaseNotesBody(release.notes)
+                        }
                     }
                 }
             }
@@ -237,7 +249,6 @@ private fun UpdateHistoryRow(
 fun UpdateCheckDialog(
     autoCheckEnabled: Boolean,
     betaUpdatesEnabled: Boolean,
-    ignoredUpdateVersionCode: Int?,
     updateNotice: UpdateNoticeState,
     onAutoCheckEnabledChange: (Boolean) -> Unit,
     onBetaUpdatesEnabledChange: (Boolean) -> Unit,
@@ -259,14 +270,12 @@ fun UpdateCheckDialog(
                 UpdateCheckSection(
                     autoCheckEnabled = autoCheckEnabled,
                     betaUpdatesEnabled = betaUpdatesEnabled,
-                    ignoredUpdateVersionCode = ignoredUpdateVersionCode,
                     updateNotice = updateNotice,
                     onAutoCheckEnabledChange = onAutoCheckEnabledChange,
                     onBetaUpdatesEnabledChange = onBetaUpdatesEnabledChange,
                     onIgnoreUpdateVersion = onIgnoreUpdateVersion,
                     onUpdateFound = onUpdateFound,
                     onUpdateNoticeCleared = onUpdateNoticeCleared,
-                    checkOnOpen = true,
                 )
             }
         },
@@ -277,17 +286,15 @@ fun UpdateCheckDialog(
 }
 
 @Composable
-fun UpdateCheckSection(
+private fun UpdateCheckSection(
     autoCheckEnabled: Boolean,
     betaUpdatesEnabled: Boolean,
-    ignoredUpdateVersionCode: Int?,
     updateNotice: UpdateNoticeState,
     onAutoCheckEnabledChange: (Boolean) -> Unit,
     onIgnoreUpdateVersion: (Int?) -> Unit,
     onUpdateFound: (Int, String) -> Unit,
     onUpdateNoticeCleared: () -> Unit,
     modifier: Modifier = Modifier,
-    checkOnOpen: Boolean = false,
     onBetaUpdatesEnabledChange: ((Boolean) -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -327,7 +334,6 @@ fun UpdateCheckSection(
     }
     var pendingUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
     var pendingRollback by remember { mutableStateOf<AppUpdateInfo?>(null) }
-    var autoCheckedForCurrentEntry by rememberSaveable { mutableStateOf(resumed != null) }
     // Retain the discovered release for direct download and release-note access.
     var foundUpdate by remember {
         mutableStateOf(
@@ -374,7 +380,7 @@ fun UpdateCheckSection(
         }
     }
 
-    fun checkUpdate(manual: Boolean) {
+    fun checkUpdate() {
         if (checking) return
         checkJob = scope.launch {
             checking = true
@@ -394,16 +400,11 @@ fun UpdateCheckSection(
                 }
                 is AppUpdateCheckResult.Available -> {
                     onUpdateFound(result.info.versionCode, result.info.versionName)
-                    val ignored = ignoredUpdateVersionCode == result.info.versionCode
-                    if (!ignored) scope.launch { prefetcher.prefetch(result.info.tagName, result.info.releaseNotes) }
-                    when {
-                        manual -> {
-                            pendingUpdate = result.info
-                            status = UpdatePanelStatus.Available(result.info.versionName)
-                        }
-                        ignored -> status = UpdatePanelStatus.Ignored(result.info.versionName)
-                        else -> status = UpdatePanelStatus.Available(result.info.versionName)
+                    if (updateNotice.ignoredVersionCode != result.info.versionCode) {
+                        scope.launch { prefetcher.prefetch(result.info.tagName, result.info.releaseNotes) }
                     }
+                    pendingUpdate = result.info
+                    status = UpdatePanelStatus.Available(result.info.versionName)
                 }
                 is AppUpdateCheckResult.Rollback -> {
                     pendingRollback = result.info
@@ -424,25 +425,11 @@ fun UpdateCheckSection(
         checking = false
         foundUpdate = null
         dismissPendingUpdate()
-        checkUpdate(manual = checkOnOpen)
+        checkUpdate()
     }
 
-    LaunchedEffect(autoCheckEnabled) {
-        if (checkOnOpen) {
-            if (!autoCheckedForCurrentEntry) {
-                autoCheckedForCurrentEntry = true
-                checkUpdate(manual = true)
-            }
-            return@LaunchedEffect
-        }
-        if (!autoCheckEnabled) {
-            autoCheckedForCurrentEntry = false
-            return@LaunchedEffect
-        }
-        if (autoCheckEnabled && !autoCheckedForCurrentEntry) {
-            autoCheckedForCurrentEntry = true
-            checkUpdate(manual = false)
-        }
+    LaunchedEffect(Unit) {
+        if (resumed == null) checkUpdate()
     }
 
     Column(
@@ -500,7 +487,7 @@ fun UpdateCheckSection(
                 else -> stringResource(R.string.update_dialog_update)
             },
             highlighted = update != null,
-            onClick = { if (update != null) downloadAndInstall(update) else checkUpdate(manual = true) },
+            onClick = { if (update != null) downloadAndInstall(update) else checkUpdate() },
             onRowClick = update?.let { { pendingUpdate = it } },
         )
         if (downloading && pendingUpdate == null) {
@@ -550,6 +537,7 @@ fun AutomaticUpdateCheck(
     updateNotice: UpdateNoticeState,
     onUpdateFound: (Int, String) -> Unit,
     onUpdateNoticeCleared: () -> Unit,
+    onOfferChanged: (Boolean, AppUpdateInfo?) -> Unit,
 ) {
     val context = LocalContext.current
     val checker = remember { AppUpdateChecker(
@@ -560,6 +548,7 @@ fun AutomaticUpdateCheck(
     val prefetcher = remember(checker) { releasePrefetcher(context, checker) }
     val pollStore = remember(context) { UpdatePollStore(context) }
     val latestNotice by rememberUpdatedState(updateNotice)
+    val reportOffer by rememberUpdatedState(onOfferChanged)
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     LaunchedEffect(autoCheckEnabled, betaUpdatesEnabled, lifecycleOwner) {
         if (!autoCheckEnabled) return@LaunchedEffect
@@ -582,6 +571,7 @@ fun AutomaticUpdateCheck(
                         is AppUpdateCheckResult.Available -> {
                             pollStore.setLastCheckAtMillis(System.currentTimeMillis())
                             onUpdateFound(result.info.versionCode, result.info.versionName)
+                            reportOffer(betaUpdatesEnabled, result.info)
                             val found = latestNotice.copy(
                                 versionCode = result.info.versionCode,
                                 versionName = result.info.versionName,
@@ -594,9 +584,14 @@ fun AutomaticUpdateCheck(
                         AppUpdateCheckResult.UpToDate, AppUpdateCheckResult.NoRelease -> {
                             pollStore.setLastCheckAtMillis(System.currentTimeMillis())
                             onUpdateNoticeCleared()
+                            reportOffer(betaUpdatesEnabled, null)
                         }
                         // Offer downgrades only during manual checks; failed automatic checks retry later.
-                        is AppUpdateCheckResult.Rollback -> pollStore.setLastCheckAtMillis(System.currentTimeMillis())
+                        is AppUpdateCheckResult.Rollback -> {
+                            pollStore.setLastCheckAtMillis(System.currentTimeMillis())
+                            onUpdateNoticeCleared()
+                            reportOffer(betaUpdatesEnabled, null)
+                        }
                         else -> pollStore.setLastFailureAtMillis(System.currentTimeMillis())
                     }
                 }
@@ -604,6 +599,31 @@ fun AutomaticUpdateCheck(
             }
         }
     }
+}
+
+@Composable
+internal fun UpdateOfferDialog(info: AppUpdateInfo, onIgnore: () -> Unit, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val session = remember(context) { UpdateDownloadSession.get(context) }
+    val state by session.state.collectAsState()
+    val downloading = state as? UpdateDownloadState.Downloading
+    val downloaded = (state as? UpdateDownloadState.Done)
+        ?.takeIf { it.info.versionCode == info.versionCode && it.file.exists() }?.file
+    val failure = (state as? UpdateDownloadState.Failed)
+        ?.takeIf { it.info.versionCode == info.versionCode }?.reason
+    UpdateAvailableDialog(
+        info = info,
+        downloading = downloading != null,
+        downloadProgress = downloading?.progress?.takeIf { downloading.info.versionCode == info.versionCode },
+        downloadedApk = downloaded,
+        downloadFailure = failure,
+        onUpdate = {
+            if (downloaded != null) AppUpdateInstaller.openInstall(context, downloaded)
+            else if (session.state.value !is UpdateDownloadState.Downloading) session.start(info)
+        },
+        onIgnore = onIgnore,
+        onDismiss = onDismiss,
+    )
 }
 
 /** Show notes after an upgrade; [lastSeenVersionCode] zero denotes a fresh install. */
@@ -773,16 +793,23 @@ internal fun UpdateAvailableDialog(
     downloading: Boolean,
     downloadProgress: AppUpdateDownloadProgress? = null,
     downloadedApk: File?,
+    downloadFailure: UpdateStatusReason? = null,
     onUpdate: () -> Unit,
     onIgnore: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val notesScroll = rememberScrollState()
     AppAlertDialog(
+        stackActions = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.3f,
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(22.dp)) },
         title = { Text(stringResource(R.string.update_dialog_title, info.versionName)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(notesScroll),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 Text(
                     text = stringResource(R.string.update_dialog_version_code, info.versionCode),
                     style = MaterialTheme.typography.bodyMedium,
@@ -799,6 +826,9 @@ internal fun UpdateAvailableDialog(
                 )
                 if (downloading) {
                     UpdateDownloadProgressRow(downloadProgress)
+                }
+                if (downloadFailure != null) {
+                    Text(context.updateStatusText(downloadFailure), color = MaterialTheme.colorScheme.error)
                 }
                 UpdateSecondaryChoice(
                     title = stringResource(R.string.update_dialog_ignore),
@@ -910,7 +940,6 @@ private fun updatePanelStatusText(status: UpdatePanelStatus): String = when (sta
     UpdatePanelStatus.UpToDate -> stringResource(R.string.update_status_up_to_date)
     is UpdatePanelStatus.Available -> stringResource(R.string.update_status_available, status.versionName)
     is UpdatePanelStatus.Rollback -> stringResource(R.string.update_status_rollback, status.versionName)
-    is UpdatePanelStatus.Ignored -> stringResource(R.string.update_status_ignored, status.versionName)
     is UpdatePanelStatus.IgnoredManual ->
         stringResource(R.string.update_status_ignored_manual, status.versionName)
     is UpdatePanelStatus.Downloading -> stringResource(R.string.update_status_downloading, status.fileName)

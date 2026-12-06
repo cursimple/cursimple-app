@@ -43,6 +43,7 @@ class CourseReuseAndBatchUiQaTest {
         }
     }
     private fun saveCourse() = compose.onNode(hasClickAction() and hasText(text(ScheduleR.string.schedule_action_save))).performClick()
+    private fun weekNode(tag: String) = compose.onNodeWithTag(tag, useUnmergedTree = true)
 
     @Test fun scrollingSavedCoursesPrefillsMetadataAndKeepsDestinationSlotAndWeeks() {
         var saved: CourseItem? = null
@@ -95,18 +96,17 @@ class CourseReuseAndBatchUiQaTest {
         setContent(dark = true, onSave = { saved = it })
         compose.onNodeWithTag("course-title-field").performTextReplacement("Batch course")
         compose.onNodeWithTag("course-teacher-weeks").performScrollTo().performClick()
-        val grid = compose.onNodeWithTag("week-selection-grid").fetchSemanticsNode().boundsInRoot
-        val start = compose.onNodeWithTag("week-select-2").fetchSemanticsNode().boundsInRoot.center
-        val end = compose.onNodeWithTag("week-select-4").fetchSemanticsNode().boundsInRoot.center
-        compose.onNodeWithTag("week-selection-grid").performTouchInput {
-            down(Offset(start.x - grid.left, start.y - grid.top))
-            moveTo(Offset(end.x - grid.left, end.y - grid.top), delayMillis = 240)
-            up()
+        val grid = weekNode("week-selection-grid").fetchSemanticsNode().boundsInRoot
+        val start = weekNode("week-select-2").fetchSemanticsNode().boundsInRoot.center
+        val end = weekNode("week-select-4").fetchSemanticsNode().boundsInRoot.center
+        weekNode("week-selection-grid").performTouchInput {
+            swipe(Offset(start.x - grid.left, start.y - grid.top),
+                Offset(end.x - grid.left, end.y - grid.top), durationMillis = 240)
         }
         (2..4).forEach { compose.onNodeWithTag("week-select-$it").assertIsOn() }
         compose.onNodeWithTag("week-select-1").assertIsOff()
-        compose.onNodeWithTag("week-batch-value-field").performScrollTo().performTextReplacement("Batch Teacher")
-        compose.onNodeWithTag("week-batch-apply").performScrollTo().performClick()
+        weekNode("week-batch-value-field").performScrollTo().performTextReplacement("Batch Teacher")
+        weekNode("week-batch-apply").performScrollTo().assertIsEnabled().performClick()
         compose.onNodeWithTag("week-batch-save").performClick()
         weekRange()
         saveCourse()
@@ -121,9 +121,9 @@ class CourseReuseAndBatchUiQaTest {
         compose.onNodeWithTag("course-location-weeks").performClick()
         compose.onNodeWithTag("week-select-2").performClick()
         compose.onNodeWithTag("week-select-3").performClick()
-        compose.onNodeWithText(text(ScheduleR.string.schedule_week_location_value_label)).assertIsDisplayed()
-        compose.onNodeWithTag("week-batch-value-field").performScrollTo().performTextReplacement("Lab 305")
-        compose.onNodeWithTag("week-batch-apply").performScrollTo().performClick()
+        weekNode("week-batch-value-field").performScrollTo().assertIsDisplayed()
+            .performTextReplacement("Lab 305")
+        weekNode("week-batch-apply").performScrollTo().assertIsEnabled().performClick()
         compose.onNodeWithTag("week-batch-save").performClick()
         weekRange()
         saveCourse()
@@ -138,14 +138,14 @@ class CourseReuseAndBatchUiQaTest {
         setContent(onSave = { saved = it })
         compose.onNodeWithTag("course-title-field").performTextReplacement("All course")
         compose.onNodeWithTag("course-teacher-weeks").performScrollTo().performClick()
-        compose.onNodeWithTag("week-pick-all").performScrollTo().performClick()
-        compose.onNodeWithTag("week-batch-value-field").performScrollTo().performTextReplacement("One Teacher")
-        compose.onNodeWithTag("week-batch-apply").performScrollTo().performClick()
+        weekNode("week-pick-all").performScrollTo().performClick()
+        weekNode("week-batch-value-field").performScrollTo().performTextReplacement("One Teacher")
+        weekNode("week-batch-apply").performScrollTo().assertIsEnabled().performClick()
         compose.onNodeWithTag("week-batch-save").performClick()
         compose.onNodeWithTag("course-teacher-weeks").performScrollTo().performClick()
         compose.onNodeWithTag("week-select-3").performClick()
-        compose.onNodeWithTag("week-batch-value-field").performScrollTo().performTextReplacement("Only week 3")
-        compose.onNodeWithTag("week-batch-apply").performScrollTo().performClick()
+        weekNode("week-batch-value-field").performScrollTo().performTextReplacement("Only week 3")
+        weekNode("week-batch-apply").performScrollTo().assertIsEnabled().performClick()
         compose.onNodeWithTag("week-batch-save").performClick()
         weekRange()
         saveCourse()

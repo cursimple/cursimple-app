@@ -26,9 +26,10 @@ fun scheduledCourseOccurrencesOn(
     holidayCalendar: HolidayCalendarSettings,
 ): List<ScheduledCourseOccurrence> {
     val visible = courses.filterNot { it.hidden || it.reminderOnly }
+    val coursesById = visible.distinctBy { it.id }.associateBy { it.id }
     val day = resolveScheduleDay(date, overrides, holidayCalendar)
     val movedSources = coursesMovedToWithOrigin(
-        date, overrides, courseById = { id -> visible.firstOrNull { it.id == id } },
+        date, overrides, courseById = coursesById::get,
         isOriginallyActive = { course, from -> termStartDate == null || course.isActiveInTermWeekNumber(resolveTermWeekNumber(termStartDate, from)) },
     ).associate { it.first.id to it.second }
     return coursesScheduledOn(date, visible, overrides, holidayCalendar, termStartDate)

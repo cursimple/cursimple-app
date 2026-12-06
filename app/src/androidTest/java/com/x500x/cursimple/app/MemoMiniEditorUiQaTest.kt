@@ -110,7 +110,10 @@ class MemoMiniEditorUiQaTest {
         compose.onNode(hasText(text(com.x500x.cursimple.feature.schedule.R.string.schedule_action_cancel)) and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
         compose.onNodeWithTag("memo-quick-body-check").assertIsOff().performClick()
         compose.onNode(hasText(text(com.x500x.cursimple.feature.schedule.R.string.memo_complete_confirm_action)) and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
-        compose.onNodeWithTag("memo-quick-body-check").assertIsOn()
+        compose.onNodeWithTag("memo-quick-body-check").assertIsOn().performClick()
+        compose.onNode(hasText(text(com.x500x.cursimple.feature.schedule.R.string.memo_reopen_confirm_action)) and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
+        compose.onNodeWithTag("memo-quick-body-check").assertIsOff().performClick()
+        compose.onNode(hasText(text(com.x500x.cursimple.feature.schedule.R.string.memo_complete_confirm_action)) and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
         compose.onNodeWithTag("memo-quick-body-1").performScrollTo().performTextReplacement("Second item")
         repeat(2) {
             compose.onNodeWithTag("memo-quick-body-1").performScrollTo().performClick()

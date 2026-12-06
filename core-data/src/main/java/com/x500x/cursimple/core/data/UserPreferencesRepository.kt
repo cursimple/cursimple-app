@@ -479,6 +479,7 @@ data class UserPreferences(
     val alarmPreNotice: AlarmPreNoticePreferences = AlarmPreNoticePreferences(),
     val autoSilenceSession: AutoSilenceSession = AutoSilenceSession(),
     val autoUpdateEnabled: Boolean = true,
+    val updatePopupEnabled: Boolean = false,
     val pluginAutoUpdateCheckEnabled: Boolean = true,
     val pluginUpdateBadgeEnabled: Boolean = true,
     val pluginUpdateCheckIntervalHours: Int = 6,
@@ -664,6 +665,7 @@ interface UserPreferencesRepository {
     suspend fun setAppTimeZoneId(zoneId: String?)
 
     suspend fun setAutoUpdateEnabled(enabled: Boolean)
+    suspend fun setUpdatePopupEnabled(enabled: Boolean)
     suspend fun setPluginUpdateOptions(autoCheck: Boolean, badge: Boolean, intervalHours: Int)
     suspend fun setIgnoredUpdateVersionCode(versionCode: Int?)
 
@@ -703,11 +705,12 @@ data class AppBackupPayload(
     @SerialName("createdAt") val createdAt: Long? = null,
     @SerialName("stores") val stores: List<PreferencesStoreSnapshot>,
     @SerialName("memoImages") val memoImages: List<com.x500x.cursimple.core.data.memo.MemoTransferImage> = emptyList(),
+    @SerialName("memoDocuments") val memoDocuments: List<com.x500x.cursimple.core.data.memo.MemoTransferDocument> = emptyList(),
 ) {
     fun store(name: String): PreferencesStoreSnapshot? = stores.firstOrNull { it.storeName == name }
 
     companion object {
-        const val CURRENT_VERSION = 2
+        const val CURRENT_VERSION = 3
         const val FILE_EXTENSION = ".json"
     }
 }

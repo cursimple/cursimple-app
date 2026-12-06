@@ -70,9 +70,8 @@ fun TermStatsContent(stats: TermStats?, modifier: Modifier = Modifier) {
         if (stats.courses.isEmpty()) {
             Text(stringResource(R.string.stats_no_courses), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
-            val biggest = stats.courses.maxOf { it.total }.coerceAtLeast(1)
             stats.courses.forEach { course ->
-                CourseShareRow(course, biggest)
+                CourseShareRow(course)
             }
         }
 
@@ -305,7 +304,7 @@ private fun WeekBars(perWeek: List<Int>, perWeekCourses: List<List<String>>) {
 }
 
 @Composable
-private fun CourseShareRow(course: CourseTermStat, biggest: Int) {
+private fun CourseShareRow(course: CourseTermStat) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
             Text(course.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, modifier = Modifier.weight(1f))
@@ -318,7 +317,7 @@ private fun CourseShareRow(course: CourseTermStat, biggest: Int) {
         Box(modifier = Modifier.fillMaxWidth().height(8.dp).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(4.dp))) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(course.total.toFloat() / biggest)
+                    .fillMaxWidth(course.progressFraction())
                     .height(8.dp)
                     .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(4.dp)),
             )

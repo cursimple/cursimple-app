@@ -19,6 +19,7 @@ import okhttp3.Callback
 import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
+import java.net.URI
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -31,6 +32,7 @@ class MarketIndexRepository(
     private val downloadBytesWithProgress: (suspend (String, (Long, Long) -> Unit) -> ByteArray)? = null,
 ) {
     suspend fun fetch(url: String): MarketIndexPayload = withContext(Dispatchers.IO) {
+        requireRemoteHttpsUrl(url)
         val raw = fetchText(url)
         val signedIndex = runCatching {
             json.decodeFromString<SignedMarketIndex>(raw)
@@ -57,6 +59,7 @@ class MarketIndexRepository(
     }
 
     suspend fun fetchComponentIndex(url: String): ComponentMarketIndexPayload = withContext(Dispatchers.IO) {
+        requireRemoteHttpsUrl(url)
         val raw = fetchText(url)
         runCatching { json.decodeFromString<ComponentMarketIndexPayload>(raw) }
             .getOrElse {
@@ -72,6 +75,7 @@ class MarketIndexRepository(
         url: String,
         onProgress: (downloaded: Long, total: Long) -> Unit = { _, _ -> },
     ): ByteArray = withContext(Dispatchers.IO) {
+        requireRemoteHttpsUrl(url)
         downloadBytesWithProgress?.let { return@withContext it(url, onProgress) }
         downloadBytes?.let { legacy ->
             onProgress(0L, -1L)
@@ -84,6 +88,14 @@ class MarketIndexRepository(
     }
 
     private companion object {
+        fun requireRemoteHttpsUrl(url: String) {
+            val uri = runCatching { URI(url.trim()) }.getOrNull()
+            require(
+                uri != null && uri.scheme.equals("https", ignoreCase = true) &&
+                    !uri.host.isNullOrBlank() && uri.rawUserInfo == null,
+            ) { "Remote plugin resources require an HTTPS URL" }
+        }
+
         fun defaultFetchText(client: OkHttpClient, url: String): String {
             val request = Request.Builder().url(url).build()
             client.newCall(request).execute().use { response ->
@@ -92,9 +104,17 @@ class MarketIndexRepository(
                     R.string.plugin_error_market_index_load_failed,
                     response.code,
                 )
-                return response.body.string()
+                // Bound the index read: a hostile or misconfigured host must not force an unbounded allocation.
+                val source = response.body.source()
+                source.request(MAX_INDEX_BYTES + 1)
+                if (source.buffer.size > MAX_INDEX_BYTES) {
+                    throw IOException("Market index exceeds $MAX_INDEX_BYTES bytes")
+                }
+                return source.readString(Charsets.UTF_8)
             }
         }
+
+        const val MAX_INDEX_BYTES = 8L * 1024 * 1024
 
         suspend fun defaultDownloadBytes(client: OkHttpClient, url: String, onProgress: (Long, Long) -> Unit): ByteArray =
             suspendCancellableCoroutine { continuation ->

@@ -16,6 +16,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
@@ -144,6 +145,8 @@ class AppUpdateChecker(
             if (result is AppUpdateCheckResult.Rollback) AppUpdateCheckResult.Rollback(info.copy(releaseNotes = notes))
             else AppUpdateCheckResult.Available(info.copy(releaseNotes = notes))
         }.getOrElse { error ->
+            // Never report cancellation (e.g. the caller's deadline) as a check failure.
+            if (error is CancellationException) throw error
             AppUpdateCheckResult.Failure(UpdateStatusReason.CheckError(describeUpdateError(error)))
         }
 
@@ -217,7 +220,7 @@ class AppUpdateChecker(
         if (candidates.isEmpty()) return null
         // Use [UpdateFeed.Miss] for request failure; null is reserved for settling timeout.
         val results = Channel<UpdateFeed>(Channel.UNLIMITED)
-        candidates.forEach { candidate ->
+        val requests = candidates.map { candidate ->
             detachedScope.launch {
                 results.trySend(runCatching { requestFeed(candidate) }.getOrNull() ?: UpdateFeed.Miss)
             }
@@ -241,6 +244,10 @@ class AppUpdateChecker(
                 }
             }
         }
+        // Losing requests are no longer needed: cancel any not yet started and close the channel so
+        // late answers are dropped. Requests already blocked in HttpURLConnection end at their socket timeouts.
+        requests.forEach { it.cancel() }
+        results.close()
         val manifests = found.filterIsInstance<UpdateFeed.Manifest>()
         return manifests.maxByOrNull { it.json.optInt("versionCode", -1) }
             ?: found.firstOrNull { it == UpdateFeed.NoRelease }
@@ -286,7 +293,7 @@ class AppUpdateChecker(
         val result = downloader.downloadText(
             request = DownloadRequest(
                 purpose = DownloadPurpose.GithubRepoFile,
-                url = "https://raw.githubusercontent.com/$repository/$tagName/$path",
+                url = "https://raw.githubusercontent.com/$repository/${encodePathSegment(tagName)}/$path",
                 repository = repository,
                 ref = tagName,
                 path = path,
@@ -303,10 +310,14 @@ class AppUpdateChecker(
         return null
     }
 
+    /** Percent-encode one URL path segment; `+` would be read as a literal plus, so use `%20` for spaces. */
+    private fun encodePathSegment(segment: String): String =
+        java.net.URLEncoder.encode(segment, Charsets.UTF_8.name()).replace("+", "%20")
+
     /** Release history follows [includePrerelease], matching the user's update channel. */
     suspend fun history(includePrerelease: Boolean = false): List<AppReleaseSummary>? =
         withContext(Dispatchers.IO) {
-            runCatching {
+            try {
                 val selection = selectReleaseSource(
                     "https://api.github.com/repos/$repository/releases?per_page=$RELEASE_PAGE_SIZE",
                     ::isJsonArrayBody,
@@ -314,20 +325,28 @@ class AppUpdateChecker(
                 val response = (selection as? UpdateSourceSelection.Success)
                     ?.response ?: return@withContext null
                 parseReleaseHistory(response.body, includePrerelease)
-            }.getOrNull()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                null
+            }
         }
 
     suspend fun releaseNotes(tagName: String, language: String = notesLanguageTag): String? = withContext(Dispatchers.IO) {
         releaseNotesFromRepo(tagName, language)?.let { return@withContext it }
-        runCatching {
+        try {
             val selection = selectReleaseSource(
-                "https://api.github.com/repos/$repository/releases/tags/$tagName",
+                "https://api.github.com/repos/$repository/releases/tags/${encodePathSegment(tagName)}",
                 ::isJsonObjectBody,
             )
             val response = (selection as? UpdateSourceSelection.Success)
                 ?.response ?: return@withContext null
             JSONObject(response.body).optString("body").trim().takeIf { it.isNotBlank() }
-        }.getOrNull()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            null
+        }
     }
 
     /** Unknown totals are -1; mirror retries restart [onProgress] at zero. */
@@ -371,7 +390,10 @@ class AppUpdateChecker(
                 val abi = json.optString("abi")
                 val sha256 = json.optString("sha256")
                 val downloadUrl = json.optString("downloadUrl")
-                if (fileName.isBlank() || abi.isBlank() || sha256.isBlank() || downloadUrl.isBlank()) {
+                // The name becomes a file under the updates cache; reject anything that could escape it.
+                if (fileName.isBlank() || abi.isBlank() || sha256.isBlank() || downloadUrl.isBlank() ||
+                    !SAFE_APK_FILE_NAME.matches(fileName)
+                ) {
                     null
                 } else {
                     AppUpdateAsset(
@@ -633,6 +655,8 @@ class AppUpdateChecker(
 
         const val UPDATE_MANIFEST_NAME = "update.json"
         private const val RELEASE_PAGE_SIZE = 20
+        /** Plain APK file name: no separators, no leading dot, so it cannot climb out of the updates cache. */
+        private val SAFE_APK_FILE_NAME = Regex("""[A-Za-z0-9][A-Za-z0-9._-]*\.apk""", RegexOption.IGNORE_CASE)
         private const val GITHUB_API_ACCEPT = "application/vnd.github+json"
         val USER_AGENT = "CurSimple/${BuildConfig.VERSION_NAME}"
         const val NETWORK_TIMEOUT_MILLIS = 8_000

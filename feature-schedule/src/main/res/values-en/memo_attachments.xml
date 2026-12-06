@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="memo_attachment_preview_word">Preview Word</string>
+    <string name="memo_attachment_preview_text">Preview text</string>
+    <string name="memo_attachment_play_audio">Play audio</string>
+    <string name="memo_attachment_play_video">Play video</string>
+    <string name="memo_attachment_play">Play</string>
+    <string name="memo_attachment_pause">Pause</string>
+    <string name="memo_attachment_seek">Playback position</string>
+    <string name="memo_attachment_retry">Retry</string>
+    <string name="memo_attachment_open_external">Open in another app</string>
+    <string name="memo_attachment_play_error">Could not play. The file may be damaged or use an unsupported codec.</string>
+    <string name="memo_attachment_preview_error">Could not preview the file. It may be damaged or password-protected.</string>
+    <string name="memo_attachment_preview_empty">This file has no content to preview.</string>
+    <string name="memo_attachment_word_picture">Picture in the document</string>
+    <string name="memo_attachment_picture_unavailable">Could not preview this picture</string>
+    <string name="memo_attachment_text_limit">Showing the start of this file. Open it in another app to see the rest.</string>
+    <string name="memo_attachment_share_large">Attachments are too large. Select Markdown (ZIP with attachments) to share the originals.</string>
+    <string name="memo_attachment_details">Attachment details</string>
+    <string name="memo_attachment_excel">Excel spreadsheet</string>
+    <string name="memo_attachment_powerpoint">PowerPoint presentation</string>
+    <string name="memo_attachment_format">Format: %1$s</string>
+    <string name="memo_attachment_size">Size: %1$s</string>
+    <string name="memo_attachment_summary">%1$s · %2$s</string>
+</resources>

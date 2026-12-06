@@ -74,7 +74,10 @@ internal suspend fun renderExtensionPdfPage(file: File, index: Int, width: Int):
 }
 
 @Composable
-internal fun ExtensionPdfPreview(file: File, onDismiss: () -> Unit) {
+internal fun ExtensionPdfPreview(file: File, onDismiss: () -> Unit) = PdfFilePreview(file, onDismiss = onDismiss)
+
+@Composable
+fun PdfFilePreview(file: File, title: String? = null, onDismiss: () -> Unit) {
     var index by rememberSaveable(file.path) { mutableIntStateOf(0) }
     var pageCount by remember(file.path) { mutableIntStateOf(0) }
     var page by remember(file.path) { mutableStateOf<PdfPageImage?>(null) }
@@ -93,7 +96,8 @@ internal fun ExtensionPdfPreview(file: File, onDismiss: () -> Unit) {
                 Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(Modifier.weight(1f)) {
-                        Text(stringResource(R.string.extension_pdf_title), style = MaterialTheme.typography.titleMedium)
+                        Text(title ?: stringResource(R.string.extension_pdf_title), style = MaterialTheme.typography.titleMedium,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(stringResource(R.string.extension_pdf_gesture_hint), style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }

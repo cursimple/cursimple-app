@@ -172,14 +172,17 @@
     <string name="update_status_no_release">仓库暂无发布版本。</string>
     <string name="update_status_manifest_missing">最新 Release 缺少 update.json，无法自动更新。</string>
     <string name="update_status_up_to_date">当前已经是最新版本。</string>
-    <string name="update_status_ignored">v%1$s 已被忽略，本次自动检查不再提示。</string>
     <string name="update_status_available">发现新版本 v%1$s。</string>
     <string name="update_status_available_tap">发现新版本 v%1$s，点这里看更新内容</string>
     <string name="update_status_ignored_manual">已忽略 v%1$s。手动检查仍可更新。</string>
     <string name="update_section_title">应用更新</string>
     <string name="update_auto_check_title">自动检查更新</string>
-    <string name="update_auto_check_on">启动和使用时静默检查，发现新版本只在侧边栏和菜单上亮红点，不弹窗</string>
+    <string name="update_auto_check_on">启动和使用时检查，发现新版本会显示红点</string>
     <string name="update_auto_check_off">仅手动检查，查到新版本后同样会保留红点</string>
+    <string name="update_popup_title">自动弹窗提醒</string>
+    <string name="update_popup_off">有新版本时只显示红点</string>
+    <string name="update_popup_on">自动检查发现新版本时弹窗提醒</string>
+    <string name="update_popup_needs_auto_check">开启自动检查更新后，此设置才会生效</string>
     <string name="update_check_title">检查更新</string>
     <string name="update_check_checking">检查中…</string>
     <string name="update_check_button">检查</string>
@@ -493,6 +496,7 @@
     <string name="ie_local_backup_deleted">删除</string>
     <string name="ie_local_backup_no_changes">备份内容与当前设备完全一致，没有变化。</string>
     <string name="ie_local_backup_change_store">%1$s：%2$s</string>
+    <string name="ie_local_backup_import_documents">笔记文档：%1$d 份 → %2$d 份</string>
     <string name="ie_local_backup_import_images">笔记图片有变化：本机 %1$d 张，备份 %2$d 张</string>
     <string name="ie_local_backup_not_restored">%1$s（备份不含此类别，恢复时保留）</string>
     <string name="ie_local_backup_restore_confirm">确认覆盖并恢复</string>
@@ -848,7 +852,12 @@
         <item quantity="other">%1$d 门课因缺少节次时间未写入</item>
     </plurals>
     <string name="settings_background_crop_title">调整背景</string>
-    <string name="settings_background_crop_hint">预览框按课表比例显示。拖动移动画面，可一路拖到图片边缘；双指缩放调整取图范围。</string>
+    <string name="settings_schedule_background_image_formats">支持静态图片、GIF 和动态 WebP</string>
+    <string name="settings_background_animated_crop_hint">课表会居中填充动态图片。导入时会优化 GIF，预览显示首帧。</string>
+    <string name="settings_background_animated_legacy_hint">此 Android 版本会保存首帧作为课表背景。</string>
+    <string name="settings_background_import_working">处理中…</string>
+    <string name="settings_background_import_failed">无法保存这张图片。请检查文件是否损坏，或试试尺寸更小、时长更短的图片。</string>
+    <string name="settings_background_crop_hint">拖动图片调整位置，双指缩放调整取图范围。</string>
     <string name="settings_beta_updates_title">测试版更新</string>
     <string name="settings_beta_updates_on">已开启 · 更新检查会包含预发布版本</string>
     <string name="settings_beta_updates_off">关闭 · 只检查正式版本</string>
@@ -1139,11 +1148,11 @@
     <string name="widget_guide_oneplus_step2">依次选择「卡片」→「插件」，找到「课简」。</string>
     <string name="widget_guide_oneplus_step3">长按要添加的小组件，拖到桌面空位后松手。</string>
     <string name="widget_guide_oneplus_step4">想改尺寸时，长按桌面小组件，松手后等待一会；出现边框或控制点后即可拖动调整大小。</string>
-    <string name="widget_guide_huawei_title">华为 / 鸿蒙（支持 Android 的版本）</string>
-    <string name="widget_guide_huawei_step1">在桌面双指捏合，进入桌面编辑。</string>
-    <string name="widget_guide_huawei_step2">进入「服务卡片」，向下滑到最底部，打开「窗口小工具」。</string>
-    <string name="widget_guide_huawei_step3">在按字母排列的小工具列表里找到「课简」，选择实际卡片并添加到桌面。</string>
-    <string name="widget_guide_huawei_step4">这个入口适用于支持 Android 应用的鸿蒙版本。NEXT 及以上的原生服务卡片需要鸿蒙应用的 Form Kit，Android APK 的小组件不会自动成为原生卡片。</string>
+    <string name="widget_guide_huawei_title">华为 / 鸿蒙</string>
+    <string name="widget_guide_huawei_step1">在桌面双指捏合，把桌面缩小。</string>
+    <string name="widget_guide_huawei_step2">点击「卡片」，进入「全部卡片」。</string>
+    <string name="widget_guide_huawei_step3">滑到「全部卡片」最底部的「插件」，找到「课简」，选择要添加的卡片并放到桌面。</string>
+    <string name="widget_guide_huawei_step4">旧版鸿蒙没有「卡片」入口时，可以试试「服务卡片」→ 最底部「窗口小工具」。找不到时搜索「课简」。</string>
     <string name="widget_guide_xiaomi_title">小米 / 红米</string>
     <string name="widget_guide_xiaomi_step1">在桌面双指捏合，点击底部「添加小部件」。</string>
     <string name="widget_guide_xiaomi_step2">点右上角搜索；如果当前页只有系统卡片，继续进入底部「安卓小部件」。</string>
@@ -1162,7 +1171,7 @@
     <string name="widget_manual_step3">3. 找到「课简」或搜索「课简」</string>
     <string name="widget_manual_step4">4. 长按「%1$s」并拖到桌面空位后松手</string>
     <string name="widget_manual_hint_miui">小米 / 红米：长按桌面空白处 → 添加小部件 → 搜索「今日安排」「下一节课」，或往下翻到「安卓小部件」里的课简。长按应用图标弹出的「添加小部件」只列出小米审核上架的小部件，课简不在那里。\n一键添加没有弹窗时，到「应用信息 → 权限管理」打开「桌面快捷方式」「后台弹出界面」。</string>
-    <string name="widget_manual_hint_huawei">桌面双指捏合 → 服务卡片 → 最底部「窗口小工具」→ 课简。请使用手机的系统桌面；若应用运行在兼容容器中，容器是否向系统桌面提供小组件由容器决定。</string>
+    <string name="widget_manual_hint_huawei">桌面双指捏合缩小 → 卡片 → 全部卡片 → 最底部「插件」→ 课简。请使用手机的系统桌面；若应用运行在兼容容器中，容器是否向系统桌面提供小组件由容器决定。</string>
     <string name="widget_manual_hint_oppo">如果一键添加仍然没有弹窗，可到「应用信息 → 权限管理」检查「悬浮窗」和后台弹出相关权限。</string>
     <string name="widget_manual_hint_other">如果仍无法唤起添加确认，可到「应用信息 → 权限」检查「悬浮窗」。</string>
     <string name="widget_manual_title">手动添加到桌面</string>

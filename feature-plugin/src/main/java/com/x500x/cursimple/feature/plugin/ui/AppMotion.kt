@@ -1,5 +1,9 @@
 package com.x500x.cursimple.feature.plugin.ui
 
+import android.animation.ValueAnimator
+import android.content.Context
+import android.os.Build
+import android.provider.Settings
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -40,19 +44,18 @@ object AppMotion {
     const val SWITCH_MILLIS = 250
     const val PUSH_MILLIS = 300
     const val POP_MILLIS = 240
-    private const val FADE_OUT_MILLIS = 80
+    private const val FADE_OVERLAP_MILLIS = 90
 
     /**
-     * Shared-axis change between sibling pages: both drift the same way, the old one fades out first
-     * so the two never sit on top of each other at half opacity.
+     * Keep the outgoing page visible while the incoming page starts drawing.
      */
     fun sharedAxisX(forward: Boolean, distanceFraction: Float = 0.08f): ContentTransform {
         val sign = if (forward) 1 else -1
         val enter = slideInHorizontally(tween(SWITCH_MILLIS, easing = EmphasizedDecelerate)) { (sign * it * distanceFraction).toInt() } +
-            fadeIn(tween(SWITCH_MILLIS - FADE_OUT_MILLIS, delayMillis = FADE_OUT_MILLIS, easing = LinearOutSlowInEasing))
+            fadeIn(tween(180, easing = LinearOutSlowInEasing))
         val exit = slideOutHorizontally(tween(SWITCH_MILLIS, easing = EmphasizedDecelerate)) { (-sign * it * distanceFraction).toInt() } +
-            fadeOut(tween(FADE_OUT_MILLIS, easing = FastOutLinearInEasing))
-        return ContentTransform(enter, exit, sizeTransform = null)
+            fadeOut(tween(140, delayMillis = FADE_OVERLAP_MILLIS, easing = FastOutLinearInEasing))
+        return ContentTransform(enter, exit, targetContentZIndex = 1f, sizeTransform = null)
     }
 
     /** A page laid over a still screen slides fully in from the trailing edge; no fade, so nothing shows through. */
@@ -70,6 +73,17 @@ object AppMotion {
     val revealExit: ExitTransition =
         fadeOut(tween(120, easing = FastOutLinearInEasing)) +
             shrinkVertically(tween(200, easing = EmphasizedAccelerate), shrinkTowards = Alignment.Top)
+
+    /**
+     * False when the system asks for less motion (animations turned off, or the animator duration
+     * scale set to zero). Callers swap their transitions for [EnterTransition.None] / [ExitTransition.None].
+     */
+    fun isMotionEnabled(context: Context): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            ValueAnimator.areAnimatorsEnabled()
+        } else {
+            Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
+        }
 }
 
 /**

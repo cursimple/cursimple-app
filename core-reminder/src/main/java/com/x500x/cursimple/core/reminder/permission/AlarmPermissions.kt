@@ -89,6 +89,10 @@ object AlarmSettingsIntents {
         AlarmPermission.VendorAutoStart -> vendorAutoStart(context)
     }
 
+    /**
+     * 未验证：`app_package` / `app_uid` 不是公开 API 的 extra，仅为社区常见写法；
+     * 系统不识别时会被忽略，真正生效的是 EXTRA_APP_PACKAGE。
+     */
     fun notifications(context: Context): List<Intent> = listOf(
         Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
             .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
@@ -204,11 +208,12 @@ object AlarmSettingsIntents {
             "com.miui.permcenter.permissions.AppPermissionsEditorActivity",
         ).putExtra("extra_pkgname", context.packageName),
         // OPPO / realme ColorOS
+        // 未验证：com.coloros.safecenter 的 PermissionManagerActivity 及其 packageName extra 未找到官方文档依据，需真机核对。
         Intent().setClassName(
             "com.coloros.safecenter",
             "com.coloros.safecenter.permission.PermissionManagerActivity",
         ).putExtra("packageName", context.packageName),
-        // Use current and legacy vendor security package names for version coverage.
+        // 未验证：以下 com.oplus.safecenter 与 coloros 活动类的配对未找到官方文档依据（dontkillmyapp 等公开资料未给出该组件名），需真机核对后再保留。
         Intent().setClassName(
             "com.oplus.safecenter",
             "com.coloros.safecenter.permission.PermissionManagerActivity",
@@ -243,7 +248,12 @@ object AlarmSettingsIntents {
 
     private fun packageUri(context: Context): Uri = Uri.fromParts("package", context.packageName, null)
 
-    /** Try component names across vendor OS versions. */
+    /**
+     * 未验证：以下组件名均为社区资料或历史版本的候选值，未找到厂商官方文档依据，不保证在当前系统存在。
+     * [AlarmSettingsIntents.vendorAutoStart] 会按顺序直接尝试这些组件，不做探测；调用方（设置页、诊断）
+     * 先用 [AlarmSettingsIntents.hasVendorAutoStartPage] 决定是否展示入口。实际可用性需真机核对。
+     * 唯一经官方来源确认的厂商入口是三星 ACTION_OPEN_CHECKABLE_LISTACTIVITY（见 vendorBatterySaver）。
+     */
     private val VENDOR_AUTO_START_COMPONENTS: List<Pair<String, String>> = listOf(
         "com.miui.securitycenter" to "com.miui.permcenter.autostart.AutoStartManagementActivity",
         "com.huawei.systemmanager" to "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity",

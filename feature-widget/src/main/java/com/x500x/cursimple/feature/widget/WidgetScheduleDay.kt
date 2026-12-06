@@ -25,6 +25,22 @@ internal data class WidgetScheduleDay(
     val onHoliday: Boolean = false,
 )
 
+/** Reused while rendering several dates from the same course snapshot. */
+internal class WidgetCourseIndex(courses: List<CourseItem>) {
+    private val byWeekday = courses.groupBy { it.time.dayOfWeek }
+    private val byId by lazy(LazyThreadSafetyMode.NONE) {
+        buildMap {
+            for (weekday in 1..7) {
+                for (course in onWeekday(weekday)) putIfAbsent(course.id, course)
+            }
+        }
+    }
+
+    fun onWeekday(weekday: Int): List<CourseItem> = byWeekday[weekday].orEmpty()
+
+    fun findById(id: String): CourseItem? = byId[id]
+}
+
 /**
  * Resolve [targetDate] through overrides and holidays while retaining unavailable holiday
  * courses.
@@ -34,19 +50,19 @@ internal fun resolveWidgetScheduleDay(
     termStart: LocalDate?,
     temporaryScheduleOverrides: List<TemporaryScheduleOverride>,
     holidayCalendar: HolidayCalendarSettings,
-    coursesOfDayOfWeek: (Int) -> List<CourseItem>,
+    courseIndex: WidgetCourseIndex,
 ): WidgetScheduleDay {
     val resolution = resolveScheduleDay(targetDate, temporaryScheduleOverrides, holidayCalendar)
     val sourceDate = resolution.sourceDate
     val weekIndex = resolveWeekIndex(sourceDate, termStart)
     // Partial swaps need both days' courses before per-course source resolution.
-    val candidates = (coursesOfDayOfWeek(sourceDate.dayOfWeek.value) + coursesOfDayOfWeek(targetDate.dayOfWeek.value))
+    val candidates = (courseIndex.onWeekday(sourceDate.dayOfWeek.value) + courseIndex.onWeekday(targetDate.dayOfWeek.value))
         .distinct()
         .filterNot { isCourseMovedAwayFrom(targetDate, it, temporaryScheduleOverrides) }
     val movedIn = coursesMovedToWithOrigin(
         date = targetDate,
         overrides = temporaryScheduleOverrides,
-        courseById = { id -> (1..7).flatMap(coursesOfDayOfWeek).firstOrNull { it.id == id } },
+        courseById = courseIndex::findById,
         isOriginallyActive = { course, from -> course.activeOnWeek(resolveWeekIndex(from, termStart)) },
     ).map { (course, origin) ->
         val week = resolveWeekIndex(origin, termStart)

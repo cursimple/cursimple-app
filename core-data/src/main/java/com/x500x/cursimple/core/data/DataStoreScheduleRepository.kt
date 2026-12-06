@@ -14,9 +14,12 @@ import com.x500x.cursimple.core.data.term.TermProfileRepository
 import com.x500x.cursimple.core.kernel.model.TermSchedule
 import com.x500x.cursimple.core.kernel.model.TermTimingProfile
 import com.x500x.cursimple.core.plugin.ui.PluginUiSchema
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -31,32 +34,40 @@ class DataStoreScheduleRepository(
 
     private val store = context.applicationContext.scheduleDataStore
 
-    override val scheduleFlow: Flow<TermSchedule?> = if (termProfileRepository != null) {
+    private val activeScheduleJson = if (termProfileRepository != null) {
         combine(store.data, termProfileRepository.activeTermIdFlow) { preferences, termId ->
-            decodeSchedule(preferences, termId)
+            termId to scheduleJson(preferences, termId)
         }
     } else {
-        store.data.map { decodeSchedule(it, "") }
+        store.data.map { "" to scheduleJson(it, "") }
     }
 
-    override val lastPluginIdFlow: Flow<String> = store.data.map { preferences ->
-        preferences[KEY_PLUGIN_ID] ?: DEFAULT_PLUGIN_ID
-    }
+    override val scheduleFlow: Flow<TermSchedule?> = activeScheduleJson
+        .distinctUntilChanged()
+        .map { (_, raw) -> decodeSchedule(raw) }
+        .flowOn(Dispatchers.Default)
+
+    override val lastPluginIdFlow: Flow<String> = store.data
+        .map { it[KEY_PLUGIN_ID] ?: DEFAULT_PLUGIN_ID }
+        .distinctUntilChanged()
 
     /** Read-only catalog follows registered terms, excluding orphaned storage after deletion. */
-    val savedSchedulesFlow: Flow<Map<String, TermSchedule?>> = if (termProfileRepository != null) {
+    val savedSchedulesFlow: Flow<Map<String, TermSchedule?>> = (if (termProfileRepository != null) {
         combine(store.data, termProfileRepository.termsFlow) { prefs, terms ->
-            terms.associate { term -> term.id to decodeSchedule(prefs, term.id) }
+            terms.associate { term -> term.id to scheduleJson(prefs, term.id) }
         }
-    } else store.data.map { mapOf("" to decodeSchedule(it, "")) }
+    } else store.data.map { mapOf("" to scheduleJson(it, "")) })
+        .distinctUntilChanged()
+        .map { schedules -> schedules.mapValues { decodeSchedule(it.value) } }
+        .flowOn(Dispatchers.Default)
 
-    override val lastUsernameFlow: Flow<String> = store.data.map { preferences ->
-        preferences[KEY_USERNAME].orEmpty()
-    }
+    override val lastUsernameFlow: Flow<String> = store.data
+        .map { it[KEY_USERNAME].orEmpty() }
+        .distinctUntilChanged()
 
-    override val lastTermIdFlow: Flow<String> = store.data.map { preferences ->
-        preferences[KEY_TERM_ID] ?: DEFAULT_TERM_ID
-    }
+    override val lastTermIdFlow: Flow<String> = store.data
+        .map { it[KEY_TERM_ID] ?: DEFAULT_TERM_ID }
+        .distinctUntilChanged()
 
     override suspend fun saveSchedule(schedule: TermSchedule) {
         val termId = termProfileRepository?.activeTermId().orEmpty()
@@ -105,11 +116,14 @@ class DataStoreScheduleRepository(
         }
     }
 
-    private fun decodeSchedule(preferences: Preferences, termId: String): TermSchedule? {
-        // Read term-specific storage first, then the legacy single schedule key.
-        val raw = preferences[scheduleKey(termId)] ?: preferences[KEY_LEGACY_SCHEDULE_JSON]
-        return raw?.let { runCatching { json.decodeFromString<TermSchedule>(it) }.getOrNull() }
-    }
+    private fun scheduleJson(preferences: Preferences, termId: String): String? =
+        preferences[scheduleKey(termId)] ?: preferences[KEY_LEGACY_SCHEDULE_JSON]
+
+    private fun decodeSchedule(preferences: Preferences, termId: String): TermSchedule? =
+        decodeSchedule(scheduleJson(preferences, termId))
+
+    private fun decodeSchedule(raw: String?): TermSchedule? =
+        raw?.let { runCatching { json.decodeFromString<TermSchedule>(it) }.getOrNull() }
 
     suspend fun migrateLegacyScheduleIfNeeded(targetTermId: String) {
         if (targetTermId.isBlank()) return

@@ -18,10 +18,14 @@ import androidx.annotation.RawRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun GuideAnimation(
@@ -31,26 +35,35 @@ internal fun GuideAnimation(
     modifier: Modifier = Modifier,
 ) {
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    val resources = LocalContext.current.resources
+    val drawable by produceState<Drawable?>(null, resources, resource) {
+        value = withContext(Dispatchers.IO) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                ImageDecoder.decodeDrawable(ImageDecoder.createSource(resources, resource)).also {
+                    (it as? AnimatedImageDrawable)?.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
+                }
+            } else {
+                resources.openRawResource(resource).use { LegacyGuideGif(Movie.decodeStream(it)) }
+            }
+        }
+    }
     AndroidView(
         modifier = modifier,
         factory = { context ->
             ImageView(context).apply {
                 scaleType = ImageView.ScaleType.FIT_CENTER
-                setImageDrawable(
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                        ImageDecoder.decodeDrawable(ImageDecoder.createSource(resources, resource)).also {
-                            (it as? AnimatedImageDrawable)?.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
-                        }
-                    } else {
-                        setLayerType(View.LAYER_TYPE_SOFTWARE, null)
-                        resources.openRawResource(resource).use { LegacyGuideGif(Movie.decodeStream(it)) }
-                    },
-                )
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+                    setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                }
             }
         },
         onRelease = { view -> (view.drawable as? Animatable)?.stop() },
         update = { view ->
             view.contentDescription = description
+            if (view.drawable !== drawable) {
+                (view.drawable as? Animatable)?.stop()
+                view.setImageDrawable(drawable)
+            }
             val motionEnabled = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 ValueAnimator.areAnimatorsEnabled()
             } else {

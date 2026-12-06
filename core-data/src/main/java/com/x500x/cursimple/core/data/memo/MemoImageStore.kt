@@ -76,7 +76,7 @@ class MemoImageStore(context: Context) {
         } finally { source.delete() }
     }
 
-    fun exportImages(notes: List<MemoNote>, maxBytes: Int = MemoTransferCodec.MAX_BYTES): List<MemoTransferImage> {
+    fun exportImages(notes: List<MemoNote>, maxBytes: Int = MemoTransferCodec.MAX_CODE_BYTES): List<MemoTransferImage> {
         var total = 0
         return notes.flatMap { MemoImageRef.ids(it.body) }.distinct().map { id ->
             val source = requireNotNull(file(id)) { "note_image_missing" }

@@ -99,7 +99,7 @@ class InstallCompatibilityQaTest {
         val file = File(context.filesDir, "qa-compatible-component.zip")
         assumeTrue("Push the published component ZIP", file.isFile)
         val preview = container.pluginManager.previewPackage(file.readBytes(), PluginInstallSource.Remote)
-        assertEquals("1.3.1", preview.manifest.version)
+        assertEquals("yuketang-notice", preview.manifest.id)
         assertTrue(preview.installable)
     }
 

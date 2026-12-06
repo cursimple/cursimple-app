@@ -17,6 +17,7 @@ import com.x500x.cursimple.core.data.widget.resolveAccent
 import com.x500x.cursimple.core.data.widget.resolveThemeMode
 import com.x500x.cursimple.core.kernel.model.MemoNote
 import com.x500x.cursimple.core.kernel.model.MemoImageRef
+import com.x500x.cursimple.core.kernel.model.MemoDocumentRef
 import com.x500x.cursimple.core.kernel.model.MemoPriority
 import com.x500x.cursimple.core.kernel.model.memoComparator
 import com.x500x.cursimple.core.kernel.model.parseChecklistLine
@@ -43,7 +44,7 @@ internal fun memoTodoRows(notes: List<MemoNote>, now: LocalDateTime): List<MemoT
             MemoTodoRow(note, index, item.second.trim().ifBlank { note.title })
         } else listOf(MemoTodoRow(note, null, note.title.ifBlank {
             val first = note.body.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().trim()
-            MemoImageRef.parse(first)?.alt?.ifBlank { "Image" } ?: first
+            MemoImageRef.parse(first)?.alt?.ifBlank { "Image" } ?: MemoDocumentRef.parse(first)?.name ?: first
         }))
     }
 

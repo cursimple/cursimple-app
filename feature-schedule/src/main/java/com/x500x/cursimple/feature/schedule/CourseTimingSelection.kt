@@ -21,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -29,12 +30,14 @@ import androidx.compose.ui.unit.dp
 import com.x500x.cursimple.core.data.widget.classSlotLabelText
 import com.x500x.cursimple.core.data.widget.MAX_SLOT_NODE
 import com.x500x.cursimple.core.kernel.model.ClassSlotTime
+import com.x500x.cursimple.core.kernel.model.CourseTimeSlot
 import com.x500x.cursimple.core.kernel.model.resolveTermWeekNumber
 import com.x500x.cursimple.core.kernel.model.startLocalTimeOrNull
 import com.x500x.cursimple.feature.plugin.ui.AppAlertDialog
 import com.x500x.cursimple.feature.plugin.ui.AppDialogPrimaryButton
 import com.x500x.cursimple.feature.plugin.ui.AppDialogSecondaryButton
 import com.x500x.cursimple.feature.plugin.ui.AppFilterChip
+import com.x500x.cursimple.feature.plugin.ui.AppOutlinedButton
 import java.time.LocalDate
 
 internal fun courseWeekForDate(termStart: LocalDate?, date: LocalDate?, maxWeekCount: Int): Int? {
@@ -55,6 +58,14 @@ internal fun courseWeeksByDate(
     return byDay
 }
 
+internal fun dateTimeOverridesWithDefault(
+    dates: List<LocalDate>,
+    overrides: Map<Long, CourseTimeSlot>,
+    defaultTime: CourseTimeSlot,
+): Map<Long, CourseTimeSlot> = dates.distinct().associate { date ->
+    date.toEpochDay() to (overrides[date.toEpochDay()] ?: defaultTime)
+}
+
 internal fun coursePeriodSlots(slots: List<ClassSlotTime>, fallbackCount: Int): List<ClassSlotTime> =
     if (slots.isNotEmpty()) {
         slots.sortedWith(compareBy<ClassSlotTime> { it.startLocalTimeOrNull() }.thenBy { it.startNode }.thenBy { it.endNode })
@@ -72,6 +83,10 @@ internal fun CourseDateMode(
     termStart: LocalDate?,
     maxWeekCount: Int,
     onDatesChange: (List<LocalDate>) -> Unit,
+    dateTimes: Map<Long, CourseTimeSlot> = emptyMap(),
+    defaultTime: CourseTimeSlot? = null,
+    datesBeingEdited: List<LocalDate> = emptyList(),
+    onSetSelectedDates: (List<LocalDate>) -> Unit = {},
 ) {
     var pickerOpen by rememberSaveable { mutableStateOf(false) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -80,12 +95,14 @@ internal fun CourseDateMode(
             onClick = { onModeChange(false) },
             label = { Text(stringResource(R.string.schedule_course_by_weekday)) },
             modifier = Modifier.testTag("course-by-weekday"),
+            height = 44.dp,
         )
         AppFilterChip(
             selected = byDate,
             onClick = { onModeChange(true) },
             label = { Text(stringResource(R.string.schedule_course_by_date)) },
             modifier = Modifier.testTag("course-by-date"),
+            height = 44.dp,
         )
     }
     if (!byDate) return
@@ -108,11 +125,41 @@ internal fun CourseDateMode(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
             )
-            dates.size > 1 -> Text(
-                dates.take(3).map { formatPickerDate(it) }.joinToString(" · ") + if (dates.size > 3) " …" else "",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            dates.isNotEmpty() -> {
+                val dateRows: @Composable () -> Unit = {
+                    dates.forEach { date ->
+                        val time = dateTimes[date.toEpochDay()] ?: defaultTime
+                        val timeSummary = time?.let {
+                            if (it.startNode == it.endNode) stringResource(R.string.schedule_node_single, it.startNode)
+                            else stringResource(R.string.schedule_node_range, it.startNode, it.endNode)
+                        }
+                        val label = listOfNotNull(formatPickerDate(date), timeSummary).joinToString(" · ")
+                        AppFilterChip(
+                            selected = date in datesBeingEdited,
+                            onClick = {
+                                onSetSelectedDates(if (datesBeingEdited == listOf(date)) emptyList() else listOf(date))
+                            },
+                            label = { Text(label) },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("course-edit-date-$date"),
+                        )
+                    }
+                }
+                if (dates.size <= 3) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { dateRows() }
+                } else {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 248.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) { dateRows() }
+                }
+                AppOutlinedButton(
+                    onClick = { onSetSelectedDates(dates) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(R.string.schedule_course_set_selected_dates, dates.size))
+                }
+            }
         }
     }
     if (pickerOpen && termStart != null) {
@@ -226,7 +273,8 @@ internal fun CoursePeriodField(
                                     }
                                 }
                             },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                .testTag("course-period-option-${slot.startNode}-${slot.endNode}"),
                         )
                     }
                 }

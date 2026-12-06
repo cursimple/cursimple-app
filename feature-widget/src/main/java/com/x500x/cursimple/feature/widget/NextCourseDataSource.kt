@@ -107,13 +107,14 @@ internal object NextCourseDataSource {
             preferenceTermStartDate = userPrefs.termStartDate,
         )
 
-        val allCourses = schedule.allCoursesWith(manualCourses)
+        val courseIndex = WidgetCourseIndex(schedule.allCoursesWith(manualCourses))
         fun coursesForDate(targetDate: LocalDate): WidgetScheduleDay = resolveWidgetScheduleDay(
             targetDate = targetDate,
             termStart = termStart,
             temporaryScheduleOverrides = userPrefs.temporaryScheduleOverrides,
             holidayCalendar = userPrefs.holidayCalendar,
-        ) { dayOfWeek -> allCourses.filter { it.time.dayOfWeek == dayOfWeek } }
+            courseIndex = courseIndex,
+        )
 
         val todayDay = coursesForDate(today)
         val displayDay = if (shouldShowNextDayAtNight(now, todayDay.courses, timingProfile)) {

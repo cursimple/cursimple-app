@@ -303,6 +303,8 @@ internal class MemoShareImageRenderer(
             }
             is MemoBlock.Paragraph ->
                 lineUnits(layout(spanned(block.text), textPaint(14.5f, colors.text), textWidth), card, textLeft, extraTop, gap)
+            is MemoBlock.Document ->
+                lineUnits(layout(block.ref.name, textPaint(14.5f, colors.text), textWidth), card, textLeft, extraTop, gap)
             is MemoBlock.Blank -> listOf(Slice(extraTop + ui(6f), card))
             is MemoBlock.Divider -> listOf(Slice(extraTop + ui(18f), card) { canvas, top ->
                 canvas.drawLine(textLeft, top + extraTop + ui(9f), textLeft + textWidth, top + extraTop + ui(9f),

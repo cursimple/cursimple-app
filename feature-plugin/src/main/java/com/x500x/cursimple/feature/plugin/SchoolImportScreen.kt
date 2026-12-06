@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -77,7 +78,11 @@ import com.x500x.cursimple.core.plugin.school.SchoolPortalCatalog
 import com.x500x.cursimple.core.plugin.school.SchoolPortalEntry
 import com.x500x.cursimple.core.plugin.web.WebSessionPacket
 import com.x500x.cursimple.core.plugin.web.WebSessionRequest
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import com.x500x.cursimple.feature.plugin.ui.AppAlertDialog
+import com.x500x.cursimple.feature.plugin.ui.AppMotion
 import com.x500x.cursimple.feature.plugin.ui.AppCircleIconButton
 import com.x500x.cursimple.feature.plugin.ui.AppOutlinedButton
 import com.x500x.cursimple.feature.plugin.ui.AppOutlinedTextField
@@ -613,7 +618,7 @@ private fun SchoolGeneralImportSection(
     onOpenSchoolPortal: (SchoolPortalEntry) -> Unit,
 ) {
     var expanded by rememberSaveable(school.id) { mutableStateOf(false) }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column {
         AppOutlinedButton(
             onClick = { expanded = !expanded },
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -626,21 +631,30 @@ private fun SchoolGeneralImportSection(
                 modifier = Modifier.size(20.dp),
             )
         }
-        if (expanded) {
-            // General import always uses the fixed address from the school list, never the plugin.
-            if (!school.portalUrl.isNullOrBlank()) {
-                Button(
-                    onClick = { onOpenSchoolPortal(school) },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                ) {
-                    Text(stringResource(R.string.school_portal_action_open))
+        val motionOn = AppMotion.isMotionEnabled(LocalContext.current)
+        AnimatedVisibility(
+            visible = expanded,
+            enter = if (motionOn) AppMotion.revealEnter else EnterTransition.None,
+            exit = if (motionOn) AppMotion.revealExit else ExitTransition.None,
+        ) {
+            // The 8dp gap lives inside the visible block so a collapsed section leaves no space behind.
+            Column {
+                Spacer(Modifier.height(8.dp))
+                // General import always uses the fixed address from the school list, never the plugin.
+                if (!school.portalUrl.isNullOrBlank()) {
+                    Button(
+                        onClick = { onOpenSchoolPortal(school) },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) {
+                        Text(stringResource(R.string.school_portal_action_open))
+                    }
+                } else {
+                    // No fixed address in the list: the user enters the portal address.
+                    SchoolUrlFallback(
+                        hint = stringResource(R.string.school_portal_general_alt_hint),
+                        onOpen = { url -> onOpenSchoolPortal(school.copy(portalUrl = url)) },
+                    )
                 }
-            } else {
-                // No fixed address in the list: the user enters the portal address.
-                SchoolUrlFallback(
-                    hint = stringResource(R.string.school_portal_general_alt_hint),
-                    onOpen = { url -> onOpenSchoolPortal(school.copy(portalUrl = url)) },
-                )
             }
         }
     }

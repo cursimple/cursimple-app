@@ -28,6 +28,9 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.x500x.cursimple.core.data.memo.MemoShareCode
 import com.x500x.cursimple.core.data.memo.MemoImageStore
+import com.x500x.cursimple.core.data.memo.MemoDocumentStore
+import com.x500x.cursimple.core.data.memo.MemoTransferCodec
+import com.x500x.cursimple.core.kernel.model.MemoDocumentRef
 import com.x500x.cursimple.core.data.memo.MemoShareCodeException
 import com.x500x.cursimple.core.data.memo.MemoShareCodeFailure
 import com.x500x.cursimple.core.kernel.model.MemoNote
@@ -63,8 +66,15 @@ internal fun MemoCodeShareSheet(notes: List<MemoNote>, initiallyQr: Boolean,
         loading = true; failure = null
         try {
             val result = withContext(Dispatchers.Default) {
-                val images = withContext(Dispatchers.IO) { MemoImageStore(context).exportImages(notes) }
-                val value = MemoShareCode.encode(notes, images)
+                val (images, documents) = withContext(Dispatchers.IO) {
+                    val store = MemoDocumentStore(context)
+                    val ids = notes.flatMap { MemoDocumentRef.ids(it.body) }.distinct()
+                    val maxBytes = MemoTransferCodec.MAX_CODE_BYTES
+                    val size = ids.sumOf { requireNotNull(store.file(it)).length() }
+                    if (size * 4 / 3 > maxBytes) throw MemoShareCodeException(MemoShareCodeFailure.TooLarge)
+                    MemoImageStore(context).exportImages(notes) to store.exportDocuments(notes, maxBytes)
+                }
+                val value = MemoShareCode.encode(notes, images, documents)
                 value to if (value.length <= MemoShareCode.MAX_QR_CHARS) QrCodeCodec.encodeToBitmap(value, 1024) else null
             }
             code = result.first; qr = result.second

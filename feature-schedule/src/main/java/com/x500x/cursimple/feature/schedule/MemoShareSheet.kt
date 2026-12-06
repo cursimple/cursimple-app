@@ -102,6 +102,7 @@ internal fun MemoShareSheet(
     val chooserTitle = stringResource(R.string.memo_share_chooser)
     val genericFailure = stringResource(R.string.memo_share_failed)
     val launchFailure = stringResource(R.string.memo_share_launch_failed)
+    val attachmentTooLarge = stringResource(R.string.memo_attachment_share_large)
 
     fun start(format: MemoShareFormat) {
         if (running != null || notes.isEmpty()) return
@@ -130,7 +131,12 @@ internal fun MemoShareSheet(
                 runCatching { context.startActivity(chooser) }
                     .onSuccess { onDismiss() }
                     .onFailure { failure = format to launchFailure }
-            }.onFailure { failure = format to genericFailure }
+            }.onFailure { error ->
+                val message = if (format == MemoShareFormat.CurSimple &&
+                    error.message in setOf("notes_too_large", "note_document_too_large")
+                ) attachmentTooLarge else genericFailure
+                failure = format to message
+            }
         }
     }
 

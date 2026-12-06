@@ -33,8 +33,8 @@ class ComponentPageTransitionTest {
     @androidx.test.filters.SdkSuppress(minSdkVersion = 29)
     @Test fun settingsStayInsideTheComponentAndRestoreTheSameFeed() = runBlocking {
         assumeTrue(InstrumentationRegistry.getArguments().getString("componentMotionQa") == "true")
-        val directory = File(context.cacheDir, "component-motion-qa").apply { deleteRecursively(); mkdirs() }
-        ZipInputStream(File(context.filesDir, "qa-component.zip").inputStream()).use { zip ->
+        val directory = File(context.filesDir, "plugins-v3/component-motion-qa").apply { deleteRecursively(); mkdirs() }
+        ZipInputStream(File(context.filesDir, "qa-rain-component.zip").inputStream()).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
                 val file = File(directory, entry.name).canonicalFile

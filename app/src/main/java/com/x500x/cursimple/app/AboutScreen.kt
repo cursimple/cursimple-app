@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.EventBusy
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Slideshow
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.Card
@@ -71,7 +73,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.x500x.cursimple.BuildConfig
 import com.x500x.cursimple.R
+import com.x500x.cursimple.app.update.AppUpdateInfo
 import com.x500x.cursimple.app.update.UpdateNoticeState
+import com.x500x.cursimple.app.update.shouldShowUpdateBadge
 
 private const val GITHUB_URL = "https://github.com/cursimple/cursimple-app"
 private const val ISSUES_URL = "$GITHUB_URL/issues"
@@ -85,21 +89,28 @@ fun AboutScreen(
     advancedToolsEnabled: Boolean,
     onSetAdvancedTools: (Boolean) -> Unit,
     autoUpdateEnabled: Boolean,
+    updatePopupEnabled: Boolean,
     betaUpdatesEnabled: Boolean,
     announcementAutoPlayEnabled: Boolean,
-    ignoredUpdateVersionCode: Int?,
     updateNotice: UpdateNoticeState,
+    discoveredUpdate: AppUpdateInfo?,
     onAutoUpdateEnabledChange: (Boolean) -> Unit,
+    onUpdatePopupEnabledChange: (Boolean) -> Unit,
     onBetaUpdatesEnabledChange: (Boolean) -> Unit,
     onAnnouncementAutoPlayEnabledChange: (Boolean) -> Unit,
     onIgnoreUpdateVersion: (Int?) -> Unit,
-    onUpdateFound: (Int, String) -> Unit,
-    onUpdateNoticeCleared: () -> Unit,
+    onDeferUpdateVersion: (Int) -> Unit,
+    onCheckForUpdates: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val versionName = remember(context) { resolveVersionName(context) }
     var showUpdateHistory by rememberSaveable { mutableStateOf(false) }
+    var openedUpdateCode by rememberSaveable { mutableStateOf<Int?>(null) }
+    val updateBadgeVisible = shouldShowUpdateBadge(updateNotice, BuildConfig.VERSION_CODE)
+    val availableUpdate = discoveredUpdate?.takeIf {
+        updateBadgeVisible && it.versionCode == updateNotice.versionCode
+    }
     BackHandler(enabled = showUpdateHistory) { showUpdateHistory = false }
     if (showUpdateHistory) {
         UpdateHistoryPage(
@@ -152,15 +163,39 @@ fun AboutScreen(
             )
 
             SettingsCardGroup(stringResource(R.string.update_section_title)) {
-                UpdateCheckSection(
-                    autoCheckEnabled = autoUpdateEnabled,
-                    betaUpdatesEnabled = betaUpdatesEnabled,
-                    ignoredUpdateVersionCode = ignoredUpdateVersionCode,
-                    updateNotice = updateNotice,
-                    onAutoCheckEnabledChange = onAutoUpdateEnabledChange,
-                    onIgnoreUpdateVersion = onIgnoreUpdateVersion,
-                    onUpdateFound = onUpdateFound,
-                    onUpdateNoticeCleared = onUpdateNoticeCleared,
+                SettingsActionRow(
+                    icon = Icons.Rounded.SystemUpdate,
+                    title = stringResource(R.string.update_check_title),
+                    subtitle = if (updateBadgeVisible) {
+                        stringResource(R.string.update_status_available_tap, updateNotice.versionName)
+                    } else {
+                        stringResource(R.string.update_status_default)
+                    },
+                    trailing = { if (updateBadgeVisible) UpdateBadgeDot() },
+                    onClick = {
+                        if (availableUpdate != null) openedUpdateCode = availableUpdate.versionCode
+                        else onCheckForUpdates()
+                    },
+                )
+                SettingsSwitchRow(
+                    icon = Icons.Rounded.Autorenew,
+                    title = stringResource(R.string.update_auto_check_title),
+                    subtitle = stringResource(if (autoUpdateEnabled) R.string.update_auto_check_on else R.string.update_auto_check_off),
+                    checked = autoUpdateEnabled,
+                    onCheckedChange = onAutoUpdateEnabledChange,
+                )
+                SettingsSwitchRow(
+                    icon = Icons.Rounded.NotificationsActive,
+                    title = stringResource(R.string.update_popup_title),
+                    subtitle = stringResource(
+                        when {
+                            !autoUpdateEnabled -> R.string.update_popup_needs_auto_check
+                            updatePopupEnabled -> R.string.update_popup_on
+                            else -> R.string.update_popup_off
+                        },
+                    ),
+                    checked = updatePopupEnabled,
+                    onCheckedChange = onUpdatePopupEnabledChange,
                 )
                 BetaUpdatesRow(
                     enabled = betaUpdatesEnabled,
@@ -204,6 +239,19 @@ fun AboutScreen(
                     .padding(bottom = 8.dp),
             )
         }
+    }
+    availableUpdate?.takeIf { it.versionCode == openedUpdateCode }?.let { info ->
+        UpdateOfferDialog(
+            info = info,
+            onIgnore = {
+                openedUpdateCode = null
+                onIgnoreUpdateVersion(info.versionCode)
+            },
+            onDismiss = {
+                openedUpdateCode = null
+                if (updatePopupEnabled) onDeferUpdateVersion(info.versionCode)
+            },
+        )
     }
 }
 

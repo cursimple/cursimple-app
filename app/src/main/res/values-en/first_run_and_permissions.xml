@@ -1,10 +1,36 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="guide_personalize_title">Make CurSimple yours</string>
+    <string name="guide_scope_title">Which classes should your week show?</string>
+    <string name="guide_scope_body">Tap to preview. Your choices save automatically.</string>
+    <string name="guide_scope_current">This week only</string>
+    <string name="guide_scope_total">Full timetable</string>
+    <string name="guide_preview_label">Sample timetable</string>
+    <string name="guide_theme_title">Choose your theme and colors</string>
+    <string name="guide_accent_title">App accent color</string>
+    <string name="guide_layout_title">Arrange your timetable</string>
+    <string name="guide_daily_title">Customize your day view</string>
+    <string name="guide_daily_preview">Sample day view</string>
+    <string name="guide_daily_teacher_body">Show the instructor on course cards in day view.</string>
+    <string name="guide_type_small">Small</string>
+    <string name="guide_type_standard">Standard</string>
+    <string name="guide_type_large">Large</string>
+    <string name="guide_reminders_preview_body">These are previews. Android notification permissions control actual delivery.</string>
+    <string name="guide_example_event">Group discussion</string>
+    <string name="guide_example_physics">Physics lab</string>
+    <string name="guide_example_english">English</string>
+    <string name="guide_example_design">Design</string>
+    <string name="guide_example_photography">Photo lab</string>
+    <string name="guide_example_teacher">Instructor</string>
+    <string name="guide_demos_title">See how it works</string>
+    <string name="guide_demo_schedule">Timetable</string>
+    <string name="guide_demo_import">Import</string>
+    <string name="guide_demo_manage">Manage</string>
     <string name="guide_intro_title">Meet CurSimple</string>
     <string name="guide_grid_title">Your week at a glance</string>
     <string name="guide_grid_body">Tap a class to see its time, location, teacher, and weeks.</string>
     <string name="guide_school_import_title">Import from your school</string>
-    <string name="guide_school_import_body">Tap + on the timetable, then choose Import from your university. Search for your school, then choose plugin or general import.</string>
+    <string name="guide_school_import_body">Tap + on the timetable and choose Import from your university. If your school is missing, tap + in the school list and enter your university portal address.</string>
     <string name="guide_courses_title">Manage classes and events</string>
     <string name="guide_courses_body">Search by course, teacher, or location in the management list. Long-press an entry to select and manage several at once.</string>
     <string name="guide_reminders_title">Set up class reminders</string>
@@ -15,7 +41,7 @@
     <string name="guide_done">Get started</string>
     <string name="guide_page_position">Page %1$d of %2$d</string>
     <string name="guide_animation_description">Demo of %1$s</string>
-    <string name="guide_continue_to_demo">Continue to demos</string>
+    <string name="guide_continue_to_demo">Continue setup</string>
     <string name="permissions_overview_title">Enable permissions as needed</string>
     <string name="permissions_overview_body">See what each permission does and whether it is enabled. Grant only what you need and return here to manage access.</string>
     <string name="permissions_group_notifications">Notifications and display</string>
@@ -38,11 +64,19 @@
     <string name="permissions_request_use_settings">Tap Open settings to grant access in Android settings.</string>
     <string name="permissions_declared_title">Available at install</string>
     <string name="permissions_declared_body">Network access, boot recovery, wake locks, vibration, audio controls, and foreground services are granted by Android.</string>
-    <string name="settings_replay_guide_subtitle">Watch demos of the timetable, import, and reminders</string>
+    <string name="settings_replay_guide_subtitle">Preview timetable, theme, and reminder settings and watch demos</string>
     <string name="permissions_shortcut_title">Home screen shortcuts</string>
     <string name="permissions_shortcut_purpose">Some phones require this access to add widgets to the home screen from CurSimple.</string>
     <string name="permissions_background_restriction_title">System background restriction</string>
     <string name="permissions_background_restriction_purpose">See whether Android restricts CurSimple from running in the background.</string>
     <string name="permissions_background_restricted">Restricted</string>
     <string name="permissions_background_unrestricted">Unrestricted</string>
+    <string name="permissions_core_title">Permission setup complete</string>
+    <string name="permissions_core_body">You can enable this later in Settings → Permissions.</string>
+    <string name="permissions_core_step_progress">Step %1$d of %2$d</string>
+    <string name="permissions_core_skip">Not now</string>
+    <string name="permissions_core_done_all">All core permissions are on.</string>
+    <string name="permissions_core_done_skipped">Some permissions were skipped. Reminders may not arrive on time. You can turn them on later in the Settings permissions page.</string>
+    <string name="permissions_core_denied">Notifications are off. Try again or skip this step.</string>
+    <string name="permissions_core_skip_remaining">Skip remaining permissions</string>
 </resources>

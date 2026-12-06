@@ -39,10 +39,10 @@ class CalendarMonthSwipeUiQaTest {
             }
         }
         val grid = compose.onNodeWithTag("calendar-month-grid").fetchSemanticsNode().boundsInRoot
-        val day = compose.onNodeWithTag("calendar-day-2026-09-10").fetchSemanticsNode().boundsInRoot.center
+        val day = compose.onNodeWithTag("calendar-day-2026-09-12").fetchSemanticsNode().boundsInRoot.center
         compose.onNodeWithTag("calendar-month-grid").performTouchInput {
             val start = Offset(day.x - grid.left, day.y - grid.top)
-            down(start); moveTo(Offset(8f, start.y), delayMillis = 180); up()
+            swipe(start, Offset(8f, start.y), durationMillis = 240)
         }
         compose.onNodeWithTag("calendar-visible-month").assertTextEquals(month(2026, 10))
         compose.runOnIdle { assertEquals(LocalDate.of(2026, 9, 7), selected) }

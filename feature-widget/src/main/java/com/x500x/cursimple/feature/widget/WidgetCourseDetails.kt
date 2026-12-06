@@ -14,7 +14,7 @@ data class WidgetCourseDetailSelection(val courses: List<CourseItem>, val source
 /** Read the same rescheduled, holiday and week-specific information rendered on the widget. */
 fun widgetCourseDetailsForSlot(date: LocalDate, startNode: Int, endNode: Int, courses: List<CourseItem>,
     termStart: LocalDate?, overrides: List<TemporaryScheduleOverride>, holidays: HolidayCalendarSettings): WidgetCourseDetailSelection {
-    val day = resolveWidgetScheduleDay(date, termStart, overrides, holidays) { weekday -> courses.filter { it.time.dayOfWeek == weekday } }
+    val day = resolveWidgetScheduleDay(date, termStart, overrides, holidays, WidgetCourseIndex(courses))
     val selected = day.courses.filter { it.time.startNode <= endNode && it.time.endNode >= startNode }
     val moved = coursesMovedToWithOrigin(date, overrides, { id -> courses.firstOrNull { it.id == id } },
         isOriginallyActive = { course, from -> course.activeOnWeek(resolveWeekIndex(from, termStart)) })

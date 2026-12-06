@@ -1,6 +1,9 @@
 package com.x500x.cursimple.feature.plugin
 
 import android.annotation.SuppressLint
+import android.view.View
+import android.view.ViewGroup
+import android.view.inspector.WindowInspector
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -12,14 +15,93 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.platform.app.InstrumentationRegistry
+import com.x500x.cursimple.core.data.AppLanguage
+import com.x500x.cursimple.core.data.AppLocale
+import com.x500x.cursimple.core.plugin.install.InstalledPluginRecord
+import com.x500x.cursimple.core.plugin.install.PluginInstallSource
+import com.x500x.cursimple.core.plugin.packageformat.PluginPackageReader
+import com.x500x.cursimple.core.plugin.storage.PluginFileStore
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.serialization.json.Json
 import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 
 class PluginHomeWebViewTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun bundledReleaseImagesLoadInSimplifiedChinese() =
+        verifyBundledReleaseImages(AppLanguage.Chinese, "成绩查询")
+
+    @Test fun bundledReleaseImagesLoadInTraditionalChinese() =
+        verifyBundledReleaseImages(AppLanguage.TraditionalChinese, "成績查詢")
+
+    @Test fun bundledReleaseImagesLoadInEnglish() =
+        verifyBundledReleaseImages(AppLanguage.English, "Grades")
+
+    private fun verifyBundledReleaseImages(language: AppLanguage, imageLabel: String) {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("schoolReleaseImagesQa") == "true")
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val layout = PluginPackageReader().read(File(context.filesDir, "qa-school-release.zip").readBytes())
+        val manifest = layout.decodeValidatedManifest(Json { ignoreUnknownKeys = true })
+        val directory = PluginFileStore(context).writeLayout(manifest, layout, PluginInstallSource.Local)
+        val record = InstalledPluginRecord(
+            pluginId = manifest.id, name = manifest.name, version = manifest.version,
+            versionCode = manifest.versionCode, storagePath = directory.path,
+            installedAt = "qa", source = PluginInstallSource.Local,
+        )
+        val previous = AppLocale.current(context)
+        val showing = mutableStateOf(true)
+        val browser = AtomicReference<WebView?>()
+        fun find(view: View): WebView? = when (view) {
+            is WebView -> view
+            is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { find(view.getChildAt(it)) }
+            else -> null
+        }
+        fun script(value: String): Boolean {
+            val finished = CountDownLatch(1)
+            val result = AtomicReference<String?>()
+            instrumentation.runOnMainSync {
+                browser.get()!!.evaluateJavascript(value) { result.set(it); finished.countDown() }
+            }
+            return finished.await(5, TimeUnit.SECONDS) && result.get() == "true"
+        }
+        try {
+            AppLocale.cache(context, language)
+            compose.setContent { if (showing.value) PluginHomeScreen(record, onBack = {}) }
+            compose.waitUntil(10_000) {
+                instrumentation.runOnMainSync { browser.set(WindowInspector.getGlobalWindowViews().firstNotNullOfOrNull(::find)) }
+                browser.get() != null
+            }
+            compose.waitUntil(15_000) { script("!!document.querySelector('[data-act=\"release-notes\"]')") }
+            assertTrue(script("document.querySelector('[data-act=\"release-notes\"]').click(); true"))
+            val expectedLabel = Json.encodeToString(imageLabel)
+            compose.waitUntil(12_000) {
+                script("""
+                    (() => {
+                      const images = [...document.querySelectorAll('.release-image')];
+                      images.forEach(image => { image.loading = 'eager'; });
+                      return images.length === 2 &&
+                        images.some(image => image.alt === $expectedLabel) &&
+                        images.every(image => image.complete && image.naturalWidth > 0 &&
+                          image.src.startsWith('data:image/webp;base64,'));
+                    })()
+                """.trimIndent())
+            }
+        } finally {
+            compose.runOnIdle { showing.value = false }
+            compose.waitForIdle()
+            AppLocale.cache(context, previous)
+            directory.deleteRecursively()
+        }
+    }
 
     @Test fun pluginPageKeepsContentGesturesUntilItLeaves() {
         val gestures = com.x500x.cursimple.feature.plugin.ui.EmbeddedPageGestures()

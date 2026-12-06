@@ -14,6 +14,7 @@ import com.x500x.cursimple.core.kernel.model.ClassSlotTime
 import com.x500x.cursimple.core.kernel.model.CourseItem
 import com.x500x.cursimple.core.kernel.model.CourseTimeSlot
 import com.x500x.cursimple.core.kernel.model.TermTimingProfile
+import com.x500x.cursimple.core.kernel.time.BeijingTime
 import com.x500x.cursimple.feature.schedule.ScheduleScreen
 import com.x500x.cursimple.feature.schedule.ScheduleUiState
 import com.x500x.cursimple.feature.schedule.ScheduleViewMode
@@ -22,8 +23,6 @@ import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import java.time.DayOfWeek
-import java.time.LocalDate
-import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
 import com.x500x.cursimple.feature.schedule.R as ScheduleR
@@ -40,7 +39,7 @@ class CourseAddAtPositionUiQaTest {
 
     private fun exercise(mode: ScheduleViewMode) {
         assumeTrue(args.getString("courseAddHereQa") == "true")
-        val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+        val today = BeijingTime.today()
         val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
         val source = CourseItem("original", "Source course", teacher = "Original teacher", location = "Original room",
             weeks = listOf(1), time = CourseTimeSlot(2, 3, 5))
@@ -65,7 +64,9 @@ class CourseAddAtPositionUiQaTest {
                 }
             }
         }
-        compose.onNodeWithText(source.title).performTouchInput { longClick() }
+        val sourceCards = compose.onAllNodesWithText(source.title)
+        val visibleCard = sourceCards.fetchSemanticsNodes().indices.first { sourceCards[it].isDisplayed() }
+        sourceCards[visibleCard].performTouchInput { longClick() }
         compose.onNodeWithText(text(ScheduleR.string.schedule_course_action_add_at_position)).performScrollTo().performClick()
         compose.onNodeWithText(text(ScheduleR.string.schedule_quick_add_title)).assertIsDisplayed()
         for ((label, value) in listOf(ScheduleR.string.schedule_course_name_label to "New course",

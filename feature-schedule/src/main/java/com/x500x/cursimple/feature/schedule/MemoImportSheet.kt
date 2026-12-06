@@ -24,6 +24,8 @@ import com.x500x.cursimple.core.data.memo.MemoImportPlan
 import com.x500x.cursimple.core.data.memo.MemoTransferCodec
 import com.x500x.cursimple.core.data.memo.MemoShareCode
 import com.x500x.cursimple.core.data.memo.MemoImageStore
+import com.x500x.cursimple.core.data.memo.MemoDocumentStore
+import com.x500x.cursimple.core.data.memo.MemoTransferDocument
 import com.x500x.cursimple.core.data.memo.MemoTransferImage
 import com.x500x.cursimple.core.kernel.model.CourseItem
 import com.x500x.cursimple.core.kernel.model.MemoNote
@@ -53,6 +55,7 @@ internal fun MemoImportSheet(
     var saved by remember(uri, code) { mutableStateOf<Int?>(null) }
     var retry by remember(uri, code) { mutableIntStateOf(0) }
     var images by remember(uri, code) { mutableStateOf<List<MemoTransferImage>>(emptyList()) }
+    var documents by remember(uri, code) { mutableStateOf<List<MemoTransferDocument>>(emptyList()) }
     // Resolved at composition level so a locale change is picked up; the loop below builds the
     // list it renders and would otherwise read resources outside composition.
     val otherNotebookTitle = stringResource(R.string.memo_notebook_other)
@@ -73,10 +76,12 @@ internal fun MemoImportSheet(
                         }
                         out.toByteArray()
                     } ?: error("cannot_read_notes")
-                    val text = bytes.toString(Charsets.UTF_8)
-                    if (MemoShareCode.recognizes(text)) MemoShareCode.decode(text) else MemoTransferCodec.decode(bytes)
+                    val codeText = bytes.takeIf { it.size <= MemoShareCode.MAX_CHARS * 2 }?.toString(Charsets.UTF_8)
+                    if (codeText != null && MemoShareCode.recognizes(codeText)) MemoShareCode.decode(codeText)
+                    else MemoTransferCodec.decode(bytes)
                 }
                 images = bundle.images
+                documents = bundle.documents
                 MemoTransferCodec.prepare(bundle, courses, existing, System.currentTimeMillis())
             }
         } catch (cancel: CancellationException) { throw cancel }
@@ -108,7 +113,10 @@ internal fun MemoImportSheet(
                             saving = true
                             scope.launch {
                                 try {
-                                    withContext(Dispatchers.IO) { MemoImageStore(context).install(images) }
+                                    withContext(Dispatchers.IO) {
+                                        MemoImageStore(context).install(images)
+                                        MemoDocumentStore(context).install(documents)
+                                    }
                                     saved = onImport(ready.notes)
                                 }
                                 catch (cancel: CancellationException) { throw cancel }

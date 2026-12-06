@@ -59,16 +59,33 @@ internal fun RemoteViews.applyAccentBackground(
     } else {
         R.drawable.widget_bg_surface_outline
     })
+    if (theme.backgroundMode == WidgetBackgroundMode.Image) {
+        setInt(rootId, "setBackgroundColor", android.graphics.Color.TRANSPARENT)
+    }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         // View.setAlpha became remotely callable in Android 12. Older hosts never
         // applied the legacy alpha action, and the new layout starts fully opaque.
         setFloat(rootId, "setAlpha", 1f)
         setColorStateList(rootId, "setBackgroundTintList", null)
     }
-    val opacity = theme.backgroundOpacityPercent.coerceIn(0, 100)
+    val opacity = widgetContentSurfaceOpacity(theme)
     setInt(R.id.widget_surface_background, "setColorFilter", widgetSurfaceColor(theme, tone, isDark))
     setInt(R.id.widget_surface_background, "setImageAlpha", opacity * 255 / 100)
 }
+
+internal fun widgetContentSurfaceOpacity(theme: WidgetThemePreferences): Int =
+    if (theme.backgroundMode == WidgetBackgroundMode.Image) {
+        minOf(theme.backgroundOpacityPercent.coerceIn(0, 100), 28)
+    } else {
+        theme.backgroundOpacityPercent.coerceIn(0, 100)
+    }
+
+internal fun widgetBackgroundScrimAlpha(theme: WidgetThemePreferences): Int =
+    if (theme.backgroundMode == WidgetBackgroundMode.Image) {
+        (0x18 * theme.backgroundOpacityPercent.coerceIn(0, 100) / 100)
+    } else {
+        (0x66 * theme.backgroundOpacityPercent.coerceIn(0, 100) / 100)
+    }
 
 internal fun widgetSurfaceColor(
     theme: WidgetThemePreferences,
@@ -119,17 +136,18 @@ internal fun RemoteViews.applyWidgetBackground(
     theme: WidgetThemePreferences,
 ) {
     val isDark = resolveWidgetIsDark(context, theme.widgetThemeMode)
-    applyAccentBackground(theme, WidgetSurfaceTone.Card, isDark = isDark)
-    applyWidgetTextColors(context, theme)
-    val scrimAlpha = 0x66 * theme.backgroundOpacityPercent.coerceIn(0, 100) / 100
-    setInt(R.id.widget_background_scrim, "setBackgroundColor", (scrimAlpha shl 24) or 0x00FFFFFF)
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        setFloat(R.id.widget_background_scrim, "setAlpha", 1f)
-    }
     val imageUri = theme.backgroundImageUri
         ?.takeIf(String::isNotBlank)
         ?.takeIf { theme.backgroundMode == WidgetBackgroundMode.Image }
     val rawBitmap = imageUri?.let { loadWidgetBackgroundBitmap(context, it) }
+    val effectiveTheme = if (rawBitmap != null) theme else theme.copy(backgroundMode = WidgetBackgroundMode.Theme)
+    applyAccentBackground(effectiveTheme, WidgetSurfaceTone.Card, isDark = isDark)
+    applyWidgetTextColors(context, effectiveTheme)
+    val scrimAlpha = widgetBackgroundScrimAlpha(effectiveTheme)
+    setInt(R.id.widget_background_scrim, "setBackgroundColor", (scrimAlpha shl 24) or 0x00FFFFFF)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        setFloat(R.id.widget_background_scrim, "setAlpha", 1f)
+    }
     val bitmap = if (rawBitmap != null && theme.frostedGlassEnabled) {
         blurWidgetBitmap(rawBitmap, 18)
     } else {
@@ -162,6 +180,9 @@ internal fun widgetEmptySurface(
 ): RemoteViews = RemoteViews(context.packageName, R.layout.widget_empty_surface).apply {
     val dark = resolveWidgetIsDark(context, theme.widgetThemeMode)
     applyAccentBackground(theme, WidgetSurfaceTone.RowVariant, dark)
+    if (theme.backgroundMode == WidgetBackgroundMode.Image) {
+        setInt(R.id.widget_empty_surface_root, "setBackgroundColor", android.graphics.Color.TRANSPARENT)
+    }
     setTextViewText(R.id.widget_empty_text, text)
     setTextColor(R.id.widget_empty_text, if (secondary) {
         if (dark) 0xFFCAC4D0.toInt() else 0xFF66707F.toInt()
@@ -189,6 +210,19 @@ internal fun RemoteViews.applyWidgetTextColors(context: Context, theme: WidgetTh
     }
     ids.first.forEach { setTextColor(it, primary) }
     ids.second.forEach { setTextColor(it, secondary) }
+
+    // These drawables are also used by the light picker preview, so tint only the live controls.
+    val (previous, next, reset) = when (layoutId) {
+        R.layout.widget_schedule_today, R.layout.widget_schedule_today_surface ->
+            Triple(R.id.widget_prev, R.id.widget_next, R.id.widget_reset)
+        R.layout.widget_calendar, R.layout.widget_calendar_surface ->
+            Triple(R.id.calendar_prev, R.id.calendar_next, R.id.calendar_reset)
+        else -> return
+    }
+    val arrowColor = if (dark) primary else 0xFF3E4856.toInt()
+    setInt(previous, "setColorFilter", arrowColor)
+    setInt(next, "setColorFilter", arrowColor)
+    setTextColor(reset, if (dark) widgetAccentTextColor(theme, isDark = true) else 0xFF24527A.toInt())
 }
 
 internal fun blurWidgetBitmap(source: Bitmap, radius: Int = 18): Bitmap {

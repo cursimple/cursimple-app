@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -91,8 +92,9 @@ internal fun ZoomableScheduleBox(
     var flingJob by remember { mutableStateOf<Job?>(null) }
     var pinching by remember { mutableStateOf(false) }
     var liveZoom by remember { mutableFloatStateOf(zoom) }
-    val shownZoom = if (pinching) liveZoom else zoom
-    val zoomed = shownZoom > SCHEDULE_ZOOM_EPSILON
+    val zoomed by remember(zoom) {
+        derivedStateOf { (if (pinching) liveZoom else zoom) > SCHEDULE_ZOOM_EPSILON }
+    }
     var showPercent by remember { mutableStateOf(false) }
     LaunchedEffect(pinching) {
         if (pinching) {
@@ -112,8 +114,10 @@ internal fun ZoomableScheduleBox(
             offsetX = x.coerceIn(0f, maxX(z))
             offsetY = y.coerceIn(0f, maxY(z))
         }
-        // Clamp offsets after zoom reduction.
-        if (offsetX > maxX(shownZoom) || offsetY > maxY(shownZoom)) moveTo(offsetX, offsetY, shownZoom)
+        // Gestures already clamp every update; re-clamp when the committed zoom or viewport changes.
+        LaunchedEffect(zoom, viewportWidth, viewportHeight) {
+            moveTo(offsetX, offsetY, if (pinching) liveZoom else zoom)
+        }
 
         Box(
             modifier = Modifier
@@ -257,6 +261,7 @@ internal fun ZoomableScheduleBox(
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.Center),
         ) {
+            val shownZoom = if (pinching) liveZoom else zoom
             val percent = (shownZoom * 100).roundToInt()
             Surface(
                 shape = MaterialTheme.shapes.extraLarge,

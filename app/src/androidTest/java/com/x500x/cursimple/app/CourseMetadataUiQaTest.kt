@@ -102,16 +102,16 @@ class CourseMetadataUiQaTest {
         capture("course-edit")
         compose.onNodeWithTag("course-teacher-weeks").performClick()
         // Selecting a week loads what it shows now; the editor only appears once weeks are picked.
-        compose.onNodeWithTag("week-select-2").performScrollTo().performClick()
+        selectWeek(2)
         compose.onNodeWithText(text(ScheduleR.string.schedule_week_teacher_value_label)).assertIsDisplayed()
         compose.onNodeWithTag("week-batch-value-field").assertTextContains("Teacher A")
         compose.onNodeWithTag("week-pick-none").performScrollTo().performClick()
-        compose.onNodeWithTag("week-select-3").performScrollTo().performClick()
+        selectWeek(3)
         compose.onNodeWithTag("week-batch-value-field").performTextReplacement("Teacher B")
         compose.onNodeWithTag("week-batch-apply").performScrollTo().performClick()
         capture("week-teachers")
         saveWeekTeacher()
-        compose.onNodeWithText(text(ScheduleR.string.schedule_action_save)).performScrollTo().performClick()
+        compose.onNodeWithText(text(ScheduleR.string.schedule_action_save)).performClick()
         compose.onNodeWithText("Teacher B").assertIsDisplayed()
         compose.onAllNodesWithText("设置默认").assertCountEquals(0)
         val stored = runBlocking { repository.manualCoursesFlow.first().first { it.id == initial.id } }
@@ -124,11 +124,11 @@ class CourseMetadataUiQaTest {
         compose.onNodeWithText(text(ScheduleR.string.schedule_action_edit)).performClick()
         compose.onNodeWithTag("course-teacher-field").performScrollTo().performTextReplacement("Unsaved default")
         compose.onNodeWithTag("course-teacher-weeks").performClick()
-        compose.onNodeWithTag("week-select-3").performScrollTo().performClick()
+        selectWeek(3)
         compose.onNodeWithTag("week-batch-value-field").performScrollTo().performTextReplacement("Unsaved weekly")
         compose.onNodeWithTag("week-batch-apply").performScrollTo().performClick()
         saveWeekTeacher()
-        compose.onNodeWithText(text(ScheduleR.string.schedule_action_cancel)).performScrollTo().performClick()
+        compose.onNodeWithText(text(ScheduleR.string.schedule_action_cancel)).performClick()
         assertEquals(stored, runBlocking { repository.manualCoursesFlow.first().first { it.id == initial.id } })
         compose.onNodeWithText("Teacher B").assertIsDisplayed()
     }
@@ -147,11 +147,10 @@ class CourseMetadataUiQaTest {
                 }
             }
         }
-        compose.onNodeWithTag("course-teacher-field")
-        compose.onNodeWithTag("course-teacher-weeks").assertIsDisplayed()
+        compose.onNodeWithTag("course-teacher-weeks").performScrollTo().assertIsDisplayed()
         capture("quick-course-edit")
         compose.onNodeWithTag("course-teacher-weeks").performClick()
-        compose.onNodeWithTag("week-select-3").performScrollTo().performClick()
+        selectWeek(3)
         compose.onNodeWithTag("week-batch-value-field").performScrollTo().performTextReplacement("Teacher C")
         compose.onNodeWithTag("week-batch-apply").performScrollTo().performClick()
         saveWeekTeacher()
@@ -165,5 +164,11 @@ class CourseMetadataUiQaTest {
             assertEquals(listOf(2, 3), saved?.weeks)
             assertEquals("", saved?.teacher)
         }
+    }
+
+    private fun selectWeek(week: Int) {
+        val node = compose.onNodeWithTag("week-select-$week", useUnmergedTree = true)
+        if (!node.isDisplayed()) node.performScrollTo()
+        node.performClick()
     }
 }

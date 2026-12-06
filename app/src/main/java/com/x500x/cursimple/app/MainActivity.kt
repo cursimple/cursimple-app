@@ -165,6 +165,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.x500x.cursimple.app.guide.FirstRunGuideDialog
 import com.x500x.cursimple.app.guide.FirstRunPermissionsPage
+import com.x500x.cursimple.app.guide.GuidePreferenceActions
 import com.x500x.cursimple.app.guide.shouldShowFirstRunGuide
 import com.x500x.cursimple.app.guide.shouldReviewFirstRunPermissions
 import com.x500x.cursimple.app.theme.ClassScheduleTheme
@@ -176,6 +177,8 @@ import com.x500x.cursimple.app.webdav.WebDavConfig
 import com.x500x.cursimple.app.webdav.WebDavClient
 import com.x500x.cursimple.BuildConfig
 import com.x500x.cursimple.app.update.UpdateNoticeState
+import com.x500x.cursimple.app.update.shouldShowAutomaticUpdateDialog
+import com.x500x.cursimple.feature.plugin.ui.AppMotion
 import com.x500x.cursimple.app.update.shouldShowUpdateBadge
 import com.x500x.cursimple.core.data.AppLanguage
 import com.x500x.cursimple.core.data.AppLocale
@@ -205,6 +208,7 @@ import com.x500x.cursimple.feature.schedule.ScheduleRoute
 import com.x500x.cursimple.feature.schedule.ScheduleViewMode
 import com.x500x.cursimple.feature.schedule.ScheduleViewModel
 import com.x500x.cursimple.core.kernel.time.BeijingTime
+import com.x500x.cursimple.core.kernel.time.resolveAppTimeZone
 import com.x500x.cursimple.feature.schedule.ScheduleViewModelFactory
 import com.x500x.cursimple.feature.schedule.time.LocalAppZone
 import com.x500x.cursimple.feature.schedule.time.today
@@ -289,7 +293,7 @@ class MainActivity : ComponentActivity() {
             val widgetPrefsViewModel: WidgetPreferencesViewModel = viewModel(
                 factory = WidgetPreferencesViewModelFactory(
                     container.widgetPreferencesRepository,
-                    refreshWidgets = { container.refreshWidgets() },
+                    refreshWidgetPresentation = { container.refreshWidgetPresentation() },
                 ),
             )
             val widgetPrefs by widgetPrefsViewModel.state.collectAsStateWithLifecycle()
@@ -317,7 +321,7 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                     if (prefs.loaded && prefs.disclaimerAccepted) {
-                    val appZone = remember { BeijingTime.zone }
+                    val appZone = resolveAppTimeZone(prefs.appTimeZoneId)
                     val embeddedPageGestures = remember { com.x500x.cursimple.feature.plugin.ui.EmbeddedPageGestures() }
                     val reusableCourses by rememberCourseReuseCatalog(container.termProfileRepository)
                     val timetableRowDefinitions by rememberPluginTimetableRowDefinitions(container.pluginManager)
@@ -704,19 +708,26 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                     var showUpdateCheckDialog by rememberSaveable { mutableStateOf(false) }
-                    // Automatic checks report updates through badges only.
+                    val automaticOffer by prefsViewModel.automaticUpdateOffer.collectAsStateWithLifecycle()
+                    val discoveredUpdate = automaticOffer?.takeIf { it.first == prefs.betaUpdatesEnabled }?.second
+                    LaunchedEffect(prefs.autoUpdateEnabled, prefs.betaUpdatesEnabled, automaticOffer?.first) {
+                        val offerChannel = automaticOffer?.first ?: return@LaunchedEffect
+                        if (!prefs.autoUpdateEnabled || offerChannel != prefs.betaUpdatesEnabled) {
+                            prefsViewModel.setAutomaticUpdateOffer(prefs.betaUpdatesEnabled, null)
+                        }
+                    }
                     AutomaticUpdateCheck(
-                        autoCheckEnabled = prefs.autoUpdateEnabled,
+                        autoCheckEnabled = prefs.autoUpdateEnabled && prefs.firstRunGuideCompleted,
                         betaUpdatesEnabled = prefs.betaUpdatesEnabled,
                         updateNotice = updateNotice,
                         onUpdateFound = prefsViewModel::setUpdateNotice,
                         onUpdateNoticeCleared = prefsViewModel::clearUpdateNotice,
+                        onOfferChanged = prefsViewModel::setAutomaticUpdateOffer,
                     )
                     if (showUpdateCheckDialog) {
                         UpdateCheckDialog(
                             autoCheckEnabled = prefs.autoUpdateEnabled,
                             betaUpdatesEnabled = prefs.betaUpdatesEnabled,
-                            ignoredUpdateVersionCode = prefs.ignoredUpdateVersionCode,
                             updateNotice = updateNotice,
                             onAutoCheckEnabledChange = prefsViewModel::setAutoUpdateEnabled,
                             onBetaUpdatesEnabledChange = prefsViewModel::setBetaUpdatesEnabled,
@@ -859,8 +870,6 @@ class MainActivity : ComponentActivity() {
                         scheduleState.timingProfile,
                         prefs.termStartDate,
                         prefs.debugForcedDateTime,
-                        prefs.themeAccent,
-                        prefs.themeCustomColorArgb,
                     ) {
                         if (scheduleState.initialized) {
                             container.refreshWidgets(scheduleState.timingProfile)
@@ -1099,8 +1108,11 @@ class MainActivity : ComponentActivity() {
                                                         )
                                                     }
                                                 }
-                                                val termLabel = if (weekPreview != null) stringResource(R.string.main_drawer_term_start_unset)
-                                                    else formatTermLabel(effectiveTermStart)
+                                                val termLabel = when {
+                                                    scheduleViewMode == ScheduleViewMode.Day && effectiveTermStart == null -> ""
+                                                    weekPreview != null -> stringResource(R.string.main_drawer_term_start_unset)
+                                                    else -> formatTermLabel(effectiveTermStart)
+                                                }
                                                 val (legendFinal, legendNear) = endLegend
                                                 if (termLabel.isNotBlank() || legendFinal || legendNear) {
                                                     Row(
@@ -1357,6 +1369,7 @@ class MainActivity : ComponentActivity() {
                                     .padding(innerPadding),
                             ) {
                                 val routeTarget = currentScreen to currentExtension
+                                val motionEnabled = AppMotion.isMotionEnabled(LocalContext.current)
                                 AnimatedContent(
                                     targetState = routeTarget,
                                     transitionSpec = {
@@ -1370,7 +1383,7 @@ class MainActivity : ComponentActivity() {
                                             initialScreen != targetScreen -> targetScreen.navigationRank() >= initialScreen.navigationRank()
                                             else -> true
                                         }
-                                        com.x500x.cursimple.app.navigation.routeTransition(forward = forward)
+                                        com.x500x.cursimple.app.navigation.routeTransition(forward, motionEnabled)
                                     },
                                     label = "main_route_transition",
                                     modifier = Modifier.fillMaxSize(),
@@ -1846,16 +1859,18 @@ class MainActivity : ComponentActivity() {
                                         advancedToolsEnabled = prefs.advancedToolsEnabled,
                                         onSetAdvancedTools = prefsViewModel::setAdvancedToolsEnabled,
                                         autoUpdateEnabled = prefs.autoUpdateEnabled,
+                                        updatePopupEnabled = prefs.updatePopupEnabled,
                                         betaUpdatesEnabled = prefs.betaUpdatesEnabled,
                                         announcementAutoPlayEnabled = prefs.announcementAutoPlayEnabled,
-                                        ignoredUpdateVersionCode = prefs.ignoredUpdateVersionCode,
                                         updateNotice = updateNotice,
+                                        discoveredUpdate = discoveredUpdate,
                                         onAutoUpdateEnabledChange = prefsViewModel::setAutoUpdateEnabled,
+                                        onUpdatePopupEnabledChange = prefsViewModel::setUpdatePopupEnabled,
                                         onBetaUpdatesEnabledChange = prefsViewModel::setBetaUpdatesEnabled,
                                         onAnnouncementAutoPlayEnabledChange = prefsViewModel::setAnnouncementAutoPlayEnabled,
                                         onIgnoreUpdateVersion = prefsViewModel::setIgnoredUpdateVersionCode,
-                                        onUpdateFound = prefsViewModel::setUpdateNotice,
-                                        onUpdateNoticeCleared = prefsViewModel::clearUpdateNotice,
+                                        onDeferUpdateVersion = prefsViewModel::setMutedUpdateVersionCode,
+                                        onCheckForUpdates = { showUpdateCheckDialog = true },
                                         modifier = Modifier.fillMaxSize(),
                                     )
                                 }
@@ -2371,7 +2386,7 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    if (
+                    val showFirstRunGuide =
                         replayFirstRunGuide || shouldShowFirstRunGuide(
                             loaded = prefs.loaded,
                             disclaimerAccepted = prefs.disclaimerAccepted,
@@ -2379,7 +2394,7 @@ class MainActivity : ComponentActivity() {
                             blockingDialogVisible = showTermStartReminder || showDatePicker ||
                                 announcementVisible || (!firstRunSession && showForceStopPrompt),
                         )
-                    ) {
+                    if (showFirstRunGuide) {
                         fun closeGuide() {
                             replayFirstRunGuide = false
                             if (!prefs.firstRunGuideCompleted) {
@@ -2391,15 +2406,66 @@ class MainActivity : ComponentActivity() {
                                 permissionsReviewed = prefs.firstRunPermissionsReviewed,
                             )
                         ) {
-                            FirstRunPermissionsPage(
-                                classNotice = prefs.classNotice,
-                                alarmKeepAliveEnabled = prefs.alarmKeepAliveEnabled,
-                                onAlarmKeepAliveEnabledChange = prefsViewModel::setAlarmKeepAliveEnabled,
-                                onContinue = prefsViewModel::markFirstRunPermissionsReviewed,
-                            )
+                            FirstRunPermissionsPage(onContinue = prefsViewModel::markFirstRunPermissionsReviewed)
                         } else {
-                            FirstRunGuideDialog(onFinish = ::closeGuide)
+                            FirstRunGuideDialog(
+                                preferences = prefs,
+                                actions = GuidePreferenceActions(
+                                    themeMode = prefsViewModel::setThemeMode,
+                                    themeAccent = prefsViewModel::setThemeAccent,
+                                    customAccent = prefsViewModel::setThemeCustomColor,
+                                    totalSchedule = prefsViewModel::setTotalScheduleDisplayEnabled,
+                                    inactiveCourses = prefsViewModel::setInactiveCourseDisplayMode,
+                                    palette = prefsViewModel::setCoursePaletteStyle,
+                                    rowFit = prefsViewModel::setScheduleRowFitMode,
+                                    weekStart = prefsViewModel::setScheduleWeekStartDay,
+                                    saturday = prefsViewModel::setScheduleSaturdayVisible,
+                                    sunday = prefsViewModel::setScheduleWeekendVisible,
+                                    location = prefsViewModel::setScheduleLocationVisible,
+                                    teacher = prefsViewModel::setScheduleTeacherVisible,
+                                    periodTimes = prefsViewModel::setScheduleNodeColumnTimeEnabled,
+                                    gridLines = prefsViewModel::setGridDashedLinesEnabled,
+                                    courseTextSize = prefsViewModel::setScheduleCourseTextSizeSp,
+                                    courseEndWarning = prefsViewModel::setCourseEndWarningMode,
+                                    todayOverview = prefsViewModel::setTodayOverviewEnabled,
+                                    dayEvents = prefsViewModel::setDayViewEventsEnabled,
+                                    classNotice = prefsViewModel::setClassNoticeEnabled,
+                                    eventReminder = prefsViewModel::setScheduleEventReminderEnabled,
+                                ),
+                                onFinish = ::closeGuide,
+                            )
                         }
+                    }
+
+                    val updateCanInterrupt = currentScreen != AppScreen.About &&
+                        prefs.autoUpdateEnabled && prefs.firstRunGuideCompleted &&
+                        prefs.lastSeenVersionCode >= BuildConfig.VERSION_CODE &&
+                        !showFirstRunGuide && !announcementVisible && !showUpdateCheckDialog &&
+                        !showTermStartReminder && !showDatePicker && (firstRunSession || !showForceStopPrompt) &&
+                        subScreen == null && !showCurrentWeekDialog && !showWeekMenu && !showAddMenu &&
+                        !showAddCourseDialog && !showThemeSheet && !showThemeAccentDialog &&
+                        !showWidgetPicker && !showClearSheet && pendingMemoImport == null &&
+                        pendingMemoCodeImport == null && linkedExtensionContent == null &&
+                        !scheduleState.isSyncing && scheduleState.pendingWebSession == null &&
+                        drawerState.currentValue == DrawerValue.Closed && drawerState.targetValue == DrawerValue.Closed
+                    discoveredUpdate?.takeIf {
+                        updateCanInterrupt && shouldShowAutomaticUpdateDialog(
+                            updateNotice.copy(versionCode = it.versionCode, versionName = it.versionName),
+                            BuildConfig.VERSION_CODE,
+                            prefs.mutedUpdateVersionCode,
+                            popupEnabled = prefs.updatePopupEnabled,
+                        )
+                    }?.let { info ->
+                        UpdateOfferDialog(
+                            info = info,
+                            onIgnore = {
+                                prefsViewModel.setAutomaticUpdateOffer(prefs.betaUpdatesEnabled, null)
+                                prefsViewModel.setIgnoredUpdateVersionCode(info.versionCode)
+                            },
+                            onDismiss = {
+                                prefsViewModel.setMutedUpdateVersionCode(info.versionCode)
+                            },
+                        )
                     }
                     }
                     }

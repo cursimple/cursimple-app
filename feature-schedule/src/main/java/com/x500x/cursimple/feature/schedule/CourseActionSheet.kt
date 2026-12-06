@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -47,6 +48,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import java.time.LocalDate
 import com.x500x.cursimple.core.kernel.model.CourseItem
 import com.x500x.cursimple.core.kernel.model.ClassSlotTime
 import com.x500x.cursimple.core.kernel.model.CourseTimeSlot
@@ -67,9 +69,12 @@ internal fun CourseActionSheet(
     onDismiss: () -> Unit,
     onEdit: () -> Unit,
     onMove: () -> Unit,
+    onCopy: () -> Unit,
     onSetReminder: () -> Unit,
     onMultiSelect: () -> Unit,
     onDelete: () -> Unit,
+    onDeleteCurrent: (() -> Unit)? = null,
+    canDeleteCurrent: Boolean = onDeleteCurrent != null,
     onRestorePlugin: () -> Unit,
     onAddAtPosition: () -> Unit,
     position: CourseTimeSlot = course.time,
@@ -79,6 +84,8 @@ internal fun CourseActionSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var confirmDelete by remember { mutableStateOf(false) }
+    var deleteChoiceOpen by remember { mutableStateOf(false) }
+    var deleteScope by remember { mutableStateOf<CourseDeleteScope?>(null) }
     var confirmRestore by remember { mutableStateOf(false) }
 
     AppModalBottomSheet(
@@ -155,6 +162,12 @@ internal fun CourseActionSheet(
                 onClick = onMove,
             )
             CourseActionRow(
+                icon = Icons.Rounded.ContentCopy,
+                title = stringResource(R.string.schedule_course_action_copy),
+                subtitle = stringResource(R.string.schedule_course_action_copy_desc),
+                onClick = onCopy,
+            )
+            CourseActionRow(
                 icon = Icons.Rounded.NotificationsActive,
                 title = stringResource(R.string.schedule_course_detail_set_reminder),
                 subtitle = stringResource(R.string.schedule_course_action_reminder_desc),
@@ -174,36 +187,39 @@ internal fun CourseActionSheet(
                     onClick = { confirmRestore = true },
                 )
             }
-            if (manual && !pluginOverride) {
+            if (canRemoveCourseFromSchedule(pluginOverride)) {
                 CourseActionRow(
                     icon = Icons.Rounded.DeleteOutline,
                     title = stringResource(R.string.schedule_action_delete),
                     subtitle = stringResource(R.string.schedule_course_action_delete_desc),
                     tint = MaterialTheme.colorScheme.error,
-                    onClick = { confirmDelete = true },
+                    onClick = {
+                        if (canDeleteCurrent) deleteChoiceOpen = true else deleteScope = CourseDeleteScope.All
+                    },
                 )
             }
             Spacer(Modifier.size(8.dp))
         }
     }
 
-    if (confirmDelete) {
-        AppAlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            tone = AppDialogTone.Danger,
-            icon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(22.dp)) },
-            title = { Text(stringResource(R.string.schedule_library_delete_title)) },
-            text = { Text(stringResource(R.string.schedule_library_delete_body, course.title)) },
-            confirmButton = {
-                AppDialogDangerButton(onClick = {
-                    confirmDelete = false
-                    onDelete()
-                }) { Text(stringResource(R.string.schedule_library_delete_confirm)) }
+    if (deleteChoiceOpen) {
+        CourseDeleteChoiceDialog(
+            onDismiss = { deleteChoiceOpen = false },
+            onSelect = {
+                deleteChoiceOpen = false
+                deleteScope = it
             },
-            dismissButton = {
-                AppDialogSecondaryButton(onClick = { confirmDelete = false }) {
-                    Text(stringResource(R.string.schedule_action_cancel))
-                }
+        )
+    }
+
+    deleteScope?.let { scope ->
+        CourseDeleteConfirmDialog(
+            courseTitle = course.title,
+            scope = scope,
+            onDismiss = { deleteScope = null },
+            onConfirm = {
+                deleteScope = null
+                if (scope == CourseDeleteScope.Current) onDeleteCurrent?.invoke() else onDelete()
             },
         )
     }
@@ -228,6 +244,81 @@ internal fun CourseActionSheet(
         )
     }
 }
+
+internal enum class CourseDeleteScope { Current, All }
+
+@Composable
+internal fun CourseDeleteChoiceDialog(
+    onDismiss: () -> Unit,
+    onSelect: (CourseDeleteScope) -> Unit,
+) {
+    AppAlertDialog(
+        onDismissRequest = onDismiss,
+        tone = AppDialogTone.Danger,
+        icon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(22.dp)) },
+        title = { Text(stringResource(R.string.schedule_course_delete_scope_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                CourseActionRow(
+                    icon = Icons.Rounded.DeleteOutline,
+                    title = stringResource(R.string.schedule_course_delete_current),
+                    subtitle = stringResource(R.string.schedule_course_delete_current_desc),
+                    tint = MaterialTheme.colorScheme.error,
+                    onClick = { onSelect(CourseDeleteScope.Current) },
+                )
+                CourseActionRow(
+                    icon = Icons.Rounded.DeleteOutline,
+                    title = stringResource(R.string.schedule_course_delete_all),
+                    subtitle = stringResource(R.string.schedule_course_delete_all_desc),
+                    tint = MaterialTheme.colorScheme.error,
+                    onClick = { onSelect(CourseDeleteScope.All) },
+                )
+            }
+        },
+        confirmButton = {
+            AppDialogSecondaryButton(onClick = onDismiss) { Text(stringResource(R.string.schedule_action_cancel)) }
+        },
+    )
+}
+
+@Composable
+internal fun CourseDeleteConfirmDialog(
+    courseTitle: String,
+    scope: CourseDeleteScope,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AppAlertDialog(
+        onDismissRequest = onDismiss,
+        tone = AppDialogTone.Danger,
+        icon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(22.dp)) },
+        title = {
+            Text(
+                stringResource(
+                    if (scope == CourseDeleteScope.Current) R.string.schedule_course_delete_current_confirm_title
+                    else R.string.schedule_library_delete_title,
+                ),
+            )
+        },
+        text = {
+            Text(
+                stringResource(
+                    if (scope == CourseDeleteScope.Current) R.string.schedule_course_delete_current_confirm_body
+                    else R.string.schedule_library_delete_body,
+                    courseTitle,
+                ),
+            )
+        },
+        confirmButton = {
+            AppDialogDangerButton(onClick = onConfirm) { Text(stringResource(R.string.schedule_library_delete_confirm)) }
+        },
+        dismissButton = {
+            AppDialogSecondaryButton(onClick = onDismiss) { Text(stringResource(R.string.schedule_action_cancel)) }
+        },
+    )
+}
+
+internal fun canRemoveCourseFromSchedule(pluginOverride: Boolean): Boolean = true
 
 @Composable
 private fun CourseActionRow(

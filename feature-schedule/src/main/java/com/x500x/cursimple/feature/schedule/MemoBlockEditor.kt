@@ -1,6 +1,7 @@
 package com.x500x.cursimple.feature.schedule
 
 import android.os.SystemClock
+import com.x500x.cursimple.core.kernel.model.MemoDocumentRef
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -81,8 +82,7 @@ internal class MemoBlockEditorState(initialBody: String, private val clock: () -
     private fun newId(): Long = ++idSource
 
     val lines = mutableStateListOf<MemoLine>().apply {
-        addAll(parseMemoLines(initialBody, ::newId))
-        if (last().kind == MemoLineKind.Image || last().kind == MemoLineKind.Divider) add(MemoLine(newId()))
+        addAll(memoEditableLines(parseMemoLines(initialBody, ::newId), ::newId))
     }
     internal val fields = mutableStateMapOf<Long, TextFieldValue>().apply {
         lines.forEach { put(it.id, lineField(it.content)) }
@@ -103,7 +103,7 @@ internal class MemoBlockEditorState(initialBody: String, private val clock: () -
         private set
     var canRedo by mutableStateOf(false)
         private set
-    var importingImage by mutableStateOf(false)
+    var importingMedia by mutableStateOf(false)
     private var typingLine: Long? = null
     private var typingAt = 0L
 
@@ -135,7 +135,8 @@ internal class MemoBlockEditorState(initialBody: String, private val clock: () -
         body = serializeMemoLines(lines)
     }
 
-    private fun commit(next: List<MemoLine>, focusId: Long?, cursor: Int = 0, selectionEnd: Int = cursor) {
+    private fun commit(edited: List<MemoLine>, focusId: Long?, cursor: Int = 0, selectionEnd: Int = cursor) {
+        val next = memoEditableLines(edited, ::newId)
         val ids = next.map { it.id }.toSet()
         (fields.keys - ids).forEach { fields.remove(it) }
         (requesters.keys - ids).forEach { requesters.remove(it) }
@@ -143,7 +144,8 @@ internal class MemoBlockEditorState(initialBody: String, private val clock: () -
             val field = fields[line.id]
             if (field == null || field.text.drop(1) != line.content) fields[line.id] = lineField(line.content)
         }
-        val focusLine = focusId?.let { id -> next.firstOrNull { it.id == id } }
+        val focusIndex = next.indexOfFirst { it.id == focusId }
+        val focusLine = if (focusIndex < 0) null else next.drop(focusIndex).firstOrNull { it.kind.isEditable }
         if (focusLine != null) {
             val length = focusLine.content.length
             fields[focusLine.id] = lineField(focusLine.content, cursor.coerceIn(0, length), selectionEnd.coerceIn(0, length))
@@ -181,7 +183,7 @@ internal class MemoBlockEditorState(initialBody: String, private val clock: () -
         val before = line.content.take(cursor)
         val after = line.content.drop(cursor)
         record()
-        val tail = MemoLine(newId(), content = after)
+        val tail = MemoLine(newId(), content = after, editorGap = line.editorGap && after.isEmpty())
         val insert = buildList {
             if (before.isNotEmpty()) add(line.copy(content = before))
             addAll(parseMemoLines(markdown, ::newId))
@@ -222,7 +224,7 @@ internal class MemoBlockEditorState(initialBody: String, private val clock: () -
 
     fun clearFormatting() {
         val line = targetLine
-        if (line.kind == MemoLineKind.Image || line.kind == MemoLineKind.Divider) return
+        if (!line.kind.isEditable) return
         val hidden = BooleanArray(line.content.length)
         parseMemoInline(line.content).filter { it.kind != MemoInlineKind.Link && it.kind != MemoInlineKind.Url }
             .flatMap { it.markers }.forEach { range -> range.forEach { if (it in hidden.indices) hidden[it] = true } }
@@ -305,9 +307,9 @@ internal class MemoBlockEditorState(initialBody: String, private val clock: () -
         publish()
     }
 
-    internal fun confirmChecked(target: MemoLine) {
+    internal fun confirmCheckToggle(target: MemoLine) {
         val current = lines.firstOrNull { it.id == target.id } ?: return
-        if (current != target || current.kind != MemoLineKind.Check || current.checked) return
+        if (current != target || current.kind != MemoLineKind.Check) return
         toggleChecked(current.id)
     }
 
@@ -342,7 +344,8 @@ internal class MemoBlockEditorState(initialBody: String, private val clock: () -
 
     /** Focus [id], or the first line, with the caret at its end. */
     fun focusLine(id: Long? = null) {
-        val line = id?.let { target -> lines.firstOrNull { it.id == target } } ?: lines.first()
+        val index = if (id == null) 0 else lines.indexOfFirst { it.id == id }.coerceAtLeast(0)
+        val line = lines.drop(index).firstOrNull { it.kind.isEditable } ?: lines.last()
         fields[line.id] = lineField(line.content)
         pendingFocus = line.id
     }
@@ -365,9 +368,9 @@ internal fun MemoBlockEditor(
 ) {
     var pendingCompletion by remember(state) { mutableStateOf<MemoLine?>(null) }
     pendingCompletion?.let { target ->
-        MemoCompletionDialog(target.content, onConfirm = {
+        MemoCompletionDialog(target.content, target.checked, onConfirm = {
             pendingCompletion = null
-            if (enabled) state.confirmChecked(target)
+            if (enabled) state.confirmCheckToggle(target)
         }, onDismiss = { pendingCompletion = null })
     }
     LaunchedEffect(state.pendingFocus) {
@@ -405,6 +408,11 @@ internal fun MemoBlockEditor(
                         MemoImageThumbnail(ref, Modifier.padding(vertical = 4.dp),
                             onRemove = if (enabled) ({ state.removeBlock(line.id) }) else null)
                     }
+                } else if (line.kind == MemoLineKind.Document) {
+                    MemoDocumentRef.parse(line.content)?.let { ref ->
+                        MemoDocumentCard(ref, Modifier.padding(vertical = 4.dp),
+                            onRemove = if (enabled) ({ state.removeBlock(line.id) }) else null)
+                    }
                 } else if (line.kind == MemoLineKind.Divider) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         androidx.compose.material3.HorizontalDivider(Modifier.weight(1f).padding(vertical = 12.dp))
@@ -427,12 +435,12 @@ internal fun MemoBlockEditor(
                     contentColor = contentColor,
                     palette = palette,
                     onValueChange = { state.onFieldChange(line.id, it) },
-                    onToggleCheck = {
-                        if (line.checked) state.toggleChecked(line.id) else pendingCompletion = line
-                    },
+                    onToggleCheck = { pendingCompletion = line },
                     onFocused = { state.onFocusChanged(line.id, it) },
                     enabled = enabled,
-                    testTag = lineTagPrefix?.let { if (index == 0) it else "$it-$index" },
+                    testTag = if (line.editorGap) {
+                        "memo-editor-gap-$index"
+                    } else lineTagPrefix?.let { if (index == 0) it else "$it-$index" },
                 )
                 }
             }
@@ -515,7 +523,7 @@ private fun MemoEditorLine(
                 )
                 Spacer(Modifier.width(10.dp))
             }
-            MemoLineKind.Heading, MemoLineKind.Plain, MemoLineKind.Image, MemoLineKind.Divider -> Unit
+            MemoLineKind.Heading, MemoLineKind.Plain, MemoLineKind.Image, MemoLineKind.Document, MemoLineKind.Divider -> Unit
         }
         BasicTextField(
             enabled = enabled,

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="memo_reminder_title">提醒</string>
+    <string name="memo_reminder_add">添加提醒</string>
+    <string name="memo_reminder_edit">编辑提醒</string>
+    <string name="memo_reminder_remove">移除提醒</string>
+    <string name="memo_reminder_once">按日期</string>
+    <string name="memo_reminder_daily">每天</string>
+    <string name="memo_reminder_weekly">每周</string>
+    <string name="memo_reminder_monthly">每月</string>
+    <string name="memo_reminder_dates">提醒日期</string>
+    <string name="memo_reminder_start_date">开始日期</string>
+    <string name="memo_reminder_choose">选择日期</string>
+    <string name="memo_reminder_date_count">已选 %1$d 天</string>
+    <string name="memo_reminder_short_month">当月没有这一天时，在当月最后一天提醒。</string>
+    <string name="memo_reminder_past">请选择尚未过去的日期和时间。</string>
+    <string name="memo_reminder_paused">提醒已暂停</string>
+    <string name="memo_reminder_no_upcoming">无后续提醒</string>
+    <string name="memo_reminder_next">下次提醒 %1$s</string>
+    <string name="memo_reminder_notification_needed">请允许系统通知，才能收到备忘录提醒。</string>
+    <string name="memo_reminder_enable_notifications">开启通知</string>
+    <string name="memo_reminder_exact_needed">开启准时提醒权限可减少系统延迟。</string>
+    <string name="memo_reminder_enable_exact">开启准时提醒</string>
+</resources>

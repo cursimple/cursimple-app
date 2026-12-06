@@ -35,7 +35,7 @@ class ComponentToolsNavigationTest {
         assumeTrue(InstrumentationRegistry.getArguments().getString("componentToolsQa") == "true")
         val archive = File(context.filesDir, "qa-component.zip")
         assertTrue(archive.isFile)
-        val directory = File(context.cacheDir, "component-tools-qa").apply { deleteRecursively(); mkdirs() }
+        val directory = File(context.filesDir, "plugins-v3/component-tools-qa").apply { deleteRecursively(); mkdirs() }
         ZipInputStream(archive.inputStream()).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break

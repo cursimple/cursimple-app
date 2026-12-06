@@ -173,6 +173,15 @@ class CalendarWidgetModelTest {
         assertEquals(0, blocks.getValue("C").lane)
     }
 
+    @Test fun `connected overlaps use the same lane width even when peak concurrency changes`() {
+        val blocks = calendarBlocksOf(
+            day(monday, course("A", 1, 2), course("B", 2, 5), course("C", 4, 5), course("D", 4, 6), course("E", 7, 8)),
+        ).associateBy { it.id }
+
+        assertEquals(listOf(3, 3, 3, 3, 1), listOf("A", "B", "C", "D", "E").map { blocks.getValue(it).laneCount })
+        assertEquals(setOf(0, 1, 2), listOf("B", "C", "D").map { blocks.getValue(it).lane }.toSet())
+    }
+
     @Test fun `holiday classes are drawn inactive and do not count as class days`() {
         val holiday = day(monday, course("A", 1, 2), course("期末", 3, 4, category = CourseCategory.Exam), holiday = true)
         assertTrue(calendarBlocksOf(holiday).all { it.inactive })

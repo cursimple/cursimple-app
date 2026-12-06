@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.x500x.cursimple.core.kernel.model.parseChecklistLine
 import com.x500x.cursimple.core.kernel.model.MemoImageRef
+import com.x500x.cursimple.core.kernel.model.MemoDocumentRef
 
 /** Keep source line indices for checkbox edits; unsupported Markdown renders as plain text. */
 internal sealed interface MemoBlock {
@@ -56,6 +57,7 @@ internal sealed interface MemoBlock {
     data class Paragraph(override val line: Int, val text: String) : MemoBlock
     data class Blank(override val line: Int) : MemoBlock
     data class Image(override val line: Int, val ref: MemoImageRef) : MemoBlock
+    data class Document(override val line: Int, val ref: MemoDocumentRef) : MemoBlock
     data class Divider(override val line: Int) : MemoBlock
 }
 
@@ -67,6 +69,7 @@ private val QUOTE = Regex("""^>\s?(.*)$""")
 internal fun parseMemoBlocks(body: String): List<MemoBlock> =
     body.split('\n').mapIndexed { index, raw ->
         MemoImageRef.parse(raw)?.let { return@mapIndexed MemoBlock.Image(index, it) }
+        MemoDocumentRef.parse(raw)?.let { return@mapIndexed MemoBlock.Document(index, it) }
         if (raw.trim() in setOf("---", "***", "___")) return@mapIndexed MemoBlock.Divider(index)
         val indent = (raw.length - raw.trimStart().length) / 2
         parseChecklistLine(raw)?.let { (checked, text) -> return@mapIndexed MemoBlock.Check(index, indent, checked, text) }
@@ -178,6 +181,7 @@ internal fun MemoBody(
                 is MemoBlock.Paragraph -> Text(text = inline(block.text), style = textStyle, color = contentColor)
                 is MemoBlock.Blank -> Spacer(Modifier.height(if (document) 6.dp else 2.dp))
                 is MemoBlock.Image -> MemoImageThumbnail(block.ref, Modifier.padding(vertical = 4.dp))
+                is MemoBlock.Document -> MemoDocumentCard(block.ref, Modifier.padding(vertical = 4.dp))
                 is MemoBlock.Divider -> androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 8.dp))
             }
         }

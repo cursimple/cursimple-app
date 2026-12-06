@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import com.x500x.cursimple.app.ClassScheduleApplication
+import com.x500x.cursimple.app.notice.MemoReminderScheduler
 import com.x500x.cursimple.core.kernel.model.TermTimingProfile
 import com.x500x.cursimple.core.kernel.model.endLocalTime
 import com.x500x.cursimple.core.kernel.time.BeijingTime
@@ -64,6 +65,11 @@ class SystemAlarmEnvironmentReceiver : BroadcastReceiver() {
                 ACTION_QUICKBOOT_POWERON,
                 ACTION_HTC_QUICKBOOT_POWERON,
                 AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED -> {
+                    MemoReminderScheduler.refresh(
+                        app,
+                        reset = action != Intent.ACTION_LOCALE_CHANGED &&
+                            action != AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED,
+                    )
                     app.appContainer.refreshScheduleOutputs(recreateAppManagedAlarms = true)
                     // Restore watchdog alarms after reboot and adjust them after exact-alarm permission changes.
                     if (intent.action == AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED) {
@@ -75,6 +81,7 @@ class SystemAlarmEnvironmentReceiver : BroadcastReceiver() {
                 Intent.ACTION_TIME_CHANGED,
                 Intent.ACTION_TIMEZONE_CHANGED,
                 Intent.ACTION_DATE_CHANGED -> {
+                    MemoReminderScheduler.refresh(app, reset = action != Intent.ACTION_DATE_CHANGED)
                     app.appContainer.refreshScheduleOutputs()
                 }
                 else -> ReminderLogger.warn(

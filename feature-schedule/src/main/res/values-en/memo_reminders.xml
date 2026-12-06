@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="memo_reminder_title">Reminders</string>
+    <string name="memo_reminder_add">Add reminder</string>
+    <string name="memo_reminder_edit">Edit reminder</string>
+    <string name="memo_reminder_remove">Remove reminder</string>
+    <string name="memo_reminder_once">By date</string>
+    <string name="memo_reminder_daily">Daily</string>
+    <string name="memo_reminder_weekly">Weekly</string>
+    <string name="memo_reminder_monthly">Monthly</string>
+    <string name="memo_reminder_dates">Reminder dates</string>
+    <string name="memo_reminder_start_date">Start date</string>
+    <string name="memo_reminder_choose">Choose dates</string>
+    <string name="memo_reminder_date_count">%1$d selected</string>
+    <string name="memo_reminder_short_month">If a month has fewer days, the reminder uses its last day.</string>
+    <string name="memo_reminder_past">Choose a date and time in the future.</string>
+    <string name="memo_reminder_paused">Reminders paused</string>
+    <string name="memo_reminder_no_upcoming">No upcoming reminders</string>
+    <string name="memo_reminder_next">Next reminder %1$s</string>
+    <string name="memo_reminder_notification_needed">Allow notifications to receive memo reminders.</string>
+    <string name="memo_reminder_enable_notifications">Enable notifications</string>
+    <string name="memo_reminder_exact_needed">Allow exact alarms to reduce delays.</string>
+    <string name="memo_reminder_enable_exact">Allow exact alarms</string>
+</resources>

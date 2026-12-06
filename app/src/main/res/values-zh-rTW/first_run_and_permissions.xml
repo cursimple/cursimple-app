@@ -1,10 +1,36 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="guide_personalize_title">設定你的課簡</string>
+    <string name="guide_scope_title">想在週課表看到哪些課？</string>
+    <string name="guide_scope_body">點選即可預覽，所選偏好會自動儲存。</string>
+    <string name="guide_scope_current">只看本週</string>
+    <string name="guide_scope_total">查看總課表</string>
+    <string name="guide_preview_label">範例課表</string>
+    <string name="guide_theme_title">挑選你的主題和配色</string>
+    <string name="guide_accent_title">介面主色</string>
+    <string name="guide_layout_title">調整課表排版</string>
+    <string name="guide_daily_title">安排每日檢視</string>
+    <string name="guide_daily_preview">範例日課表</string>
+    <string name="guide_daily_teacher_body">在每日檢視的課程卡片上顯示教師姓名。</string>
+    <string name="guide_type_small">小字</string>
+    <string name="guide_type_standard">標準</string>
+    <string name="guide_type_large">大字</string>
+    <string name="guide_reminders_preview_body">這是提醒範例。實際通知取決於你開啟的系統通知權限。</string>
+    <string name="guide_example_event">小組討論</string>
+    <string name="guide_example_physics">物理實驗</string>
+    <string name="guide_example_english">大學英語</string>
+    <string name="guide_example_design">設計基礎</string>
+    <string name="guide_example_photography">攝影選修</string>
+    <string name="guide_example_teacher">林老師</string>
+    <string name="guide_demos_title">看看如何操作</string>
+    <string name="guide_demo_schedule">查看課表</string>
+    <string name="guide_demo_import">匯入課表</string>
+    <string name="guide_demo_manage">管理清單</string>
     <string name="guide_intro_title">快速認識課簡</string>
     <string name="guide_grid_title">課表，一週一目了然</string>
     <string name="guide_grid_body">點開一門課，即可查看上課時間、地點、老師和週次。</string>
     <string name="guide_school_import_title">從教務系統匯入課表</string>
-    <string name="guide_school_import_body">在課表右上角點「＋」，找到「從教務系統匯入課表」。搜尋學校後，可以選擇外掛匯入或通用匯入。</string>
+    <string name="guide_school_import_body">在課表右上角點「＋」，選擇「從教務系統匯入課表」。找不到學校時，點學校列表右上角的「＋」，輸入教務系統網址進行通用匯入。</string>
     <string name="guide_courses_title">管理課程和事務</string>
     <string name="guide_courses_body">在管理清單中搜尋課程、老師或地點。長按項目可選取多項，一次處理。</string>
     <string name="guide_reminders_title">依需求設定上課提醒</string>
@@ -15,7 +41,7 @@
     <string name="guide_done">開始使用</string>
     <string name="guide_page_position">第 %1$d 頁，共 %2$d 頁</string>
     <string name="guide_animation_description">%1$s的操作示範</string>
-    <string name="guide_continue_to_demo">繼續看操作示範</string>
+    <string name="guide_continue_to_demo">繼續設定</string>
     <string name="permissions_overview_title">依需求開啟權限</string>
     <string name="permissions_overview_body">這裡列出各項權限的用途和目前狀態。只開啟你需要的項目，隨時都能回來管理。</string>
     <string name="permissions_group_notifications">通知與顯示</string>
@@ -38,11 +64,19 @@
     <string name="permissions_request_use_settings">系統授權視窗無法再次開啟，請點「前往設定」手動授權。</string>
     <string name="permissions_declared_title">系統隨安裝提供</string>
     <string name="permissions_declared_body">連線、開機恢復、喚醒、震動、音訊調節和前景服務由系統提供，可直接使用。</string>
-    <string name="settings_replay_guide_subtitle">觀看課表、匯入與提醒的操作示範</string>
+    <string name="settings_replay_guide_subtitle">預覽並調整課表、主題和提醒，查看操作示範</string>
     <string name="permissions_shortcut_title">桌面捷徑</string>
     <string name="permissions_shortcut_purpose">部分手機需要此權限，才能從課簡將小工具加入桌面。</string>
     <string name="permissions_background_restriction_title">系統背景限制</string>
     <string name="permissions_background_restriction_purpose">查看 Android 是否限制課簡在背景執行。</string>
     <string name="permissions_background_restricted">已受限</string>
     <string name="permissions_background_unrestricted">未受限</string>
+    <string name="permissions_core_title">權限設定完成</string>
+    <string name="permissions_core_body">可稍後在設定的權限頁面開啟。</string>
+    <string name="permissions_core_step_progress">第 %1$d 項，共 %2$d 項</string>
+    <string name="permissions_core_skip">暫不開啟</string>
+    <string name="permissions_core_done_all">核心權限已全部開啟。</string>
+    <string name="permissions_core_done_skipped">已略過部分權限。提醒可能無法準時出現，可之後在設定的權限頁面開啟。</string>
+    <string name="permissions_core_denied">通知權限尚未開啟。你可以再試一次，或先略過。</string>
+    <string name="permissions_core_skip_remaining">略過剩餘權限</string>
 </resources>

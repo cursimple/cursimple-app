@@ -332,8 +332,6 @@ sealed interface UpdatePanelStatus {
 
     data class Rollback(val versionName: String) : UpdatePanelStatus
 
-    data class Ignored(val versionName: String) : UpdatePanelStatus
-
     data class IgnoredManual(val versionName: String) : UpdatePanelStatus
 
     data class Downloading(val fileName: String) : UpdatePanelStatus

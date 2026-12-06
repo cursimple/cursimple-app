@@ -19,10 +19,21 @@ class WidgetProviderMetadataTest {
 
         assertEquals("4", provider.androidAttribute("targetCellWidth"))
         assertEquals("2", provider.androidAttribute("targetCellHeight"))
-        // Minimum dimensions remain compatible with launcher picker filters.
         assertEquals("180dp", provider.androidAttribute("minWidth"))
+        assertEquals("148dp", provider.androidAttribute("minHeight"))
         assertEquals("110dp", provider.androidAttribute("minResizeWidth"))
-        assertEquals("80dp", provider.androidAttribute("minResizeHeight"))
+        assertEquals("120dp", provider.androidAttribute("minResizeHeight"))
+    }
+
+    @Test
+    fun `course calendar defaults to five rows with a readable minimum grid`() {
+        val provider = providerXml("calendar_widget_info.xml")
+
+        assertEquals("4", provider.androidAttribute("targetCellWidth"))
+        assertEquals("5", provider.androidAttribute("targetCellHeight"))
+        assertEquals("280dp", provider.androidAttribute("minHeight"))
+        assertEquals("230dp", provider.androidAttribute("minResizeWidth"))
+        assertEquals("232dp", provider.androidAttribute("minResizeHeight"))
     }
 
     @Test
@@ -46,7 +57,9 @@ class WidgetProviderMetadataTest {
         listOf("today", "next", "reminder", "calendar").forEach { id ->
             assertTrue(
                 "widget_preview_$id 必须是位图",
-                resCandidates("drawable-nodpi/widget_preview_$id.png").any(Files::isRegularFile),
+                sequenceOf("webp", "png")
+                    .flatMap { extension -> resCandidates("drawable-nodpi/widget_preview_$id.$extension") }
+                    .any(Files::isRegularFile),
             )
             assertFalse(
                 "widget_preview_$id 不能再有矢量版本",

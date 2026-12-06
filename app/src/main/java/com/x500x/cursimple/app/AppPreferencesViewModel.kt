@@ -1,5 +1,6 @@
 package com.x500x.cursimple.app
 
+import com.x500x.cursimple.app.update.AppUpdateInfo
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -20,7 +21,9 @@ import com.x500x.cursimple.core.kernel.time.WeekStartDay
 import com.x500x.cursimple.core.reminder.model.AlarmAlertMode
 import com.x500x.cursimple.core.reminder.model.ReminderAlarmBackend
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -34,6 +37,13 @@ class AppPreferencesViewModel(
 
     val state: StateFlow<UserPreferences> = repository.preferencesFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, UserPreferences())
+
+    private val pendingUpdateOffer = MutableStateFlow<Pair<Boolean, AppUpdateInfo>?>(null)
+    val automaticUpdateOffer = pendingUpdateOffer.asStateFlow()
+
+    fun setAutomaticUpdateOffer(includesBeta: Boolean, info: AppUpdateInfo?) {
+        pendingUpdateOffer.value = info?.let { includesBeta to it }
+    }
 
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch { repository.setThemeMode(mode) }
@@ -518,6 +528,10 @@ class AppPreferencesViewModel(
 
     fun setAutoUpdateEnabled(enabled: Boolean) {
         viewModelScope.launch { repository.setAutoUpdateEnabled(enabled) }
+    }
+
+    fun setUpdatePopupEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.setUpdatePopupEnabled(enabled) }
     }
 
     fun setIgnoredUpdateVersionCode(versionCode: Int?) {

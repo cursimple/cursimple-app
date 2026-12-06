@@ -1,8 +1,8 @@
 package com.x500x.cursimple.app
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.util.Log
+import android.content.Intent
+import androidx.core.content.FileProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.isDisplayed
@@ -34,11 +34,16 @@ import com.x500x.cursimple.core.data.AppLanguage
 import com.x500x.cursimple.core.data.AppLocale
 import com.x500x.cursimple.core.data.ThemeAccent
 import com.x500x.cursimple.core.data.ThemeMode
+import com.x500x.cursimple.core.data.memo.MemoDocumentStore
+import com.x500x.cursimple.feature.widget.WidgetDeepLinks
 import com.x500x.cursimple.core.kernel.model.ClassSlotTime
 import com.x500x.cursimple.core.kernel.model.CourseItem
 import com.x500x.cursimple.core.kernel.model.CourseTimeSlot
+import com.x500x.cursimple.core.kernel.model.MemoNote
+import com.x500x.cursimple.core.kernel.model.MemoReminder
 import com.x500x.cursimple.core.kernel.model.ScheduleEvent
 import com.x500x.cursimple.core.kernel.time.BeijingTime
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -61,6 +66,14 @@ class SiteShotsCaptureTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val context get() = instrumentation.targetContext
     private val container get() = (context.applicationContext as ClassScheduleApplication).appContainer
+    private val language = AppLanguage.entries.firstOrNull {
+        it.tag == InstrumentationRegistry.getArguments().getString("siteShotsLanguage") && it != AppLanguage.System
+    } ?: AppLanguage.Chinese
+    private fun sample(chinese: String, traditional: String, english: String) = when (language) {
+        AppLanguage.English -> english
+        AppLanguage.TraditionalChinese -> traditional
+        else -> chinese
+    }
 
     private var backup: AppBackupPayload? = null
     private var previousLocale: Locale? = null
@@ -90,13 +103,13 @@ class SiteShotsCaptureTest {
         save("week")
 
         // Day view, then back to week for the zoom shot.
-        compose.onNodeWithText("周").performClick()
+        compose.onNodeWithText(activity.getString(R.string.schedule_view_mode_week)).performClick()
         compose.waitForIdle()
-        waitForText("日")
+        waitForText(activity.getString(R.string.schedule_view_mode_day))
         save("day")
-        compose.onNodeWithText("日").performClick()
+        compose.onNodeWithText(activity.getString(R.string.schedule_view_mode_day)).performClick()
         compose.waitForIdle()
-        waitForText("周")
+        waitForText(activity.getString(R.string.schedule_view_mode_week))
 
         // Pinch zoom on the week grid (needs the preference, restored with the backup).
         runBlocking { container.userPreferencesRepository.setSchedulePinchZoomEnabled(true) }
@@ -114,15 +127,32 @@ class SiteShotsCaptureTest {
         runBlocking { container.userPreferencesRepository.setSchedulePinchZoomEnabled(false) }
         compose.waitForIdle()
 
-        // Drawer screens.
         openScreen(R.string.screen_courses)
-        waitForText("事务 8")
-        compose.onNodeWithText("事务 8").performClick()
+        val eventsTab = activity.getString(com.x500x.cursimple.feature.schedule.R.string.schedule_library_tab_events, EVENTS.size)
+        waitForText(eventsTab)
+        compose.onNodeWithText(eventsTab).performClick()
         compose.waitForIdle()
         save("library")
 
+        openScreen(R.string.screen_memos)
+        waitForText(sample("期末复习清单", "期末複習清單", "Final review checklist"))
+        save("memo")
+        context.startActivity(Intent(context, MainActivity::class.java)
+            .putExtra(WidgetDeepLinks.EXTRA_OPEN_MEMO, "$PREFIX-review")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        waitForText(activity.getString(com.x500x.cursimple.feature.schedule.R.string.memo_editor_view))
+        save("memo-detail")
+        androidx.test.espresso.Espresso.pressBack()
+        compose.waitForIdle()
+
+        openScreen(R.string.screen_reminders)
+        save("reminder")
+
+        openScreen(R.string.screen_plugins)
+        compose.onNodeWithText(activity.getString(com.x500x.cursimple.feature.plugin.R.string.plugin_catalog_browse_market)).performClick()
+        save("market")
+
         openScreen(R.string.screen_settings)
-        waitForText("课程与时间")
         save("settings")
     }
 
@@ -151,7 +181,7 @@ class SiteShotsCaptureTest {
             ClassNoticeOverlay.dismiss()
             ClassNoticeNotifier.notify(
                 context,
-                ClassNoticeNotifier.Content("大学物理", "格物楼D210", "10:00-11:40", 50),
+                ClassNoticeNotifier.Content(sample("大学物理", "大學物理", "Physics"), "D210", "10:00–11:40", 50),
                 ClassNoticePreferences(
                     skin = ClassNoticeSkin.Overlay,
                     animation = ClassNoticeAnimation.None,
@@ -211,26 +241,69 @@ class SiteShotsCaptureTest {
 
             preferences.setThemeMode(ThemeMode.Light)
             preferences.setThemeAccent(ThemeAccent.Green)
-            preferences.setAppLanguage(AppLanguage.Chinese)
+            preferences.setAppLanguage(language)
             preferences.setDisclaimerAccepted(true)
             preferences.setFirstRunGuideCompleted(true)
             preferences.setLastSeenVersionCode(BuildConfig.VERSION_CODE)
             preferences.setAutoUpdateEnabled(false)
             preferences.markNotificationPermissionStartupAsked()
             preferences.markIslandStartupPromptShown()
-            AppLocale.cache(context, AppLanguage.Chinese)
+            AppLocale.cache(context, language)
             promptPrefs.edit().putBoolean("prompt_pending", false).commit()
 
             val terms = app.termProfileRepository
             val termId = terms.activeTermId()
-            terms.renameTerm(termId, "2026-2027 第1学期")
+            terms.renameTerm(termId, sample("2026 秋季学期", "2026 秋季學期", "Autumn 2026"))
             terms.setTermStartDate(termId, TERM_START)
             preferences.setTermStartDate(java.time.LocalDate.parse(TERM_START))
             preferences.setDebugForcedDateTime(NOW)
-            app.widgetPreferencesRepository.createTimingProfile("默认", SLOTS)
-            app.manualCourseRepository.replaceAll(COURSES)
+            app.widgetPreferencesRepository.createTimingProfile(sample("标准作息", "標準作息", "Standard periods"), SLOTS)
+            app.manualCourseRepository.replaceAll(COURSES.map { course ->
+                val titles = COURSE_TITLES.getValue(course.title)
+                course.copy(
+                    title = sample(course.title, titles.first, titles.second),
+                    teacher = if (course.teacher.isBlank()) "" else sample("张老师", "張老師", "Prof. Lin"),
+                    location = course.location.substringAfterLast('-').let { room ->
+                        if (room.any { it.code > 127 }) sample("教学楼 201", "教學樓 201", "Room 201") else room
+                    },
+                )
+            })
             app.scheduleEventRepository.allEvents().forEach { app.scheduleEventRepository.remove(it.id) }
-            EVENTS.forEach { app.scheduleEventRepository.upsert(it) }
+            EVENTS.forEach { event ->
+                val titles = EVENT_TITLES.getValue(event.title)
+                app.scheduleEventRepository.upsert(
+                    event.copy(
+                        title = sample(event.title, titles.first, titles.second),
+                        location = if (event.location.isBlank()) "" else "C204",
+                    ),
+                )
+            }
+            app.memoRepository.notesFlow.first().forEach { app.memoRepository.remove(it.id) }
+            val directory = File(context.cacheDir, "memos/site-shots").apply { mkdirs() }
+            val attachment = File(directory, sample("复习提纲.txt", "複習提綱.txt", "Exam outline.txt"))
+            attachment.writeText(sample("树与图\n排序算法", "樹與圖\n排序演算法", "Trees and graphs\nSorting algorithms"))
+            val outline = try {
+                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", attachment)
+                MemoDocumentStore(context).importDocument(uri).markdown()
+            } finally {
+                attachment.delete()
+            }
+            app.memoRepository.upsert(MemoNote(
+                id = "$PREFIX-review",
+                title = sample("期末复习清单", "期末複習清單", "Final review checklist"),
+                body = sample(
+                    "## 数据结构\n- [x] 复习二叉树\n- [ ] 完成图论习题\n- [ ] 整理错题",
+                    "## 資料結構\n- [x] 複習二元樹\n- [ ] 完成圖論習題\n- [ ] 整理錯題",
+                    "## Data structures\n- [x] Review binary trees\n- [ ] Finish the graph exercises\n- [ ] Review mistakes",
+                ) + "\n\n" + outline,
+                pinned = true,
+                reminders = listOf(MemoReminder(NOW.plusDays(2).toString())),
+            ))
+            app.memoRepository.upsert(MemoNote(
+                id = "$PREFIX-lab",
+                title = sample("实验报告", "實驗報告", "Lab report"),
+                body = sample("记录实验步骤、数据和结论。", "記錄實驗步驟、數據與結論。", "Record the method, results, and conclusions."),
+            ))
             BeijingTime.setForcedNow(NOW)
             app.refreshScheduleOutputs()
         }
@@ -258,20 +331,11 @@ class SiteShotsCaptureTest {
         compose.waitForIdle()
         instrumentation.waitForIdleSync()
         Thread.sleep(600)
-        val directory = File(checkNotNull(context.getExternalFilesDir(null)), "site-shots")
-        check(directory.isDirectory || directory.mkdirs()) { "Cannot create $directory" }
-        val bitmap = checkNotNull(instrumentation.uiAutomation.takeScreenshot()) { "Screenshot unavailable: $name" }
-        try {
-            File(directory, "$name.png").outputStream().use {
-                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) { "Cannot save $name" }
-            }
-        } finally {
-            bitmap.recycle()
-        }
+        val directory = File(checkNotNull(context.getExternalFilesDir(null)), "site-shots/${language.tag}")
+        ScreenshotCapture.save(ScreenshotCapture.take(), File(directory, "$name.png"))
     }
 
     private companion object {
-        const val TAG = "SiteShots"
         const val TERM_START = "2026-09-07"
         val NOW: LocalDateTime = LocalDateTime.of(2026, 10, 13, 9, 10)
         const val PREFIX = "site-shot"
@@ -304,6 +368,28 @@ class SiteShotsCaptureTest {
             course("thu5", "程序设计基础", 4, 5, "信息楼机房-2"),
             course("fri1", "大学英语", 5, 1, "博文楼-B305"),
             course("fri5", "计算机网络", 5, 5, "信息楼-C301"),
+        )
+        val COURSE_TITLES = mapOf(
+            "高等数学A" to ("高等數學 A" to "Calculus A"),
+            "大学英语" to ("大學英語" to "English"),
+            "线性代数" to ("線性代數" to "Linear algebra"),
+            "体育（羽毛球）" to ("體育（羽球）" to "Badminton"),
+            "数据结构" to ("資料結構" to "Data structures"),
+            "大学物理" to ("大學物理" to "Physics"),
+            "思想道德与法治" to ("思想道德與法治" to "Civics"),
+            "计算机网络" to ("電腦網路" to "Networks"),
+            "大学物理实验" to ("大學物理實驗" to "Physics lab"),
+            "程序设计基础" to ("程式設計基礎" to "Programming"),
+        )
+        val EVENT_TITLES = mapOf(
+            "晨跑" to ("晨跑" to "Morning run"),
+            "组会" to ("小組會議" to "Team meeting"),
+            "打印材料" to ("列印資料" to "Print handouts"),
+            "导师面谈" to ("導師面談" to "Meet advisor"),
+            "社团例会" to ("社團例會" to "Club meeting"),
+            "交报告" to ("交報告" to "Submit report"),
+            "羽毛球" to ("羽球" to "Badminton"),
+            "看电影" to ("看電影" to "Movie"),
         )
 
         private const val BLUE = 0xFFD9E6FAL

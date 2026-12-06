@@ -226,6 +226,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".app.notice.MemoReminderReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".app.reminder.AutoSilenceReceiver"
             android:exported="false">
             <intent-filter>

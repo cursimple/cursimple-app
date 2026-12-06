@@ -29,6 +29,7 @@ import com.x500x.cursimple.core.kernel.model.TermTimingProfile
 import com.x500x.cursimple.core.kernel.model.findSlot
 import com.x500x.cursimple.core.kernel.model.reminderSlotLabel
 import com.x500x.cursimple.core.kernel.model.weekdayNameRes
+import com.x500x.cursimple.core.kernel.model.resolveTermWeekNumber
 import com.x500x.cursimple.core.plugin.PluginManager
 import com.x500x.cursimple.core.plugin.manifest.PluginComponentRequirement
 import com.x500x.cursimple.core.plugin.install.InstalledPluginRecord
@@ -73,6 +74,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.OffsetDateTime
+import java.time.LocalDate
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
@@ -132,6 +134,11 @@ data class PendingScheduleImport(
 
 internal fun ScheduleUiState.noteMatchCourses(): List<CourseItem> =
     schedule.allCoursesWith(manualCourses)
+
+internal fun courseToHideWhenRemoving(
+    manualCourse: CourseItem?,
+    pluginCourse: CourseItem?,
+): CourseItem? = (manualCourse ?: pluginCourse)?.copy(hidden = true)
 
 class ScheduleViewModel(
     appContext: Context,
@@ -698,12 +705,16 @@ class ScheduleViewModel(
     fun removeManualCourse(courseId: String) {
         viewModelScope.launch {
             val manual = manualCourseRepository.manualCoursesFlow.first()
-            val fromPlugin = manual.none { it.id == courseId } &&
-                _uiState.value.schedule.allCoursesWith(emptyList()).any { it.id == courseId }
-            if (fromPlugin) {
-                val target = _uiState.value.schedule.allCoursesWith(emptyList())
-                    .first { it.id == courseId }
-                manualCourseRepository.addCourse(target.copy(hidden = true))
+            val manualCourse = manual.firstOrNull { it.id == courseId }
+            val pluginCourse = _uiState.value.schedule
+                ?.allCoursesWith(emptyList())
+                ?.firstOrNull { it.id == courseId }
+            val hiddenCourse = courseToHideWhenRemoving(manualCourse, pluginCourse)
+            if (pluginCourse != null && hiddenCourse != null) {
+                manualCourseRepository.replaceAll(
+                    manual.map { if (it.id == courseId) hiddenCourse else it }
+                        .let { courses -> if (manualCourse == null) courses + hiddenCourse else courses },
+                )
             } else {
                 manualCourseRepository.removeCourse(courseId)
             }
@@ -716,6 +727,38 @@ class ScheduleViewModel(
                     ),
                 )
             }
+        }
+    }
+
+    /** Remove one real teaching-week occurrence without creating a temporary-cancel mark. */
+    fun removeCourseOccurrence(
+        course: CourseItem,
+        date: LocalDate,
+        termStart: LocalDate?,
+        maxWeekCount: Int,
+    ) {
+        val week = termStart?.let { runCatching { resolveTermWeekNumber(it, date) }.getOrNull() }
+            ?.takeIf { it in 1..maxWeekCount }
+            ?: return
+        viewModelScope.launch {
+            val manual = manualCourseRepository.manualCoursesFlow.first()
+            val current = manual.firstOrNull { it.id == course.id }
+            val base = current ?: course
+            val coveredWeeks = base.weeks.ifEmpty { (1..maxWeekCount).toList() }
+            if (week !in coveredWeeks) return@launch
+            val remainingWeeks = coveredWeeks.filterNot { it == week }
+            val replacement = if (remainingWeeks.isEmpty()) {
+                base.copy(weeks = emptyList(), hidden = true)
+            } else {
+                base.copy(weeks = remainingWeeks, hidden = false)
+            }
+            val next = if (current == null) {
+                manual + replacement
+            } else {
+                manual.map { if (it.id == course.id) replacement else it }
+            }
+            manualCourseRepository.replaceAll(next)
+            reconcileTodaySystemClockAlarms(ReminderSyncReason.ScheduleChanged)
         }
     }
 

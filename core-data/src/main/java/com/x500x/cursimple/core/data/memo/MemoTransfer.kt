@@ -3,6 +3,7 @@ package com.x500x.cursimple.core.data.memo
 import com.x500x.cursimple.core.kernel.model.CourseItem
 import com.x500x.cursimple.core.kernel.model.MemoNote
 import com.x500x.cursimple.core.kernel.model.MemoImageRef
+import com.x500x.cursimple.core.kernel.model.MemoDocumentRef
 import com.x500x.cursimple.core.kernel.model.memoCourseKey
 import com.x500x.cursimple.core.data.AppBackupStores
 import com.x500x.cursimple.core.data.PreferencesStoreSnapshot
@@ -25,6 +26,7 @@ data class MemoTransferBundle(
     @EncodeDefault(EncodeDefault.Mode.ALWAYS) val version: Int = 1,
     val notes: List<MemoNote>,
     val images: List<MemoTransferImage> = emptyList(),
+    val documents: List<MemoTransferDocument> = emptyList(),
 )
 
 data class MemoImportPlan(val notes: List<MemoNote>, val skipped: Int, val courseTitles: List<String>)
@@ -41,13 +43,25 @@ object MemoTransferCodec {
     const val FORMAT = "cursimple.notes"
     const val MIME = "application/vnd.cursimple.notes+json"
     const val EXTENSION = "csnotes"
-    const val MAX_BYTES = 8 * 1024 * 1024
+    const val MAX_CODE_BYTES = 8 * 1024 * 1024
+    const val MAX_BYTES = 32 * 1024 * 1024
     // Defaults and nulls are implied by the model; writing them only made codes longer.
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false; explicitNulls = false }
 
-    fun encode(notes: List<MemoNote>, images: List<MemoTransferImage> = emptyList()): ByteArray {
-        val portable = notes.map { it.copy(courseKey = null, sharedOriginId = it.sharedOriginId ?: it.id) }
-        val bundle = MemoTransferBundle(version = if (images.isEmpty()) 1 else 2, notes = portable, images = images)
+    fun encode(
+        notes: List<MemoNote>,
+        images: List<MemoTransferImage> = emptyList(),
+        documents: List<MemoTransferDocument> = emptyList(),
+    ): ByteArray {
+        val portable = notes.map {
+            it.copy(courseKey = null, sharedOriginId = it.sharedOriginId ?: it.id, reminders = emptyList())
+        }
+        val version = when {
+            documents.isNotEmpty() -> 3
+            images.isNotEmpty() -> 2
+            else -> 1
+        }
+        val bundle = MemoTransferBundle(version = version, notes = portable, images = images, documents = documents)
         validate(bundle)
         return json.encodeToString(MemoTransferBundle.serializer(), bundle)
             .toByteArray(Charsets.UTF_8).also { require(it.size <= MAX_BYTES) { "notes_too_large" } }
@@ -57,19 +71,24 @@ object MemoTransferCodec {
         require(bytes.size <= MAX_BYTES) { "notes_too_large" }
         val value = json.parseToJsonElement(bytes.toString(Charsets.UTF_8)) as? JsonObject ?: error("not_cursimple_notes")
         require((value["format"] as? JsonPrimitive)?.content == FORMAT) { "not_cursimple_notes" }
-        require((value["version"] as? JsonPrimitive)?.intOrNull in 1..2) { "unsupported_notes_version" }
+        require((value["version"] as? JsonPrimitive)?.intOrNull in 1..3) { "unsupported_notes_version" }
         return json.decodeFromJsonElement(MemoTransferBundle.serializer(), value).also(::validate)
     }
 
     private fun validate(bundle: MemoTransferBundle) {
         require(bundle.format == FORMAT) { "not_cursimple_notes" }
-        require(bundle.version in 1..2 && (bundle.version == 2 || bundle.images.isEmpty())) { "unsupported_notes_version" }
+        require(bundle.version in 1..3 && (bundle.version >= 2 || bundle.images.isEmpty()) &&
+            (bundle.version >= 3 || bundle.documents.isEmpty())) { "unsupported_notes_version" }
         require(bundle.notes.size <= 2000) { "too_many_notes" }
         val references = bundle.notes.flatMap { MemoImageRef.ids(it.body) }.toSet()
         require(bundle.images.size <= 2000 && bundle.images.map { it.id }.toSet().size == bundle.images.size)
         require(references == bundle.images.map { it.id }.toSet()) { "note_images_missing" }
-        var imageBytes = 0
-        bundle.images.forEach { imageBytes += it.bytes().size; require(imageBytes <= MAX_BYTES) }
+        val documentIds = bundle.documents.map { it.id }
+        require(documentIds.size <= 2000 && documentIds.toSet().size == documentIds.size)
+        require(bundle.notes.flatMap { MemoDocumentRef.ids(it.body) }.toSet() == documentIds.toSet()) { "note_documents_missing" }
+        var attachmentBytes = 0L
+        bundle.images.forEach { attachmentBytes += it.bytes().size; require(attachmentBytes <= MAX_BYTES) }
+        bundle.documents.forEach { attachmentBytes += it.bytes().size; require(attachmentBytes <= MAX_BYTES) }
         bundle.notes.forEach { note ->
             require(note.id.isNotBlank() && note.id.length <= 256 && note.id.none(Char::isISOControl))
             note.sharedOriginId?.let { require(it.isNotBlank() && it.length <= 256 && it.none(Char::isISOControl)) }
@@ -87,7 +106,11 @@ object MemoTransferCodec {
         val imported = bundle.notes.mapNotNull { incoming ->
             val sourceTitle = incoming.courseTitle.trim()
             val courseTitle = local[courseName(sourceTitle)]?.firstOrNull()?.title ?: sourceTitle
-            val mapped = incoming.copy(courseTitle = courseTitle, courseKey = courseTitle.takeIf(String::isNotBlank)?.let(::memoCourseKey))
+            val mapped = incoming.copy(
+                courseTitle = courseTitle,
+                courseKey = courseTitle.takeIf(String::isNotBlank)?.let(::memoCourseKey),
+                reminders = emptyList(),
+            )
             val fingerprint = fingerprint(mapped)
             val id = "shared-$fingerprint"
             if (fingerprint in known || id in ids) {

@@ -43,7 +43,6 @@ import com.x500x.cursimple.core.plugin.component.PluginComponentInstaller
 import com.x500x.cursimple.core.plugin.market.MarketIndexRepository
 import com.x500x.cursimple.core.plugin.market.github.GitHubRegistryRepository
 import com.x500x.cursimple.core.reminder.ReminderCoordinator
-import com.x500x.cursimple.core.reminder.ReminderDayPolicy
 import com.x500x.cursimple.core.reminder.ReminderSyncWindows
 import com.x500x.cursimple.core.reminder.model.ReminderAlarmSettings
 import com.x500x.cursimple.core.reminder.model.ReminderSyncReason
@@ -55,6 +54,7 @@ import com.x500x.cursimple.feature.widget.ScheduleWidgetWorkScheduler
 import com.x500x.cursimple.core.reminder.logging.ReminderLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.SharingStarted
@@ -65,7 +65,6 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.net.URI
 import java.time.LocalDate
-import com.x500x.cursimple.core.kernel.model.HolidayCalendarSettings
 import com.x500x.cursimple.core.data.event.DataStoreScheduleEventRepository
 import com.x500x.cursimple.core.data.event.ScheduleEventRepository
 import com.x500x.cursimple.core.data.memo.DataStoreMemoRepository
@@ -150,23 +149,6 @@ class AppContainer(
         marketIndexRepository = marketIndexRepository,
     )
 
-    private val temporaryScheduleOverridesState = userPreferencesRepository.preferencesFlow
-        .map { it.temporaryScheduleOverrides }
-        .stateIn(containerScope, SharingStarted.Eagerly, emptyList())
-    private val holidayCalendarState = userPreferencesRepository.preferencesFlow
-        .map { it.holidayCalendar }
-        .stateIn(containerScope, SharingStarted.Eagerly, HolidayCalendarSettings())
-    private val reminderDayPolicyState = userPreferencesRepository.preferencesFlow
-        .map { it.reminderDayPolicy() }
-        .stateIn(containerScope, SharingStarted.Eagerly, ReminderDayPolicy())
-    private val alarmSettingsState = userPreferencesRepository.preferencesFlow
-        .map { it.toReminderAlarmSettings() }
-        .stateIn(
-            containerScope,
-            SharingStarted.Eagerly,
-            UserPreferences().toReminderAlarmSettings(),
-        )
-
     val extensionCoordinator by lazy {
         com.x500x.cursimple.app.extension.ExtensionCoordinator(
             context = app,
@@ -180,10 +162,10 @@ class AppContainer(
     val reminderCoordinator = ReminderCoordinator(
         context = app,
         repository = reminderRepository,
-        temporaryScheduleOverridesProvider = { temporaryScheduleOverridesState.value },
-        holidayCalendarProvider = { holidayCalendarState.value },
-        dayPolicyProvider = { reminderDayPolicyState.value },
-        alarmSettingsProvider = { alarmSettingsState.value },
+        temporaryScheduleOverridesProvider = { userPreferencesRepository.preferencesFlow.first().temporaryScheduleOverrides },
+        holidayCalendarProvider = { userPreferencesRepository.preferencesFlow.first().holidayCalendar },
+        dayPolicyProvider = { userPreferencesRepository.preferencesFlow.first().reminderDayPolicy() },
+        alarmSettingsProvider = { userPreferencesRepository.preferencesFlow.first().toReminderAlarmSettings() },
     )
 
     val bootstrapJob: Job = containerScope.launch {
@@ -242,11 +224,20 @@ class AppContainer(
     suspend fun exportAppBackup(): AppBackupPayload {
         awaitBootstrap()
         val memoSnapshot = memoStore.exportBackupSnapshot()
+        val (images, documents) = withContext(Dispatchers.IO) {
+            val notes = com.x500x.cursimple.core.data.memo.memoNotesInBackup(memoSnapshot)
+            val attachmentBudget = 64 * 1024 * 1024
+            val documents = com.x500x.cursimple.core.data.memo.MemoDocumentStore(app).exportDocuments(notes, attachmentBudget)
+            val remainingBytes = attachmentBudget - documents.sumOf { it.data.length.toLong() * 3 / 4 }.toInt()
+            val images = com.x500x.cursimple.core.data.memo.MemoImageStore(app)
+                .exportImages(notes, maxBytes = remainingBytes.coerceAtLeast(0))
+            images to documents
+        }
         return AppBackupPayload(
-            version = AppBackupPayload.CURRENT_VERSION,
+            version = if (documents.isEmpty()) 2 else AppBackupPayload.CURRENT_VERSION,
             createdAt = System.currentTimeMillis(),
-            memoImages = com.x500x.cursimple.core.data.memo.MemoImageStore(app)
-                .exportImages(com.x500x.cursimple.core.data.memo.memoNotesInBackup(memoSnapshot), maxBytes = 64 * 1024 * 1024),
+            memoImages = images,
+            memoDocuments = documents,
             stores = listOf(
                 (userPreferencesRepository as DataStoreUserPreferencesRepository).exportBackupSnapshot(),
                 scheduleStore.exportBackupSnapshot(),
@@ -272,10 +263,17 @@ class AppContainer(
         require(payload.stores.any { it.storeName in AppBackupStores.ALL }) {
             app.getString(R.string.backup_restore_no_data)
         }
-        require(payload.memoImages.size <= 2000 && payload.memoImages.sumOf { it.data.length.toLong() } <= 90L * 1024 * 1024)
-        val imageRefs = com.x500x.cursimple.core.data.memo.memoNotesInBackup(payload.store(AppBackupStores.MEMOS))
-            .flatMap { com.x500x.cursimple.core.kernel.model.MemoImageRef.ids(it.body) }.toSet()
+        require(payload.memoImages.size <= 2000 && payload.memoDocuments.size <= 2000 &&
+            payload.memoImages.sumOf { it.data.length.toLong() } +
+            payload.memoDocuments.sumOf { it.data.length.toLong() } <= 90L * 1024 * 1024)
+        val notes = com.x500x.cursimple.core.data.memo.memoNotesInBackup(payload.store(AppBackupStores.MEMOS))
+        val imageRefs = notes.flatMap { com.x500x.cursimple.core.kernel.model.MemoImageRef.ids(it.body) }.toSet()
         require(payload.memoImages.map { it.id }.toSet().containsAll(imageRefs)) { "note_images_missing" }
+        val documentIds = payload.memoDocuments.map { it.id }
+        require(documentIds.size == documentIds.toSet().size &&
+            documentIds.toSet() == notes.flatMap { com.x500x.cursimple.core.kernel.model.MemoDocumentRef.ids(it.body) }.toSet()) {
+            "note_documents_missing"
+        }
         val previous = exportAppBackup()
         runBackupRestoreTransaction(
             snapshot = { previous },
@@ -286,7 +284,10 @@ class AppContainer(
     }
 
     private suspend fun restoreAppBackupPayload(payload: AppBackupPayload) {
-        com.x500x.cursimple.core.data.memo.MemoImageStore(app).install(payload.memoImages)
+        withContext(Dispatchers.IO) {
+            com.x500x.cursimple.core.data.memo.MemoImageStore(app).install(payload.memoImages)
+            com.x500x.cursimple.core.data.memo.MemoDocumentStore(app).install(payload.memoDocuments)
+        }
         payload.store(AppBackupStores.USER_PREFERENCES)
             ?.let { (userPreferencesRepository as DataStoreUserPreferencesRepository).restoreBackupSnapshot(it) }
         payload.store(AppBackupStores.TERM_PROFILES)
@@ -315,6 +316,7 @@ class AppContainer(
     }
 
     private suspend fun downloadTextViaMirrors(url: String, validate: (String) -> Unit = ::requireJsonLikeText): String {
+        requireHttpsRemoteUrl(url)
         return when (val result = sharedDownloader.downloadText(
             request = downloadRequestFor(url),
             accept = "application/json",
@@ -329,6 +331,7 @@ class AppContainer(
         url: String,
         onProgress: (downloaded: Long, total: Long) -> Unit = { _, _ -> },
     ): ByteArray {
+        requireHttpsRemoteUrl(url)
         if (com.x500x.cursimple.core.plugin.market.github.GitHubApiClient.isAssetApiUrl(url)) {
             return gitHubRegistryRepository.downloadAccountAsset(url, onProgress)
         }
@@ -339,6 +342,15 @@ class AppContainer(
             is MirrorDownloadResult.Success -> result.value
             is MirrorDownloadResult.Failure -> throw IllegalStateException(result.message)
         }
+    }
+
+    /** Remote feeds and packages must never turn a server-controlled URL into a local file read. */
+    private fun requireHttpsRemoteUrl(url: String) {
+        val uri = runCatching { URI(url.trim()) }.getOrNull()
+        require(
+            uri != null && uri.scheme.equals("https", ignoreCase = true) &&
+                !uri.host.isNullOrBlank() && uri.rawUserInfo == null,
+        ) { "Remote downloads require an HTTPS URL" }
     }
 
     private fun downloadRequestFor(url: String): DownloadRequest {
@@ -397,6 +409,12 @@ class AppContainer(
         ScheduleWidgetUpdater.refreshAll(app)
         runCatching { ClassNoticeGateway.reschedule(app) }
         scheduleSystemAlarmChecks(effectiveProfile)
+    }
+
+    /** Refresh widget presentation after a visual preference change without touching reminders. */
+    suspend fun refreshWidgetPresentation() {
+        awaitBootstrap()
+        ScheduleWidgetUpdater.refreshAll(app)
     }
 
     suspend fun refreshScheduleOutputs(recreateAppManagedAlarms: Boolean = false) {
@@ -609,7 +627,8 @@ class AppContainer(
             .firstOrNull { it.id == activeTermId }
         val activeTermStart = activeTerm?.termStartDate?.let(::parseIsoDate)
         val pluginTermStart = runCatching { profile.termStartLocalDate() }.getOrNull()
-        val userDecided = userPreferencesRepository.preferencesFlow.first().termStartUserDecided
+        val preferences = userPreferencesRepository.preferencesFlow.first()
+        val userDecided = preferences.termStartUserDecided
         val canonicalTermStart = resolveCanonicalTermStart(
             userDecided = userDecided,
             termStart = activeTermStart,
@@ -624,8 +643,7 @@ class AppContainer(
             if (activeTermId.isNotBlank() && activeTermStart != canonicalTermStart) {
                 termProfileRepository.setTermStartDate(activeTermId, canonicalTermStart.toString())
             }
-            val prefsTermStart = userPreferencesRepository.preferencesFlow.first().termStartDate
-            if (prefsTermStart != canonicalTermStart) {
+            if (preferences.termStartDate != canonicalTermStart) {
                 userPreferencesRepository.setTermStartDate(canonicalTermStart)
             }
             val canonicalIso = canonicalTermStart.toString()

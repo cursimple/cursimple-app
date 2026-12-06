@@ -7,6 +7,9 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicReference
 
+fun resolveAppTimeZone(zoneId: String?): ZoneId =
+    zoneId?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: ZoneId.systemDefault()
+
 /**
  * Shared clock with device or override zone. Forced values are wall time in the target zone;
  * only nowMillis converts them into timestamps.

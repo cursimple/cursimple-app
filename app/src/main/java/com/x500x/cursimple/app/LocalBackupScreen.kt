@@ -407,6 +407,16 @@ internal fun LocalBackupImportDiffDialog(
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
+                    if (diff.memoDocumentsChanged) {
+                        Text(
+                            text = stringResource(
+                                R.string.ie_local_backup_import_documents,
+                                diff.currentMemoDocumentCount,
+                                diff.incomingMemoDocumentCount,
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
                 }
                 Text(
                     stringResource(R.string.ie_local_backup_restore_warning),

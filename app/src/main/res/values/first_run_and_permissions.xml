@@ -1,10 +1,36 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="guide_intro_title">快速认识课简</string>
+    <string name="guide_personalize_title">设置你的课简</string>
+    <string name="guide_scope_title">想在周课表看到哪些课？</string>
+    <string name="guide_scope_body">点选即可预览，所选偏好会自动保存。</string>
+    <string name="guide_scope_current">只看本周</string>
+    <string name="guide_scope_total">查看总课表</string>
+    <string name="guide_preview_label">示例课表</string>
+    <string name="guide_theme_title">挑选你的主题和配色</string>
+    <string name="guide_accent_title">界面主色</string>
+    <string name="guide_layout_title">调整课表排版</string>
+    <string name="guide_daily_title">安排每日视图</string>
+    <string name="guide_daily_preview">示例日课表</string>
+    <string name="guide_daily_teacher_body">在日视图的课程卡片上显示教师姓名。</string>
+    <string name="guide_type_small">小字</string>
+    <string name="guide_type_standard">标准</string>
+    <string name="guide_type_large">大字</string>
+    <string name="guide_reminders_preview_body">这是提醒示例。实际通知取决于你开启的系统通知权限。</string>
+    <string name="guide_example_event">小组讨论</string>
+    <string name="guide_example_physics">物理实验</string>
+    <string name="guide_example_english">大学英语</string>
+    <string name="guide_example_design">设计基础</string>
+    <string name="guide_example_photography">摄影选修</string>
+    <string name="guide_example_teacher">林老师</string>
+    <string name="guide_demos_title">看看怎么操作</string>
+    <string name="guide_demo_schedule">查看课表</string>
+    <string name="guide_demo_import">导入课表</string>
+    <string name="guide_demo_manage">管理列表</string>
     <string name="guide_grid_title">课表，一周一目了然</string>
     <string name="guide_grid_body">点开一门课，即可查看上课时间、地点、老师和周次。</string>
     <string name="guide_school_import_title">从教务系统导课</string>
-    <string name="guide_school_import_body">在课表右上角点「＋」，找到「从教务系统导课」。搜索学校后，可以选择插件导入或通用导入。</string>
+    <string name="guide_school_import_body">在课表右上角点「＋」，选择「从教务系统导课」。找不到学校时，点学校列表右上角的「＋」，输入教务系统地址进行通用导入。</string>
     <string name="guide_courses_title">管理课程和事务</string>
     <string name="guide_courses_body">在管理列表里搜索课程、老师或地点。长按条目可选中多项，集中处理。</string>
     <string name="guide_reminders_title">按需设置上课提醒</string>
@@ -15,7 +41,7 @@
     <string name="guide_done">开始使用</string>
     <string name="guide_page_position">第 %1$d 页，共 %2$d 页</string>
     <string name="guide_animation_description">%1$s的操作演示</string>
-    <string name="guide_continue_to_demo">继续看操作演示</string>
+    <string name="guide_continue_to_demo">继续设置</string>
     <string name="permissions_overview_title">按需开启权限</string>
     <string name="permissions_overview_body">这里列出了各项权限的用途和当前状态。只开启你需要的项目，随时可以回来管理。</string>
     <string name="permissions_group_notifications">通知与显示</string>
@@ -38,11 +64,19 @@
     <string name="permissions_request_use_settings">系统授权窗口无法再次打开，请点「去设置」手动授权。</string>
     <string name="permissions_declared_title">系统随安装提供</string>
     <string name="permissions_declared_body">联网、开机恢复、唤醒、振动、音频调节和前台服务由系统提供，可直接使用。</string>
-    <string name="settings_replay_guide_subtitle">观看课表、导课和提醒的操作演示</string>
+    <string name="settings_replay_guide_subtitle">预览并调整课表、主题和提醒，查看操作演示</string>
     <string name="permissions_shortcut_title">桌面快捷方式</string>
     <string name="permissions_shortcut_purpose">部分手机需要此权限，才能从课简把小组件添加到桌面。</string>
     <string name="permissions_background_restriction_title">系统后台限制</string>
     <string name="permissions_background_restriction_purpose">检查 Android 是否限制课简在后台运行。</string>
     <string name="permissions_background_restricted">已受限</string>
     <string name="permissions_background_unrestricted">未受限</string>
+    <string name="permissions_core_title">权限设置完成</string>
+    <string name="permissions_core_body">可稍后在设置的权限页面开启。</string>
+    <string name="permissions_core_step_progress">第 %1$d 项，共 %2$d 项</string>
+    <string name="permissions_core_skip">暂不开启</string>
+    <string name="permissions_core_done_all">核心权限已全部开启。</string>
+    <string name="permissions_core_done_skipped">已跳过部分权限。提醒可能无法按时出现，可之后在设置的权限页面开启。</string>
+    <string name="permissions_core_denied">通知权限尚未开启。你可以再试一次，或先跳过。</string>
+    <string name="permissions_core_skip_remaining">跳过剩余权限</string>
 </resources>

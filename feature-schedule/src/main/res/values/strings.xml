@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="schedule_preview_event_title">小组讨论</string>
     <string name="schedule_week_parity_all">全部周</string>
     <string name="schedule_week_parity_odd">单周</string>
     <string name="schedule_week_parity_even">双周</string>
@@ -553,12 +554,21 @@
     <string name="schedule_course_action_add_at_position_desc">沿用星期和节次，新增另一门课程</string>
     <string name="schedule_course_action_move">移动位置</string>
     <string name="schedule_course_action_move_desc">换到别的星期或节次，允许和别的课重叠</string>
+    <string name="schedule_course_action_copy">复制课程</string>
+    <string name="schedule_course_action_copy_desc">复制到新的日期和节次，原课程不变</string>
     <string name="schedule_course_action_edit_desc">改课名、地点、周次等全部信息</string>
     <string name="schedule_course_action_edit_plugin_desc">插件课改完会转为手动课程</string>
     <string name="schedule_course_action_reminder_desc">为这门课单独设一条上课闹钟</string>
     <string name="schedule_course_action_multi_select">多选</string>
     <string name="schedule_course_action_multi_select_desc">选中多门课一起设闹钟</string>
     <string name="schedule_course_action_delete_desc">从课表中移除，同时删掉它的单课闹钟</string>
+    <string name="schedule_course_delete_scope_title">选择删除范围</string>
+    <string name="schedule_course_delete_current">只删除当前课表位置</string>
+    <string name="schedule_course_delete_current_desc">只移除今天这一节，其他周次和日期保留</string>
+    <string name="schedule_course_delete_all">删除整门课程</string>
+    <string name="schedule_course_delete_all_desc">移除所有周次，之后可在回收站恢复</string>
+    <string name="schedule_course_delete_current_confirm_title">删除当前课次？</string>
+    <string name="schedule_course_delete_current_confirm_body">%1$s 只会从当前日期和节次移除，其他安排不会改变。</string>
     <string name="schedule_course_action_restore_desc">丢掉手动修改，回到插件同步的那一份</string>
     <string name="schedule_move_dialog_title">移动到哪</string>
     <string name="schedule_move_dialog_weekday">移到星期</string>
@@ -793,6 +803,9 @@
     <string name="memo_complete_confirm_title">确认完成</string>
     <string name="memo_complete_confirm_body">确认将“%1$s”标记为已完成？</string>
     <string name="memo_complete_confirm_action">确认完成</string>
+    <string name="memo_reopen_confirm_title">取消完成？</string>
+    <string name="memo_reopen_confirm_body">要将“%1$s”恢复为未完成吗？</string>
+    <string name="memo_reopen_confirm_action">恢复未完成</string>
     <string name="memo_mark_undone">标记未完成</string>
     <string name="memo_due_overdue">已逾期 %1$s · %2$s</string>
     <string name="memo_due_today">今天截止 · %1$s</string>
@@ -934,7 +947,7 @@
     <string name="memo_code_formats">返回导出方式</string>
     <string name="memo_code_copy">复制分享码</string>
     <string name="memo_code_share">发送分享码</string>
-    <string name="memo_code_too_large">笔记太多，无法生成分享码，请返回选择「课简笔记」文件。</string>
+    <string name="memo_code_too_large">笔记内容太大，无法生成分享码，请返回选择「课简笔记」文件。</string>
     <string name="memo_qr_too_large">内容超出单张二维码容量，可切换到分享码；大量笔记请选择课简笔记文件。</string>
     <string name="memo_qr_save">保存二维码</string>
     <string name="memo_qr_share">分享二维码</string>
@@ -949,6 +962,13 @@
     <string name="memo_code_image_failed">无法读取图片，请重新选择清晰的二维码。</string>
     <string name="memo_code_scan_hint">将笔记二维码放入框内</string>
     <string name="memo_code_camera_failed">无法打开相机，请检查权限后重试</string>
+    <string name="memo_tool_document">插入附件</string>
+    <string name="memo_document_insert_failed">无法插入附件。请选择支持的格式，文档上限 16 MB，音视频上限 32 MB。</string>
+    <string name="memo_document_missing">找不到这份附件，可在编辑时重新插入。</string>
+    <string name="memo_document_open_failed">无法打开附件，请确认手机上有可打开此格式的应用。</string>
+    <string name="memo_document_preview_pdf">预览 PDF</string>
+    <string name="memo_document_open">打开文档</string>
+    <string name="memo_document_remove">从正文移除附件</string>
     <string name="memo_tool_image">插入图片</string>
     <string name="memo_tool_code">行内代码</string>
     <string name="memo_tool_link">插入链接</string>

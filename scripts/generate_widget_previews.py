@@ -279,15 +279,15 @@ def main() -> None:
         out_dir = res_dir / f"drawable{suffix}-nodpi"
         out_dir.mkdir(parents=True, exist_ok=True)
         previews = {
-            "widget_preview_today.png": today_preview(texts),
-            "widget_preview_next.png": next_preview(texts),
-            "widget_preview_reminder.png": reminder_preview(texts),
-            "widget_preview_memo.png": memo_preview(locale),
-            "widget_preview_tasks.png": tasks_preview(locale),
+            "widget_preview_today.webp": today_preview(texts),
+            "widget_preview_next.webp": next_preview(texts),
+            "widget_preview_reminder.webp": reminder_preview(texts),
+            "widget_preview_memo.webp": memo_preview(locale),
+            "widget_preview_tasks.webp": tasks_preview(locale),
         }
         for name, image in previews.items():
             path = out_dir / name
-            image.save(path, format="PNG", optimize=True)
+            image.save(path, format="WEBP", lossless=True, method=6, exact=True)
             print(f"wrote {out_dir.name}/{name} ({image.width}x{image.height})")
 
 

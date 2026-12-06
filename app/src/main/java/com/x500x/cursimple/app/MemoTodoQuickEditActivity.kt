@@ -44,6 +44,11 @@ import com.x500x.cursimple.feature.schedule.MemoNotebook
 import com.x500x.cursimple.feature.schedule.MemoNotebookSelector
 import com.x500x.cursimple.feature.schedule.MemoPrioritySelector
 import com.x500x.cursimple.feature.schedule.MemoDeadlineFields
+import com.x500x.cursimple.feature.schedule.MemoReminderFields
+import com.x500x.cursimple.feature.schedule.MemoReminderListSaver
+import com.x500x.cursimple.feature.schedule.memoReminderSummary
+import com.x500x.cursimple.core.kernel.time.resolveAppTimeZone
+import com.x500x.cursimple.feature.schedule.time.LocalAppZone
 import com.x500x.cursimple.feature.schedule.MemoMiniEditorField
 import com.x500x.cursimple.feature.schedule.MemoMiniEditorToolbar
 import com.x500x.cursimple.feature.schedule.MemoMiniEditorHistory
@@ -180,11 +185,13 @@ class MemoTodoQuickEditActivity : ComponentActivity() {
                                 },
                             )
                             current != null && !loading -> MemoTodoQuickEditor(current, line.takeIf { memoTodoRevision(current.body) == revision }, isNew, notebooks, openCounts, onClose = ::closeWindow,
+                                reminderZone = resolveAppTimeZone(prefs.appTimeZoneId),
                                 onSave = { draft ->
                                     val result = withContext(Dispatchers.IO) {
                                         if (isNew) {
                                             val created = current.copy(title = draft.text.trim(), body = draft.body,
                                                 priority = draft.priority, pinned = draft.pinned, dueAt = draft.dueAt,
+                                                reminders = draft.reminders,
                                                 courseKey = draft.courseKey, courseTitle = draft.courseTitle, updatedAt = System.currentTimeMillis())
                                             if (repo.importNotes(listOf(created)) == 1) MemoTodoEditResult.Saved else MemoTodoEditResult.Conflict
                                         } else repo.saveTodoEdit(current, null, draft)
@@ -229,6 +236,7 @@ internal fun MemoTodoCompletionWindow(
     val target = remember(note, line, revision) {
         note?.takeIf { memoTodoRevision(it.body) == revision && (line != null || !it.checklist.hasItems) }
             ?.let { MemoCompletionRequest.from(it, line) }
+            ?.takeUnless { it.wasCompleted }
     }
     var busy by remember { mutableStateOf(false) }
     var unavailable by remember { mutableStateOf(target == null) }
@@ -257,7 +265,8 @@ internal fun MemoTodoCompletionWindow(
 
 @Composable
 internal fun MemoTodoQuickEditor(note: MemoNote, line: Int?, isNew: Boolean, notebooks: List<MemoNotebook>,
-    openCounts: Map<String?, Int>, onClose: () -> Unit, onSave: suspend (MemoTodoEditDraft) -> MemoTodoEditResult) {
+    openCounts: Map<String?, Int>, onClose: () -> Unit, reminderZone: java.time.ZoneId = LocalAppZone.current,
+    onSave: suspend (MemoTodoEditDraft) -> MemoTodoEditResult) {
     val initial = remember(note) { requireNotNull(MemoTodoEditDraft.from(note, null)) }
     val editor = rememberMemoRichTextState(initial.body, note.id)
     var text by rememberSaveable(note.id) { mutableStateOf(initial.text) }
@@ -266,6 +275,7 @@ internal fun MemoTodoQuickEditor(note: MemoNote, line: Int?, isNew: Boolean, not
     var due by rememberSaveable(note.id) { mutableStateOf(initial.dueAt) }
     var courseKey by rememberSaveable(note.id) { mutableStateOf(initial.courseKey) }
     var courseTitle by rememberSaveable(note.id) { mutableStateOf(initial.courseTitle) }
+    var reminders by rememberSaveable(note.id, stateSaver = MemoReminderListSaver) { mutableStateOf(initial.reminders) }
     var options by rememberSaveable { mutableStateOf(false) }
     // Existing notes open for reading; only the header's edit button turns on editing.
     var editing by rememberSaveable(note.id) { mutableStateOf(isNew) }
@@ -273,9 +283,9 @@ internal fun MemoTodoQuickEditor(note: MemoNote, line: Int?, isNew: Boolean, not
     var confirm by remember { mutableStateOf(false) }
     var discard by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<Int?>(null) }
-    val draft = MemoTodoEditDraft(text, editor.body, priority, pinned, due, courseKey, courseTitle)
+    val draft = MemoTodoEditDraft(text, editor.body, priority, pinned, due, courseKey, courseTitle, reminders)
     val changed = draft != initial
-    val valid = (text.isNotBlank() || editor.hasContent) && !editor.importingImage
+    val valid = (text.isNotBlank() || editor.hasContent) && !editor.importingMedia
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -320,6 +330,9 @@ internal fun MemoTodoQuickEditor(note: MemoNote, line: Int?, isNew: Boolean, not
                     Icon(Icons.Rounded.Close, stringResource(R.string.memo_quick_close))
                 }
             }
+            if (note.reminders.isNotEmpty()) {
+                Text(memoReminderSummary(note, reminderZone), style = MaterialTheme.typography.bodySmall)
+            }
             Spacer(Modifier.height(12.dp))
             Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) { MemoMiniReader(note, notebooks) }
         }
@@ -342,7 +355,7 @@ internal fun MemoTodoQuickEditor(note: MemoNote, line: Int?, isNew: Boolean, not
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.memo_quick_course), Modifier.weight(1f), style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary)
-            MemoMiniEditorHistory(editor, enabled = !options && !busy && !editor.importingImage)
+            MemoMiniEditorHistory(editor, enabled = !options && !busy && !editor.importingMedia)
         }
         Spacer(Modifier.height(4.dp))
         error?.let {
@@ -375,6 +388,12 @@ internal fun MemoTodoQuickEditor(note: MemoNote, line: Int?, isNew: Boolean, not
                         Text(stringResource(R.string.memo_quick_due), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                         MemoDeadlineFields(due?.let { runCatching { LocalDateTime.parse(it) }.getOrNull() },
                             onChange = { due = it?.toString() }, enabled = !busy)
+                        Text(
+                            stringResource(com.x500x.cursimple.feature.schedule.R.string.memo_reminder_title),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        MemoReminderFields(reminders, onChange = { reminders = it }, enabled = !busy, zone = reminderZone)
                     }
                 }
                 if (!settings) {

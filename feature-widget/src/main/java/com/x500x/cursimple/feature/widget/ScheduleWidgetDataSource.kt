@@ -170,7 +170,7 @@ internal object ScheduleWidgetDataSource {
         val holidayCalendar: HolidayCalendarSettings,
         val events: List<ScheduleEvent>,
     ) {
-        val allCourses: List<CourseItem> = schedule.allCoursesWith(manualCourses)
+        val courseIndex = WidgetCourseIndex(schedule.allCoursesWith(manualCourses))
     }
 
     private const val AUTO_ADVANCE_MAX_DAYS = 7
@@ -193,7 +193,8 @@ internal object ScheduleWidgetDataSource {
             termStart = termStart,
             temporaryScheduleOverrides = sources.temporaryScheduleOverrides,
             holidayCalendar = sources.holidayCalendar,
-        ) { dayOfWeek -> sources.allCourses.filter { it.time.dayOfWeek == dayOfWeek } }
+            courseIndex = sources.courseIndex,
+        )
         val courseRows = day.courses.map {
             timingProfile?.courseStartTime(it)?.toSecondOfDay()?.div(60) to it.toRow(
                 context = context,
@@ -239,7 +240,8 @@ internal object ScheduleWidgetDataSource {
                     termStart = termStart,
                     temporaryScheduleOverrides = sources.temporaryScheduleOverrides,
                     holidayCalendar = sources.holidayCalendar,
-                ) { dayOfWeek -> sources.allCourses.filter { it.time.dayOfWeek == dayOfWeek } }.courses.isNotEmpty(),
+                    courseIndex = sources.courseIndex,
+                ).courses.isNotEmpty(),
                 totalCourses = 0,
             )
         } else {

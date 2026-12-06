@@ -14,7 +14,7 @@ class MemoRichTextState(initialBody: String) {
     internal val blocks = MemoBlockEditorState(initialBody)
     val body: String get() = blocks.body
     val hasContent: Boolean get() = blocks.lines.any { it.content.isNotBlank() }
-    val importingImage: Boolean get() = blocks.importingImage
+    val importingMedia: Boolean get() = blocks.importingMedia
 
     fun focusLine(index: Int) {
         blocks.lines.getOrNull(index)?.let { blocks.focusLine(it.id) }
@@ -33,7 +33,7 @@ fun rememberMemoRichTextState(initialBody: String, documentId: String): MemoRich
 @Composable
 fun MemoMiniEditorField(state: MemoRichTextState, modifier: Modifier = Modifier, enabled: Boolean = true,
     lineTagPrefix: String? = null) {
-    MemoBlockEditor(state.blocks, modifier, minimumHeight = 120.dp, enabled = enabled, lineTagPrefix = lineTagPrefix)
+    MemoBlockEditor(state.blocks, modifier, minimumHeight = 120.dp, enabled = enabled && !state.importingMedia, lineTagPrefix = lineTagPrefix)
 }
 
 @Composable

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -74,28 +75,47 @@ internal fun CourseAttendanceSection(
     val date = sessionDate?.toString()
     val current = date?.let { attendance.statusOf(key, it) }
     val markable = sessionDate != null && !sessionDate.isAfter(today)
-    // Collapsed by default so the detail page is not crowded; the summary stays visible on the header.
-    var expanded by rememberSaveable(course.id) { mutableStateOf(false) }
     val scheme = MaterialTheme.colorScheme
+    val cardColor by animateColorAsState(
+        targetValue = when (current) {
+            AttendanceStatus.Present -> scheme.primaryContainer.copy(alpha = 0.92f)
+            AttendanceStatus.Absent -> scheme.errorContainer.copy(alpha = 0.92f)
+            AttendanceStatus.Leave -> scheme.tertiaryContainer.copy(alpha = 0.92f)
+            null -> scheme.surface
+        },
+        label = "attendance-card-color",
+    )
+    val cardBorder = when (current) {
+        AttendanceStatus.Present -> scheme.primary.copy(alpha = 0.7f)
+        AttendanceStatus.Absent -> scheme.error.copy(alpha = 0.7f)
+        AttendanceStatus.Leave -> scheme.tertiary.copy(alpha = 0.7f)
+        null -> scheme.outlineVariant
+    }
+    val statusAccent = when (current) {
+        AttendanceStatus.Present -> scheme.primary
+        AttendanceStatus.Absent -> scheme.error
+        AttendanceStatus.Leave -> scheme.tertiary
+        null -> scheme.primary
+    }
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = scheme.surface,
-        border = BorderStroke(1.dp, scheme.outlineVariant),
+        color = cardColor,
+        border = BorderStroke(if (current == null) 1.dp else 1.5.dp, cardBorder),
+        contentColor = scheme.onSurface,
         modifier = Modifier.fillMaxWidth().testTag("course-attendance-section"),
     ) {
-        Column(modifier = Modifier.padding(bottom = if (expanded) 12.dp else 0.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(modifier = Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(18.dp))
-                    .clickable(role = Role.Button) { expanded = !expanded }
                     .padding(horizontal = 14.dp, vertical = 6.dp)
                     .testTag("course-attendance-toggle"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Icon(Icons.Rounded.EventAvailable, contentDescription = null, tint = scheme.primary, modifier = Modifier.size(16.dp))
+                Icon(Icons.Rounded.EventAvailable, contentDescription = null, tint = statusAccent, modifier = Modifier.size(16.dp))
                 // The title keeps its natural width; the summary takes the rest, so the title never wraps per character.
                 Text(
                     text = stringResource(R.string.attendance_title),
@@ -107,7 +127,7 @@ internal fun CourseAttendanceSection(
                 val remaining = summary.remaining
                 Text(
                     text = when {
-                        expanded && sessionDate != null -> "· " + stringResource(R.string.attendance_this_session, sessionDate.monthValue, sessionDate.dayOfMonth)
+                        sessionDate != null -> "· " + stringResource(R.string.attendance_this_session, sessionDate.monthValue, sessionDate.dayOfMonth)
                         remaining != null && remaining > 0 -> "· " + stringResource(R.string.attendance_remaining, remaining)
                         else -> "· " + stringResource(R.string.attendance_totals, summary.present, summary.absent, summary.leave)
                     },
@@ -117,7 +137,7 @@ internal fun CourseAttendanceSection(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                if (expanded && remaining != null) {
+                if (remaining != null) {
                     Text(
                         text = when {
                             remaining > 0 -> stringResource(R.string.attendance_remaining, remaining)
@@ -131,15 +151,8 @@ internal fun CourseAttendanceSection(
                         modifier = Modifier.testTag("attendance-remaining"),
                     )
                 }
-                Icon(
-                    Icons.Rounded.ExpandMore,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp).rotate(if (expanded) 180f else 0f),
-                    tint = scheme.onSurfaceVariant,
-                )
             }
-            if (expanded) {
-                Column(modifier = Modifier.padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (sessionDate != null) {
                         if (!markable) {
                             Text(
@@ -170,7 +183,6 @@ internal fun CourseAttendanceSection(
                     }
                     AttendanceTotals(summary)
                     AllowanceRow(summary, onSetAllowance = { onSetAllowance(key, it) })
-                }
             }
         }
     }

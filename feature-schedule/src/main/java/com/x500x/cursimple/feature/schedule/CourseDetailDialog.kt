@@ -178,6 +178,8 @@ fun CourseDetailDialog(
     onMuteExamReminder: (CourseItem) -> Unit = {},
     onRestoreExamReminder: (CourseItem) -> Unit = {},
     onDelete: (CourseItem) -> Unit,
+    onDeleteCurrent: ((CourseItem) -> Unit)? = null,
+    canDeleteCurrent: (CourseItem) -> Boolean = { onDeleteCurrent != null },
     readOnly: Boolean = false,
     scheduleCardStyle: ScheduleCardStylePreferences = ScheduleCardStylePreferences(),
     onSetCustomCourseColor: (String, Long?) -> Unit = { _, _ -> },
@@ -203,6 +205,8 @@ fun CourseDetailDialog(
     // The inline editor's buttons live in a pinned bar, so saving never needs a scroll to the end.
     var editActions by remember(course.id) { mutableStateOf<CourseEditActions?>(null) }
     var confirmRestore by remember(course.id) { mutableStateOf(false) }
+    var deleteChoiceOpen by remember(course.id) { mutableStateOf(false) }
+    var deleteScope by remember(course.id) { mutableStateOf<CourseDeleteScope?>(null) }
     var showColorPicker by remember(course.id) { mutableStateOf(false) }
     val accents = com.x500x.cursimple.feature.schedule.theme.LocalScheduleAccents.current
     val legacyColor = scheduleCardStyle.customCourseColors[course.id]
@@ -693,7 +697,7 @@ fun CourseDetailDialog(
                             CourseActionBar(
                                 temporarilyCancelled = targetDate != null && isTemporarilyCancelled(course),
                                 showTemporaryCancel = targetDate != null,
-                                showDelete = manual && !pluginOverride,
+                                showDelete = canRemoveCourseFromSchedule(pluginOverride),
                                 showRestorePlugin = pluginOverride,
                                 onEdit = { editing = true },
                                 showColor = course.category != CourseCategory.Exam,
@@ -703,7 +707,9 @@ fun CourseDetailDialog(
                                 onCancelReminder = { onCancelReminder(course) },
                                 onTemporaryCancel = { onTemporaryCancel(course) },
                                 onRestoreTemporaryCancel = { onRestoreTemporaryCancel(course) },
-                                onDelete = { onDelete(course) },
+                                onDelete = {
+                                    if (targetDate != null && canDeleteCurrent(course)) deleteChoiceOpen = true else deleteScope = CourseDeleteScope.All
+                                },
                                 onRestorePlugin = { confirmRestore = true },
                             )
                         }
@@ -712,6 +718,26 @@ fun CourseDetailDialog(
                     Spacer(Modifier.fillMaxWidth().navigationBarsPadding())
                 }
             }
+        }
+        if (deleteChoiceOpen) {
+            CourseDeleteChoiceDialog(
+                onDismiss = { deleteChoiceOpen = false },
+                onSelect = {
+                    deleteChoiceOpen = false
+                    deleteScope = it
+                },
+            )
+        }
+        deleteScope?.let { scope ->
+            CourseDeleteConfirmDialog(
+                courseTitle = course.title,
+                scope = scope,
+                onDismiss = { deleteScope = null },
+                onConfirm = {
+                    deleteScope = null
+                    if (scope == CourseDeleteScope.Current) onDeleteCurrent?.invoke(course) else onDelete(course)
+                },
+            )
         }
     }
 }

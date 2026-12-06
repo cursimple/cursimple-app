@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="memo_reminder_channel">备忘录提醒</string>
+    <string name="memo_reminder_untitled">无标题备忘录</string>
+</resources>

@@ -279,14 +279,17 @@ internal object CalendarWidgetRenderer {
         val availH = rect.height() - pad * 2
         if (textW <= 4) return
         val titlePaint = textPaint(9.5f * px, onContainer, bold = true)
+        // Very narrow overlap lanes remain colored and tappable without stacking fragments of text.
+        if (block.laneCount > 1 && textW < titlePaint.textSize * 2f) return
         val titleLines = if (availH <= 4) 0 else maxLinesFor(availH, titlePaint).coerceAtMost(4)
         canvas.save()
         canvas.clipRect(RectF(rect.left, rect.top, rect.right - badgeReserve, rect.bottom))
         if (titleLines <= 1) {
-            // Clip one-line labels without ellipsis; reduce size if the row is shorter than a line.
+            // Fit one line without cutting through the last glyph.
             titlePaint.textSize = min(titlePaint.textSize, max(6f * px, rect.height() * 0.72f))
-            val baseline = rect.centerY() - (titlePaint.descent() + titlePaint.ascent()) / 2f
-            canvas.drawText(block.title, rect.left + pad, baseline, titlePaint)
+            val title = TextUtils.ellipsize(block.title, titlePaint, textW.toFloat(), TextUtils.TruncateAt.END)
+            val baseline = centerBaseline(rect.top, rect.height(), titlePaint)
+            canvas.drawText(title.toString(), rect.left + pad, baseline, titlePaint)
             canvas.restore()
             return
         }

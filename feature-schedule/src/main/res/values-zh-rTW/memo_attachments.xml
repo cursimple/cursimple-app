@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="memo_attachment_preview_word">預覽 Word</string>
+    <string name="memo_attachment_preview_text">預覽文字</string>
+    <string name="memo_attachment_play_audio">播放音訊</string>
+    <string name="memo_attachment_play_video">播放影片</string>
+    <string name="memo_attachment_play">播放</string>
+    <string name="memo_attachment_pause">暫停</string>
+    <string name="memo_attachment_seek">播放進度</string>
+    <string name="memo_attachment_retry">重試</string>
+    <string name="memo_attachment_open_external">用其他應用程式開啟</string>
+    <string name="memo_attachment_play_error">無法播放。檔案可能已損毀，或系統不支援其編碼。</string>
+    <string name="memo_attachment_preview_error">無法預覽該檔案，檔案可能已損毀或受密碼保護。</string>
+    <string name="memo_attachment_preview_empty">這份檔案沒有可預覽的內容。</string>
+    <string name="memo_attachment_word_picture">文件中的圖片</string>
+    <string name="memo_attachment_picture_unavailable">無法預覽這張圖片</string>
+    <string name="memo_attachment_text_limit">已顯示檔案的開頭，其餘內容可用其他應用程式查看。</string>
+    <string name="memo_attachment_share_large">附件體積較大。請選擇 Markdown（含附件 ZIP）分享原檔。</string>
+    <string name="memo_attachment_details">附件詳情</string>
+    <string name="memo_attachment_excel">Excel 試算表</string>
+    <string name="memo_attachment_powerpoint">PowerPoint 簡報</string>
+    <string name="memo_attachment_format">檔案格式　%1$s</string>
+    <string name="memo_attachment_size">檔案大小　%1$s</string>
+    <string name="memo_attachment_summary">%1$s · %2$s</string>
+</resources>

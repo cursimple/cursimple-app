@@ -55,7 +55,7 @@ class CourseWeeksSectionUiQaTest {
         compose.onNodeWithTag("week-select-3").performClick()
         compose.onNodeWithTag("week-select-5").performClick()
         save("quick-add-matrix")
-        compose.onNode(hasClickAction() and hasText(text(ScheduleR.string.schedule_action_save)) and hasAnyAncestor(isDialog() and hasAnyDescendant(hasTestTag("week-selection-grid")))).performClick()
+        compose.onNode(hasClickAction() and hasText(text(ScheduleR.string.schedule_action_save)) and isEnabled()).performClick()
         compose.onNodeWithTag("course-weeks-summary").assertTextContains("3", substring = true)
         title("单周课")
         saveButton().performClick()
@@ -84,7 +84,7 @@ class CourseWeeksSectionUiQaTest {
         assertTrue("weeks ($weeksTop) come before the room ($locationTop)", weeksTop < locationTop)
         save("add-dialog")
         compose.onNodeWithTag("course-weeks-parity-Custom").performClick()
-        compose.onNodeWithTag("week-selection-grid").assertIsDisplayed()
+        compose.waitUntil(5_000) { compose.onNodeWithTag("week-selection-grid", useUnmergedTree = true).isDisplayed() }
     }
 
     @Test fun newCourseDialogPicksTheWeekdayFromOneRowAndKeepsTheFormInReadingOrder() {

@@ -179,14 +179,17 @@
     <string name="update_status_no_release">No releases published yet.</string>
     <string name="update_status_manifest_missing">The latest release has no update.json, so it cannot update automatically.</string>
     <string name="update_status_up_to_date">You are already on the latest version.</string>
-    <string name="update_status_ignored">v%1$s is ignored and won\'t be shown in this automatic check.</string>
     <string name="update_status_available">New version v%1$s available.</string>
     <string name="update_status_available_tap">v%1$s is available. Tap to see what\'s new</string>
     <string name="update_status_ignored_manual">v%1$s ignored. You can still update from a manual check.</string>
     <string name="update_section_title">App updates</string>
     <string name="update_auto_check_title">Check for updates automatically</string>
-    <string name="update_auto_check_on">Checks quietly at launch and while in use; a new version only lights a red dot, no pop-up</string>
+    <string name="update_auto_check_on">Checks at launch and while in use. A red dot marks a new version.</string>
     <string name="update_auto_check_off">Manual checks only; a found update still keeps a dot here</string>
+    <string name="update_popup_title">Automatic update pop-ups</string>
+    <string name="update_popup_off">A red dot marks new versions</string>
+    <string name="update_popup_on">Show a pop-up when an automatic check finds an update</string>
+    <string name="update_popup_needs_auto_check">Requires automatic update checks</string>
     <string name="update_check_title">Check for updates</string>
     <string name="update_check_checking">Checking…</string>
     <string name="update_check_button">Check</string>
@@ -505,6 +508,7 @@
     <string name="ie_local_backup_deleted">Deleted</string>
     <string name="ie_local_backup_no_changes">The backup matches this device. There are no changes.</string>
     <string name="ie_local_backup_change_store">%1$s: %2$s</string>
+    <string name="ie_local_backup_import_documents">Note documents: %1$d → %2$d</string>
     <string name="ie_local_backup_import_images">Note images changed: %1$d on device, %2$d in backup</string>
     <string name="ie_local_backup_not_restored">%1$s (category not backed up; stays on device)</string>
     <string name="ie_local_backup_restore_confirm">Confirm overwrite and restore</string>
@@ -866,7 +870,12 @@
         <item quantity="other">%1$d courses skipped for missing period times</item>
     </plurals>
     <string name="settings_background_crop_title">Adjust background</string>
-    <string name="settings_background_crop_hint">The frame matches the timetable ratio. Drag to move the picture — you can reach either edge — and pinch to zoom.</string>
+    <string name="settings_schedule_background_image_formats">Supports still images, GIFs, and animated WebP</string>
+    <string name="settings_background_animated_crop_hint">The animation fills the timetable from the center. GIFs are optimized on import. The preview shows the first frame.</string>
+    <string name="settings_background_animated_legacy_hint">This Android version saves the first frame as the timetable background.</string>
+    <string name="settings_background_import_working">Processing…</string>
+    <string name="settings_background_import_failed">Could not save this image. Check the file or try a smaller or shorter image.</string>
+    <string name="settings_background_crop_hint">Drag to position the image. Pinch to zoom.</string>
     <string name="settings_beta_updates_title">Beta updates</string>
     <string name="settings_beta_updates_on">On · update checks include prereleases</string>
     <string name="settings_beta_updates_off">Off · stable releases only</string>
@@ -1160,11 +1169,11 @@
     <string name="widget_guide_oneplus_step2">Choose Cards, then Plug-ins, and find CurSimple.</string>
     <string name="widget_guide_oneplus_step3">Long-press the widget you want and drop it on a free spot.</string>
     <string name="widget_guide_oneplus_step4">To resize, long-press the widget on the home screen and wait a moment; drag the frame or handles once they appear.</string>
-    <string name="widget_guide_huawei_title">Huawei / HarmonyOS with Android support</string>
-    <string name="widget_guide_huawei_step1">Pinch with two fingers on the home screen to enter edit mode.</string>
-    <string name="widget_guide_huawei_step2">Open Service widgets, scroll to the bottom, then open Widgets.</string>
-    <string name="widget_guide_huawei_step3">Find CurSimple in the alphabetical widget list, choose a widget and add it to the home screen.</string>
-    <string name="widget_guide_huawei_step4">This path applies to HarmonyOS versions that support Android apps. Native service widgets on NEXT and later need a HarmonyOS app using Form Kit; APK widgets do not become native widgets automatically.</string>
+    <string name="widget_guide_huawei_title">Huawei / HarmonyOS</string>
+    <string name="widget_guide_huawei_step1">Pinch with two fingers on the home screen to shrink it.</string>
+    <string name="widget_guide_huawei_step2">Tap Cards, then open All cards.</string>
+    <string name="widget_guide_huawei_step3">Scroll to the bottom of All cards, under Plug-ins, find CurSimple, and choose the card you want to add to the home screen.</string>
+    <string name="widget_guide_huawei_step4">On older HarmonyOS versions without a Cards entry, try Service widgets, scroll to the bottom and open Widgets. If you cannot find CurSimple, search for it by name.</string>
     <string name="widget_guide_xiaomi_title">Xiaomi / Redmi</string>
     <string name="widget_guide_xiaomi_step1">Pinch with two fingers on the home screen and tap Add widget at the bottom.</string>
     <string name="widget_guide_xiaomi_step2">Tap search at the top right; if the page only shows system cards, open Android widgets at the bottom.</string>
@@ -1183,7 +1192,7 @@
     <string name="widget_manual_step3">3. Find or search for CurSimple</string>
     <string name="widget_manual_step4">4. Long-press "%1$s" and drop it on a free spot</string>
     <string name="widget_manual_hint_miui">Xiaomi / Redmi: long-press an empty spot → Add widgets → search for the widget name, or scroll to “Android widgets” and find CurSimple. The “Add widget” entry when long-pressing the app icon only lists widgets Xiaomi has reviewed, so CurSimple is not there.\nIf one-tap add shows no dialog, allow “Home screen shortcuts” and “Display pop-up windows while running in the background” in App info → Permissions.</string>
-    <string name="widget_manual_hint_huawei">Pinch the home screen → Service widgets → Widgets at the bottom → CurSimple. Use the system launcher. A compatibility container decides whether its apps expose widgets to the system launcher.</string>
+    <string name="widget_manual_hint_huawei">Pinch the home screen to shrink it → Cards → All cards → Plug-ins at the bottom → CurSimple. Use the system launcher. A compatibility container decides whether its apps expose widgets to the system launcher.</string>
     <string name="widget_manual_hint_oppo">If one-tap adding still shows no dialog, check the floating window and background pop-up permissions under App info, Permissions.</string>
     <string name="widget_manual_hint_other">If the confirmation still does not appear, check the floating window permission under App info, Permissions.</string>
     <string name="widget_manual_title">Add it manually</string>

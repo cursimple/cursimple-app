@@ -28,8 +28,8 @@ class WidgetScheduleDayTest {
         val source = LocalDate.of(2026, 9, 28)
         val target = source.plusWeeks(1).plusDays(1)
         fun read(date: LocalDate, overrides: List<TemporaryScheduleOverride>) = resolveWidgetScheduleDay(
-            date, termStart, overrides, HolidayCalendarSettings.NONE,
-        ) { if (it == 1) listOf(course) else emptyList() }
+            date, termStart, overrides, HolidayCalendarSettings.NONE, WidgetCourseIndex(listOf(course)),
+        )
         assertEquals("Lab 204", read(source, emptyList()).courses.single().location)
         assertEquals("Lab 305", read(source.plusWeeks(1), emptyList()).courses.single().location)
         assertEquals("Teacher 4", read(source, emptyList()).courses.single().teacher)
@@ -185,12 +185,12 @@ class WidgetScheduleDayTest {
         termStart = termStart,
         temporaryScheduleOverrides = overrides,
         holidayCalendar = holidayCalendar,
-        coursesOfDayOfWeek = { dayOfWeek ->
+        courseIndex = WidgetCourseIndex((1..7).flatMap { dayOfWeek ->
             listOf(
                 course("周$dayOfWeek-1", dayOfWeek, startNode = 1, endNode = 2),
                 course("周$dayOfWeek-2", dayOfWeek, startNode = 3, endNode = 4),
             )
-        },
+        }),
     )
 
     private fun course(id: String, dayOfWeek: Int, startNode: Int, endNode: Int): CourseItem =

@@ -10,8 +10,11 @@ import androidx.core.content.FileProvider
 import com.x500x.cursimple.core.kernel.model.MemoNote
 import com.x500x.cursimple.core.kernel.model.MemoPriority
 import com.x500x.cursimple.core.kernel.model.MemoImageRef
+import com.x500x.cursimple.core.kernel.model.MemoDocumentRef
+import com.x500x.cursimple.core.data.memo.MemoDocumentStore
 import com.x500x.cursimple.core.data.memo.MemoImageStore
 import com.x500x.cursimple.core.data.memo.MemoTransferImage
+import com.x500x.cursimple.core.data.memo.MemoTransferCodec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -77,6 +80,13 @@ internal object MemoShareExporter {
         withContext(Dispatchers.IO) {
             val images = if (format == MemoShareFormat.PlainText) emptyMap() else loadImages(context, originalDoc)
             val doc = originalDoc.copy(images = images)
+            val documentPaths = if (format == MemoShareFormat.Markdown) doc.entries
+                .flatMap { entry -> entry.body.lineSequence().mapNotNull(MemoDocumentRef::parse).toList() }
+                .distinctBy { it.id }
+                .associate { ref -> ref.id to "documents/${ref.id}.${ref.name.substringAfterLast('.').lowercase()}" }
+            else emptyMap()
+            val markdownArchive = format == MemoShareFormat.Markdown && (images.isNotEmpty() || documentPaths.isNotEmpty())
+            val documentStore = MemoDocumentStore(context)
             val root = File(context.cacheDir, DIR)
             cleanup(root)
             val subject = doc.title ?: doc.entries.firstOrNull()?.title.orEmpty()
@@ -95,8 +105,13 @@ internal object MemoShareExporter {
             val files = when (format) {
                 MemoShareFormat.ShareCode, MemoShareFormat.QrCode -> error("Code exports use the preview sheet")
                 MemoShareFormat.CurSimple -> listOf(File(dir, "$stem.csnotes").also {
-                    it.writeBytes(com.x500x.cursimple.core.data.memo.MemoTransferCodec.encode(sourceNotes,
-                        images.values.map { image -> MemoTransferImage.from(image.bytes) }))
+                    val documentBudget = MemoTransferCodec.MAX_BYTES / 4 * 3 -
+                        images.values.sumOf { image -> image.bytes.size }
+                    it.writeBytes(MemoTransferCodec.encode(
+                        sourceNotes,
+                        images.values.map { image -> MemoTransferImage.from(image.bytes) },
+                        documentStore.exportDocuments(sourceNotes, documentBudget),
+                    ))
                 })
                 MemoShareFormat.Image -> {
                     val renderer = MemoShareImageRenderer(MemoShareImageColors.fromAccent(accentArgb), images = images)
@@ -120,13 +135,20 @@ internal object MemoShareExporter {
                         writeMemoDocx(doc, MemoShareImageColors.fromAccent(accentArgb).accent, it)
                     }
                 })
-                MemoShareFormat.Markdown -> if (images.isEmpty()) {
+                MemoShareFormat.Markdown -> if (!markdownArchive) {
                     listOf(File(dir, "$stem.md").also { it.writeText(memoShareMarkdown(doc)) })
                 } else listOf(File(dir, "$stem.zip").also { file ->
                     ZipOutputStream(file.outputStream().buffered()).use { zip ->
-                        zip.putNextEntry(ZipEntry("$stem.md")); zip.write(memoShareMarkdown(doc).toByteArray(Charsets.UTF_8)); zip.closeEntry()
+                        zip.putNextEntry(ZipEntry("$stem.md")); zip.write(memoShareMarkdown(doc, documentPaths).toByteArray(Charsets.UTF_8)); zip.closeEntry()
                         images.values.forEach { image ->
                             zip.putNextEntry(ZipEntry(image.path)); zip.write(image.bytes); zip.closeEntry()
+                        }
+                        documentPaths.forEach { (id, path) ->
+                            ensureActive()
+                            val document = requireNotNull(documentStore.file(id)) { "note_document_missing" }
+                            zip.putNextEntry(ZipEntry(path))
+                            document.inputStream().use { it.copyTo(zip) }
+                            zip.closeEntry()
                         }
                     }
                 })
@@ -134,7 +156,7 @@ internal object MemoShareExporter {
             }
             check(files.isNotEmpty()) { "no output" }
             ensureActive()
-            sendIntent(context, files, if (format == MemoShareFormat.Markdown && images.isNotEmpty()) "application/zip" else format.mime, subject)
+            sendIntent(context, files, if (markdownArchive) "application/zip" else format.mime, subject)
         }
 
     private fun loadImages(context: Context, doc: MemoShareDocument): Map<String, MemoShareEmbeddedImage> {
@@ -144,7 +166,7 @@ internal object MemoShareExporter {
             val file = requireNotNull(store.file(id)) { "note_image_missing" }
             require(file.length() <= MemoTransferImage.MAX_BYTES)
             val bytes = file.readBytes()
-            total += bytes.size; require(total <= com.x500x.cursimple.core.data.memo.MemoTransferCodec.MAX_BYTES)
+            total += bytes.size; require(total <= MemoTransferCodec.MAX_CODE_BYTES)
             val packet = MemoTransferImage.from(bytes); require(packet.id == id)
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)

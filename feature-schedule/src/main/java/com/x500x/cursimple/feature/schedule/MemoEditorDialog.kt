@@ -81,6 +81,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.x500x.cursimple.core.kernel.model.MemoDueState
 import com.x500x.cursimple.core.kernel.model.MemoNote
 import com.x500x.cursimple.core.kernel.model.MemoPriority
+import com.x500x.cursimple.core.kernel.model.MemoReminder
 import com.x500x.cursimple.core.kernel.model.dueState
 import com.x500x.cursimple.core.kernel.model.toggleChecklistLine
 import com.x500x.cursimple.core.kernel.time.BeijingTime
@@ -107,16 +108,22 @@ internal data class MemoDraft(
     val priority: MemoPriority,
     val pinned: Boolean,
     val due: LocalDateTime?,
+    val reminders: List<MemoReminder> = emptyList(),
 ) {
     companion object {
-        fun of(note: MemoNote) = MemoDraft(note.courseKey, note.title, note.priority, note.pinned, note.dueDateTime)
+        fun of(note: MemoNote) =
+            MemoDraft(note.courseKey, note.title, note.priority, note.pinned, note.dueDateTime, note.reminders)
     }
 }
 
 private val MemoDraftSaver = listSaver<MemoDraft, Any?>(
-    save = { listOf(it.courseKey, it.title, it.priority.ordinal, it.pinned, it.due?.toString()) },
+    save = {
+        listOf(it.courseKey, it.title, it.priority.ordinal, it.pinned, it.due?.toString(),
+            with(MemoReminderListSaver) { save(it.reminders) })
+    },
     restore = { MemoDraft(it[0] as String?, it[1] as String, MemoPriority.entries[it[2] as Int],
-        it[3] as Boolean, (it[4] as String?)?.let(LocalDateTime::parse)) },
+        it[3] as Boolean, (it[4] as String?)?.let(LocalDateTime::parse),
+        (it.getOrNull(5) as? String)?.let(MemoReminderListSaver::restore).orEmpty()) },
 )
 private val MemoNoteSaver = Saver<MemoNote, String>(
     save = { Json.encodeToString(MemoNote.serializer(), it) },
@@ -135,7 +142,8 @@ internal fun memoDraftChanged(note: MemoNote, draft: MemoDraft, body: String): B
         body.trimEnd() != note.body.trimEnd() ||
         draft.priority != note.priority ||
         draft.pinned != note.pinned ||
-        draft.due.toMinute() != note.dueDateTime.toMinute()
+        draft.due.toMinute() != note.dueDateTime.toMinute() ||
+        draft.reminders != note.reminders
 
 /**
  * Full-screen note view. Existing notes open read-only and switch to editing via the edit
@@ -185,7 +193,7 @@ internal fun MemoEditorDialog(
         null -> Unit
     }
 
-    val canSave = (draft.title.isNotBlank() || editor.body.isNotBlank()) && !editor.importingImage
+    val canSave = (draft.title.isNotBlank() || editor.body.isNotBlank()) && !editor.importingMedia
     val changed = editing && if (isNew) canSave else memoDraftChanged(base, draft, editor.body)
 
     fun buildNote(): MemoNote {
@@ -200,6 +208,7 @@ internal fun MemoEditorDialog(
             priority = draft.priority,
             pinned = draft.pinned,
             dueAt = draft.due.toMinute()?.toString(),
+            reminders = draft.reminders,
             createdAt = base.createdAt.takeIf { it > 0 } ?: now,
             updatedAt = now,
         )
@@ -311,7 +320,7 @@ internal fun MemoEditorDialog(
                             modifier = Modifier.weight(1f),
                         )
                         if (editing) {
-                            MemoEditorHistoryControls(editor, enabled = !editor.importingImage)
+                            MemoEditorHistoryControls(editor, enabled = !editor.importingMedia)
                             Button(onClick = ::requestSave, enabled = canSave, contentPadding = PaddingValues(horizontal = 12.dp)) {
                                 AppAtomicText(stringResource(R.string.schedule_action_save))
                             }
@@ -428,10 +437,14 @@ private fun MemoEditContent(
             keyboardActions = KeyboardActions(onNext = { editor.focusLine() }),
         )
 
-        MemoBlockEditor(state = editor, modifier = Modifier.fillMaxWidth())
+        MemoBlockEditor(state = editor, modifier = Modifier.fillMaxWidth(), enabled = !editor.importingMedia)
 
         MemoEditorSection(stringResource(R.string.memo_editor_priority)) {
             MemoPrioritySelector(draft.priority, onChange = { onDraftChange(draft.copy(priority = it)) })
+        }
+
+        MemoEditorSection(stringResource(R.string.memo_reminder_title)) {
+            MemoReminderFields(draft.reminders, onChange = { onDraftChange(draft.copy(reminders = it)) })
         }
 
         MemoEditorSection(stringResource(R.string.memo_editor_due)) {
@@ -521,7 +534,7 @@ internal fun MemoReadContent(
         )
         val notebook = note.courseKey?.let { key -> notebooks.firstOrNull { it.key == key } }
         val due = note.dueDateTime
-        if (note.courseKey != null || note.priority != MemoPriority.None || due != null || note.pinned) {
+        if (note.courseKey != null || note.priority != MemoPriority.None || due != null || note.pinned || note.reminders.isNotEmpty()) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -552,6 +565,13 @@ internal fun MemoReadContent(
                         text = stringResource(R.string.memo_pinned),
                         color = MaterialTheme.colorScheme.primary,
                         icon = Icons.Rounded.PushPin,
+                    )
+                }
+                if (note.reminders.isNotEmpty()) {
+                    MemoTag(
+                        text = memoReminderSummary(note, zone),
+                        color = MaterialTheme.colorScheme.primary,
+                        icon = Icons.Rounded.Schedule,
                     )
                 }
             }

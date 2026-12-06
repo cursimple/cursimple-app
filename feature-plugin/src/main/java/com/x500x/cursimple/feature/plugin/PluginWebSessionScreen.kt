@@ -12,7 +12,6 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
-import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -1205,14 +1204,15 @@ private fun WebView.configurePluginWebView(
     )
     legacySiteCompat.install(this)
     loginAssist.install(this)
-    addJavascriptInterface(
-        PluginWebSessionBridge(
-            request = request,
-            webView = this,
-            pluginUserAgent = pluginUserAgent,
-        ),
-        "CurSimplePluginBridge",
+    // Replaces addJavascriptInterface: only the plugin's own hosts reach the bridge, main frame only.
+    val pluginBridge = PluginWebSessionBridge(
+        request = request,
+        webView = this,
+        pluginUserAgent = pluginUserAgent,
     )
+    installMainFrameMessageBridge(PLUGIN_BRIDGE_NAME, hostOriginRules(request.allowedHosts)) { raw, _ ->
+        pluginBridge.handle(raw)
+    }
     val hostWebView = this
     webChromeClient = object : WebChromeClient() {
         override fun onProgressChanged(view: WebView?, newProgress: Int) {
@@ -1507,37 +1507,58 @@ internal fun httpReasonPhrase(statusCode: Int): String = when (statusCode) {
     else -> "Status $statusCode"
 }
 
+private const val PLUGIN_BRIDGE_NAME = "CurSimplePluginBridge"
+
 private class PluginWebSessionBridge(
     private val request: WebSessionRequest,
     private val webView: WebView,
     private val pluginUserAgent: androidx.compose.runtime.MutableState<String>,
 ) {
-    @JavascriptInterface
-    fun setUserAgent(operationId: String?, value: String?): Boolean {
-        val id = operationId.orEmpty().take(80)
-        val nextUserAgent = normalizePluginUserAgent(value) ?: return false
-        webView.post {
-            pluginUserAgent.value = nextUserAgent
-            webView.settings.userAgentString = nextUserAgent
-            webView.evaluateJavascript(
-                "window.__CURSIMPLE_PLUGIN_USER_AGENT_ACK && " +
-                    "window.__CURSIMPLE_PLUGIN_USER_AGENT_ACK(${id.toJsStringLiteral()}, true, \"\");",
-                null,
-            )
-            PluginLogger.scope(
-                traceId = request.traceId.takeIf(String::isNotBlank),
-                pluginId = request.pluginId,
-                sessionId = request.sessionId,
-            ).info(
-                "plugin.web_session.user_agent.set",
-                mapOf("userAgentHash" to PluginLogger.sha256(nextUserAgent)),
+    /**
+     * Handles one message from the plugin page. Each message is a JSON object with an `op`:
+     * `setUserAgent` (id, value) is acknowledged through the page's ACK callback, and
+     * `logEvent` (level, event, fields) goes to the plugin log.
+     */
+    fun handle(raw: String) {
+        val message = runCatching { JSONObject(raw) }.getOrNull() ?: return
+        when (message.optString("op")) {
+            "setUserAgent" -> setUserAgent(message.optString("id").take(80), message.optString("value"))
+            "logEvent" -> logEvent(
+                message.optString("level"),
+                message.optString("event"),
+                message.optString("fields"),
             )
         }
-        return true
     }
 
-    @JavascriptInterface
-    fun logEvent(level: String?, event: String?, fieldsJson: String?) {
+    private fun setUserAgent(operationId: String, value: String) {
+        val nextUserAgent = normalizePluginUserAgent(value)
+        if (nextUserAgent == null) {
+            acknowledgeUserAgent(operationId, ok = false, message = "User-Agent 无效")
+            return
+        }
+        pluginUserAgent.value = nextUserAgent
+        webView.settings.userAgentString = nextUserAgent
+        acknowledgeUserAgent(operationId, ok = true, message = "")
+        PluginLogger.scope(
+            traceId = request.traceId.takeIf(String::isNotBlank),
+            pluginId = request.pluginId,
+            sessionId = request.sessionId,
+        ).info(
+            "plugin.web_session.user_agent.set",
+            mapOf("userAgentHash" to PluginLogger.sha256(nextUserAgent)),
+        )
+    }
+
+    private fun acknowledgeUserAgent(operationId: String, ok: Boolean, message: String) {
+        webView.evaluateJavascript(
+            "window.__CURSIMPLE_PLUGIN_USER_AGENT_ACK && " +
+                "window.__CURSIMPLE_PLUGIN_USER_AGENT_ACK(${operationId.toJsStringLiteral()}, $ok, ${message.toJsStringLiteral()});",
+            null,
+        )
+    }
+
+    private fun logEvent(level: String?, event: String?, fieldsJson: String?) {
         val name = event.orEmpty().take(120)
         if (name.isBlank()) return
         val parsedLevel = when (level.orEmpty().lowercase()) {
@@ -2313,7 +2334,7 @@ internal fun buildPluginRuntimeScript(
               return document.cookie || "";
             },
             setUserAgent(userAgent) {
-              if (!window.CurSimplePluginBridge || typeof window.CurSimplePluginBridge.setUserAgent !== "function") {
+              if (!window.CurSimplePluginBridge || typeof window.CurSimplePluginBridge.postMessage !== "function") {
                 throw new Error("当前运行时不支持设置 User-Agent");
               }
               const operationId = "ua-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
@@ -2326,12 +2347,21 @@ internal fun buildPluginRuntimeScript(
                 else waiter.reject(new Error(message || "User-Agent 无效"));
               };
               return new Promise((resolve, reject) => {
-                window.__CURSIMPLE_PLUGIN_USER_AGENT_WAITERS[operationId] = { resolve, reject };
-                const accepted = window.CurSimplePluginBridge.setUserAgent(operationId, (userAgent ?? "") + "");
-                if (!accepted) {
+                // The host answers asynchronously through the ACK above; a lost answer must not hang the caller.
+                const timer = setTimeout(() => {
+                  if (!window.__CURSIMPLE_PLUGIN_USER_AGENT_WAITERS[operationId]) return;
                   delete window.__CURSIMPLE_PLUGIN_USER_AGENT_WAITERS[operationId];
-                  reject(new Error("User-Agent 无效"));
-                }
+                  reject(new Error("User-Agent 设置超时"));
+                }, 5000);
+                window.__CURSIMPLE_PLUGIN_USER_AGENT_WAITERS[operationId] = {
+                  resolve: (value) => { clearTimeout(timer); resolve(value); },
+                  reject: (error) => { clearTimeout(timer); reject(error); },
+                };
+                window.CurSimplePluginBridge.postMessage(JSON.stringify({
+                  op: "setUserAgent",
+                  id: operationId,
+                  value: (userAgent ?? "") + "",
+                }));
               });
             },
             packets(id) {
@@ -2389,8 +2419,13 @@ internal fun buildPluginRuntimeScript(
                   delete cleanFields.__count__;
                 }
                 try {
-                  if (window.CurSimplePluginBridge && typeof window.CurSimplePluginBridge.logEvent === "function") {
-                    window.CurSimplePluginBridge.logEvent(level, name, JSON.stringify(cleanFields));
+                  if (window.CurSimplePluginBridge && typeof window.CurSimplePluginBridge.postMessage === "function") {
+                    window.CurSimplePluginBridge.postMessage(JSON.stringify({
+                      op: "logEvent",
+                      level: level,
+                      event: name,
+                      fields: JSON.stringify(cleanFields),
+                    }));
                     return;
                   }
                 } catch (e) {}

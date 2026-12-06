@@ -106,6 +106,8 @@ fun QuickAddCourseDialog(
     }
     var byDate by rememberSaveable { mutableStateOf(false) }
     var pickedDates by rememberSaveable { mutableStateOf(emptyList<LocalDate>()) }
+    var dateTimeOverrides by remember { mutableStateOf(emptyMap<Long, CourseTimeSlot>()) }
+    var selectedDatesForTime by remember { mutableStateOf(emptyList<LocalDate>()) }
     val tappedClock = remember(slotTimes, startNode, endNode) { clockForNodes(slotTimes, startNode, endNode) }
     var clockStart by rememberSaveable { mutableIntStateOf(tappedClock?.first ?: DEFAULT_CLOCK_START) }
     var clockEnd by rememberSaveable { mutableIntStateOf(tappedClock?.second ?: (DEFAULT_CLOCK_START + DEFAULT_CLOCK_LENGTH)) }
@@ -113,6 +115,14 @@ fun QuickAddCourseDialog(
     val clockValid = clockEnd > clockStart
     val clockNodes = if (byClock && clockValid) nodesForClock(slotTimes, clockStart, clockEnd) else null
     val nodes = clockNodes ?: (selectedStartNode to selectedEndNode)
+    val defaultCourseTime = CourseTimeSlot(dayOfWeek, nodes.first, nodes.second)
+    val dateSplits = if (byDate) splitCourseDates(
+        dates = pickedDates,
+        dateTimes = dateTimeOverrides,
+        defaultTime = defaultCourseTime,
+        termStart = termStartDate,
+        maxWeekCount = maxWeekCount,
+    ) else emptyList()
 
     val titleTrimmed = title.trim()
     val weekTitlesMap = remember(weekTitlesRaw) { decodeWeekLocations(weekTitlesRaw) }
@@ -130,17 +140,18 @@ fun QuickAddCourseDialog(
         else recurringWeeks?.let { selectedDays.sorted().associateWith { _ -> it } }.orEmpty()
     val weeks = if (byDate) weeksByDay.values.flatten().distinct().sorted().takeIf { it.isNotEmpty() } else recurringWeeks
     val canSave = titleTrimmed.isNotBlank() && weeksByDay.isNotEmpty() && (!byClock || clockValid)
-    val conflictWarning = remember(
-        existingCourses, weeksByDay, nodes, category, maxWeekCount,
-    ) {
+    val courseTimings = if (byDate) dateSplits else weeksByDay.map { (day, dayWeeks) ->
+        CourseDateSplit(day, defaultCourseTime.copy(dayOfWeek = day), dayWeeks)
+    }
+    val conflictWarning = remember(existingCourses, courseTimings, category, maxWeekCount) {
         addCourseConflictWarning(
-            weeksByDay.flatMap { (courseDay, dayWeeks) ->
+            courseTimings.flatMap { timing ->
                 draftCourseConflicts(
                     existingCourses = existingCourses,
-                    dayOfWeek = courseDay,
-                    startNode = nodes.first,
-                    endNode = nodes.second,
-                    weeks = dayWeeks,
+                    dayOfWeek = timing.dayOfWeek,
+                    startNode = timing.time.startNode,
+                    endNode = timing.time.endNode,
+                    weeks = timing.weeks,
                     category = category,
                     maxWeekCount = maxWeekCount,
                 )
@@ -371,7 +382,22 @@ fun QuickAddCourseDialog(
                             }
                         }
 
-                        CourseDateMode(byDate, { byDate = it }, pickedDates, eventDateDefault, termStartDate, maxWeekCount) { pickedDates = it }
+                        CourseDateMode(
+                            byDate = byDate,
+                            onModeChange = { byDate = it },
+                            dates = pickedDates,
+                            defaultDate = eventDateDefault,
+                            termStart = termStartDate,
+                            maxWeekCount = maxWeekCount,
+                            onDatesChange = { dates ->
+                                pickedDates = dates
+                                selectedDatesForTime = selectedDatesForTime.filter { it in dates }
+                            },
+                            dateTimes = dateTimeOverrides,
+                            defaultTime = defaultCourseTime,
+                            datesBeingEdited = selectedDatesForTime,
+                            onSetSelectedDates = { selectedDatesForTime = it },
+                        )
                         if (!byDate) CourseWeeksSection(
                             parity = parity,
                             onParityChange = { p ->
@@ -422,7 +448,19 @@ fun QuickAddCourseDialog(
                                 }
                                 byClock = useClock
                             })
-                            if (byClock) CourseClockFields(clockStart, clockEnd, onStartChange = { clockStart = it }, onEndChange = { clockEnd = it })
+                            val selectedTime = selectedDatesForTime.firstOrNull()?.let { dateTimeOverrides[it.toEpochDay()] ?: defaultCourseTime }
+                            if (byDate && selectedDatesForTime.isNotEmpty() && selectedTime != null) {
+                                Text(
+                                    stringResource(R.string.schedule_course_setting_selected_dates, selectedDatesForTime.size),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                CoursePeriodRangeFields(periods, selectedTime.startNode, selectedTime.endNode) { start, end ->
+                                    dateTimeOverrides = dateTimeOverrides + selectedDatesForTime.associate { date ->
+                                        date.toEpochDay() to CourseTimeSlot(date.dayOfWeek.value, start, end)
+                                    }
+                                }
+                            } else if (byClock) CourseClockFields(clockStart, clockEnd, onStartChange = { clockStart = it }, onEndChange = { clockEnd = it })
                             else CoursePeriodRangeFields(periods, selectedStartNode, selectedEndNode) { start, end ->
                                 selectedStartNode = start
                                 selectedEndNode = end
@@ -487,24 +525,21 @@ fun QuickAddCourseDialog(
                                 ).withRepeat(eventRepeat, eventRepeatUntil, eventPickedWeeks, weekAnchor)
                                 onConfirmEvent?.invoke(event)
                             } else {
-                            val courses = weeksByDay.map { (courseDay, dayWeeks) ->
+                            val courses = courseTimings.map { split ->
+                                val useClock = byClock && split.time.copy(dayOfWeek = dayOfWeek) == defaultCourseTime
                                 CourseItem(
                                     id = "manual-" + UUID.randomUUID().toString().take(12),
                                     title = titleTrimmed,
                                     teacher = teacher.trim(),
-                                    weekTeachers = weekTeachersMap.selectedWeekValues(dayWeeks),
+                                    weekTeachers = weekTeachersMap.selectedWeekValues(split.weeks),
                                     location = location.trim(),
-                                    weekLocations = weekLocationsMap.selectedWeekValues(dayWeeks),
-                                    weekTitles = weekTitlesMap.selectedWeekValues(dayWeeks),
-                                    weeks = dayWeeks,
+                                    weekLocations = weekLocationsMap.selectedWeekValues(split.weeks),
+                                    weekTitles = weekTitlesMap.selectedWeekValues(split.weeks),
+                                    weeks = split.weeks,
                                     category = category,
-                                    time = CourseTimeSlot(
-                                        dayOfWeek = courseDay,
-                                        startNode = nodes.first,
-                                        endNode = nodes.second,
-                                    ),
-                                    reminderStartTime = formatMinuteOfDay(clockStart).takeIf { byClock },
-                                    reminderEndTime = formatMinuteOfDay(clockEnd).takeIf { byClock },
+                                    time = split.time,
+                                    reminderStartTime = formatMinuteOfDay(clockStart).takeIf { useClock },
+                                    reminderEndTime = formatMinuteOfDay(clockEnd).takeIf { useClock },
                                     colorArgb = courseAppearance.fill,
                                     colorEndArgb = courseAppearance.fillEnd,
                                     borderArgb = courseAppearance.border,

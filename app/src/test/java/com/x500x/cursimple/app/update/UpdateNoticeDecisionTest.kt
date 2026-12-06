@@ -36,4 +36,26 @@ class ShouldShowUpdateBadgeTest {
 
         assertTrue(shouldShowUpdateBadge(state, CURRENT))
     }
+
+    @Test
+    fun `a new version only shows a badge until the user enables popups`() {
+        val offered = UpdateNoticeState(versionCode = 10)
+        assertTrue(shouldShowUpdateBadge(offered, CURRENT))
+        assertFalse(shouldShowAutomaticUpdateDialog(offered, CURRENT, mutedVersionCode = null, popupEnabled = false))
+        assertTrue(shouldShowAutomaticUpdateDialog(offered, CURRENT, mutedVersionCode = null, popupEnabled = true))
+    }
+
+    @Test
+    fun `later mutes the popup while retaining the update badge and allowing a newer popup`() {
+        val offered = UpdateNoticeState(versionCode = 10)
+        assertFalse(shouldShowAutomaticUpdateDialog(offered, CURRENT, mutedVersionCode = 10, popupEnabled = true))
+        assertTrue(shouldShowUpdateBadge(offered, CURRENT))
+        assertTrue(shouldShowAutomaticUpdateDialog(offered.copy(versionCode = 11), CURRENT, mutedVersionCode = 10, popupEnabled = true))
+    }
+
+    @Test
+    fun `ignored and older releases never trigger automatic dialogs`() {
+        assertFalse(shouldShowAutomaticUpdateDialog(UpdateNoticeState(versionCode = 8), CURRENT, null, popupEnabled = true))
+        assertFalse(shouldShowAutomaticUpdateDialog(UpdateNoticeState(versionCode = 10, ignoredVersionCode = 10), CURRENT, null, popupEnabled = true))
+    }
 }

@@ -6,6 +6,8 @@
     <string name="schedule_course_date_outside_term">Choose a date within this term.</string>
     <string name="schedule_course_pick_dates">Select dates</string>
     <string name="schedule_course_pick_weekdays">Choose one or more weekdays</string>
+    <string name="schedule_course_set_selected_dates">Set selected dates (%1$d)</string>
+    <string name="schedule_course_setting_selected_dates">Setting selected dates (%1$d)</string>
     <plurals name="schedule_course_selected_dates">
         <item quantity="one">%1$d day selected</item>
         <item quantity="other">%1$d days selected</item>

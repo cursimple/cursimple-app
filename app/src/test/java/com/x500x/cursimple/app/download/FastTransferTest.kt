@@ -351,6 +351,20 @@ class FastTransferTest {
         assertTrue(withTimeout(2000) { loserCancelled.await() })
     }
 
+    @Test
+    fun `advertised size beyond the segmented limit is refused before any file or folder is created`() = runBlocking {
+        val target = File(folder.root, "nested/app.apk")
+        val oversized = FastTransfer.MAX_SEGMENTED_BYTES + 1
+        val probe = RangeProbe(DownloadCandidate("x", "http://127.0.0.1:1/f"), oversized, acceptsRange = true, firstByteMillis = 0L)
+        val error = runCatching {
+            FastTransfer(SharedHttp.transfer, "test", null).segmentedToFile(listOf(probe), oversized, target) { _, _ -> }
+        }.exceptionOrNull()
+
+        assertTrue(error.toString(), error is IOException)
+        assertFalse(target.exists())
+        assertFalse("超限时不应提前创建目录", target.parentFile.exists())
+    }
+
     private class RecordingStore : MirrorPreferenceStore {
         val speeds = java.util.concurrent.ConcurrentHashMap<String, Long>()
         override fun preferred(cacheKey: String): String? = null

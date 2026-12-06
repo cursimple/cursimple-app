@@ -676,15 +676,28 @@ class WidgetQaTest {
             }
             return found
         }
-        suspend fun shoot(suffix: String) {
+        suspend fun shoot(suffix: String, expectedTitles: List<String>) {
             refresh { com.x500x.cursimple.feature.widget.ScheduleGlanceWidgetReceiver.updateWidgets(context, intArrayOf(id, smallId)) }
+            val density = context.resources.displayMetrics.density
+            val width = (330 * density).toInt()
+            val height = (460 * density).toInt()
+            val deadline = android.os.SystemClock.uptimeMillis() + 8_000
+            do {
+                instrumentation.runOnMainSync {
+                    view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+                    view.layout(0, 0, width, height)
+                }
+                if (titles() == expectedTitles) break
+                Thread.sleep(100)
+            } while (android.os.SystemClock.uptimeMillis() < deadline)
+            assertEquals(suffix, expectedTitles, titles())
             capture(view, 330, 460, "widget-day-events-$suffix.png")
             capture(small, 180, 110, "widget-day-events-$suffix-small.png")
         }
         try {
             widgetPreferences.setWidgetShowEvents(true)
-            shoot("on")
-            assertEquals(listOf("线性代数", "社团例会", "程序设计", "物理实验", "实验室周会", "夜跑"), titles())
+            shoot("on", listOf("线性代数", "社团例会", "程序设计", "物理实验", "实验室周会", "夜跑"))
             instrumentation.runOnMainSync {
                 val list = view.findViewById<ListView>(WidgetR.id.widget_course_list)
                 val live = list.getChildAt(1)
@@ -695,16 +708,14 @@ class WidgetQaTest {
                 assertEquals(View.GONE, list.getChildAt(5).findViewById<View>(WidgetR.id.course_subtitle).visibility)
             }
             widgetPreferences.setWidgetShowEvents(false)
-            shoot("off")
-            assertEquals(listOf("线性代数", "程序设计", "物理实验"), titles())
+            shoot("off", listOf("线性代数", "程序设计", "物理实验"))
             // A day with nothing but an event keeps the list instead of the empty state.
             widgetPreferences.setWidgetShowEvents(true)
             container.manualCourseRepository.replaceAll(emptyList())
-            shoot("events-only")
-            assertEquals(listOf("社团例会", "实验室周会", "夜跑"), titles())
+            assertTrue(container.manualCourseRepository.manualCoursesFlow.first().isEmpty())
+            shoot("events-only", listOf("社团例会", "实验室周会", "夜跑"))
             fixtures.forEach { events.remove(it.id) }
-            shoot("empty")
-            assertTrue(titles().isEmpty())
+            shoot("empty", emptyList())
             fun openedDate(): String? {
                 val monitor = instrumentation.addMonitor(MainActivity::class.java.name, null, false)
                 click(view, WidgetR.id.widget_root, waitMs = 0)
@@ -750,6 +761,39 @@ class WidgetQaTest {
         } finally {
             reminderRepo.getReminderRules().filter { it.ruleId.startsWith("release-widget-") }.forEach { reminderRepo.removeReminderRule(it.ruleId) }
         }
+    }
+
+    @Test fun captureSiteWidgets() = runBlocking {
+        val language = InstrumentationRegistry.getArguments().getString("widgetQaLanguage") ?: "zh-CN"
+        fun value(chinese: String, traditional: String, english: String) = when (language) {
+            "zh-TW" -> traditional
+            "en" -> english
+            else -> chinese
+        }
+        val container = (context.applicationContext as ClassScheduleApplication).appContainer
+        val names = listOf(
+            Triple("高等数学", "高等數學", "Calculus"),
+            Triple("线性代数", "線性代數", "Linear algebra"),
+            Triple("数据结构", "資料結構", "Data structures"),
+            Triple("大学物理", "大學物理", "Physics"),
+            Triple("程序设计", "程式設計", "Programming"),
+        )
+        container.manualCourseRepository.replaceAll((1..5).flatMap { day ->
+            listOf(1, 3, 5).map { period ->
+                val (chinese, traditional, english) = names[(day + period) % names.size]
+                CourseItem(
+                    id = "site-$day-$period", title = value(chinese, traditional, english),
+                    teacher = value("林老师", "林老師", "Prof. Lin"), location = "B20$day",
+                    weeks = (1..16).toList(), time = CourseTimeSlot(day, period, period + 1),
+                )
+            }
+        })
+        val (todayId, today) = bind(com.x500x.cursimple.feature.widget.ScheduleGlanceWidgetReceiver::class.java, 330, 200)
+        refresh { com.x500x.cursimple.feature.widget.ScheduleGlanceWidgetReceiver.updateWidgets(context, intArrayOf(todayId)) }
+        capture(today, 330, 200, "site-$language-widget-today.png")
+        val (calendarId, calendar) = bind(CalendarWidgetReceiver::class.java, 330, 490)
+        refresh { CalendarWidgetReceiver.updateWidgets(context, intArrayOf(calendarId)) }
+        capture(calendar, 330, 490, "site-$language-widget-calendar.png")
     }
 
     @Test fun everyWidgetRendersAcrossSizesAndEmptyStates() = runBlocking {
@@ -804,10 +848,11 @@ class WidgetQaTest {
                         textCount++
                         if (node.id == WidgetR.id.capsule_tag) {
                             val background = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
-                            val bounds = android.graphics.Rect(node.background.bounds)
-                            node.background.setBounds(0, 0, 4, 4)
-                            node.background.draw(Canvas(background))
-                            node.background.bounds = bounds
+                            val badge = view.findViewById<View>(WidgetR.id.capsule_badge).background
+                            val bounds = android.graphics.Rect(badge.bounds)
+                            badge.setBounds(0, 0, 4, 4)
+                            badge.draw(Canvas(background))
+                            badge.bounds = bounds
                             val contrast = androidx.core.graphics.ColorUtils.calculateContrast(node.currentTextColor, background.getPixel(2, 2))
                             background.recycle()
                             if (contrast < 4.5) issues += "$name: unreadable capsule badge contrast=$contrast"

@@ -51,7 +51,7 @@ internal object CalendarWidgetDataSource {
         val termStart = resolveWidgetTermStartDate(termProfiles, timingProfile, userPrefs.termStartDate)
         val schedule = DataStoreScheduleRepository(appContext, termProfiles).scheduleFlow.first()
         val manual = DataStoreManualCourseRepository(appContext, termProfiles).manualCoursesFlow.first()
-        val allCourses = schedule.allCoursesWith(manual)
+        val courseIndex = WidgetCourseIndex(schedule.allCoursesWith(manual))
         val events = if (widgetTheme.showEvents) {
             DataStoreScheduleEventRepository(appContext, termProfiles).eventsFlow.first()
         } else {
@@ -64,7 +64,8 @@ internal object CalendarWidgetDataSource {
                 termStart = termStart,
                 temporaryScheduleOverrides = userPrefs.temporaryScheduleOverrides,
                 holidayCalendar = userPrefs.holidayCalendar,
-            ) { dayOfWeek -> allCourses.filter { it.time.dayOfWeek == dayOfWeek } }
+                courseIndex = courseIndex,
+            )
             val makeUp = resolveScheduleDay(date, userPrefs.temporaryScheduleOverrides, userPrefs.holidayCalendar).isMakeUpWorkday
             val weekIndex = resolveWeekIndex(date, termStart)
             return CalendarDay(

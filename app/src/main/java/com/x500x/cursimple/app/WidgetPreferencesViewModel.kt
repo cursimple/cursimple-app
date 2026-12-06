@@ -13,7 +13,7 @@ import kotlinx.coroutines.launch
 
 class WidgetPreferencesViewModel(
     private val repository: WidgetPreferencesRepository,
-    private val refreshWidgets: suspend () -> Unit,
+    private val refreshWidgetPresentation: suspend () -> Unit,
 ) : ViewModel() {
     val state: StateFlow<WidgetThemePreferences> = repository.themePreferencesFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, WidgetThemePreferences())
@@ -21,96 +21,96 @@ class WidgetPreferencesViewModel(
     fun setWidgetThemeAccent(accent: ThemeAccent) {
         viewModelScope.launch {
             repository.setWidgetThemeAccent(accent)
-            refreshWidgets()
+            refreshWidgetPresentation()
         }
     }
 
     fun setWidgetThemeCustomColor(argb: Int) {
         viewModelScope.launch {
             repository.setWidgetThemeCustomColor(argb)
-            refreshWidgets()
+            refreshWidgetPresentation()
         }
     }
 
     fun followAppThemeAccent() {
         viewModelScope.launch {
             repository.followAppThemeAccent()
-            refreshWidgets()
+            refreshWidgetPresentation()
         }
     }
 
     fun setWidgetBackgroundImageUri(uri: String) {
         viewModelScope.launch {
             repository.setWidgetBackgroundImageUri(uri)
-            refreshWidgets()
+            refreshWidgetPresentation()
         }
     }
 
     fun setWidgetBackgroundImageTransparencyPercent(percent: Int) {
         viewModelScope.launch {
             repository.setWidgetBackgroundImageTransparencyPercent(percent)
-            refreshWidgets()
+            refreshWidgetPresentation()
         }
     }
 
     fun clearWidgetBackgroundImage() {
         viewModelScope.launch {
             repository.clearWidgetBackgroundImage()
-            refreshWidgets()
+            refreshWidgetPresentation()
         }
     }
 
     fun setWidgetOpenAppOnDoubleClickEnabled(enabled: Boolean) {
         viewModelScope.launch {
             repository.setWidgetOpenAppOnDoubleClickEnabled(enabled)
-            refreshWidgets()
+            refreshWidgetPresentation()
         }
     }
 
     fun setWidgetShowEvents(enabled: Boolean) {
         viewModelScope.launch {
             repository.setWidgetShowEvents(enabled)
-            refreshWidgets()
+            refreshWidgetPresentation()
         }
     }
 
     fun setWidgetBackgroundOpacityPercent(percent: Int) {
         viewModelScope.launch {
             repository.setWidgetBackgroundOpacityPercent(percent)
-            refreshWidgets()
+            refreshWidgetPresentation()
         }
     }
 
     fun setWidgetFrostedGlassEnabled(enabled: Boolean) {
         viewModelScope.launch {
             repository.setWidgetFrostedGlassEnabled(enabled)
-            refreshWidgets()
+            refreshWidgetPresentation()
         }
     }
 
     fun setWidgetThemeMode(mode: com.x500x.cursimple.core.data.widget.WidgetThemeMode) {
         viewModelScope.launch {
             repository.setWidgetThemeMode(mode)
-            refreshWidgets()
+            refreshWidgetPresentation()
         }
     }
 
     fun resetWidgetThemePreferences() {
         viewModelScope.launch {
             repository.resetWidgetThemePreferences()
-            refreshWidgets()
+            refreshWidgetPresentation()
         }
     }
 }
 
 class WidgetPreferencesViewModelFactory(
     private val repository: WidgetPreferencesRepository,
-    private val refreshWidgets: suspend () -> Unit,
+    private val refreshWidgetPresentation: suspend () -> Unit,
 ) : ViewModelProvider.Factory {
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         if (modelClass.isAssignableFrom(WidgetPreferencesViewModel::class.java)) {
             @Suppress("UNCHECKED_CAST")
-            return WidgetPreferencesViewModel(repository, refreshWidgets) as T
+            return WidgetPreferencesViewModel(repository, refreshWidgetPresentation) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
     }

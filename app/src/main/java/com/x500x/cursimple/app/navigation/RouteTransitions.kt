@@ -8,10 +8,12 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import com.x500x.cursimple.feature.plugin.ui.AppMotion
 
 /** The app's page change: a shared-axis drift with a quick cross-fade, reversed when going back. */
-fun routeTransition(forward: Boolean = true): ContentTransform = AppMotion.sharedAxisX(forward)
+fun routeTransition(forward: Boolean = true, motionEnabled: Boolean = true): ContentTransform =
+    if (motionEnabled) AppMotion.sharedAxisX(forward) else EnterTransition.None togetherWith ExitTransition.None
 
 /**
  * A full-screen page over the current route. It slides in over the still screen and slides back out
@@ -19,10 +21,12 @@ fun routeTransition(forward: Boolean = true): ContentTransform = AppMotion.share
  */
 @Composable
 fun <T : Any> AnimatedPage(target: T?, content: @Composable (T) -> Unit) {
+    val motionEnabled = AppMotion.isMotionEnabled(LocalContext.current)
     AnimatedContent(
         targetState = target,
         transitionSpec = {
             when {
+                !motionEnabled -> EnterTransition.None togetherWith ExitTransition.None
                 initialState == null -> AppMotion.pushEnter togetherWith ExitTransition.None
                 targetState == null -> EnterTransition.None togetherWith AppMotion.popExit
                 else -> routeTransition()

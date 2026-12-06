@@ -56,8 +56,22 @@ class DataStoreUserPreferencesRepository(
 ) : UserPreferencesRepository {
     private val appContext = context.applicationContext
     private val store = appContext.userPreferencesDataStore
+    private val decodeLock = Any()
+    private var decodedSnapshot: Pair<Preferences, UserPreferences>? = null
 
     override val preferencesFlow: Flow<UserPreferences> = store.data.map { prefs ->
+        // Reuse the decoding of an immutable DataStore snapshot across collectors.
+        synchronized(decodeLock) {
+            val cached = decodedSnapshot
+            if (cached != null && cached.first === prefs) {
+                cached.second
+            } else {
+                decodePreferences(prefs).also { decodedSnapshot = prefs to it }
+            }
+        }
+    }
+
+    private fun decodePreferences(prefs: Preferences): UserPreferences =
         UserPreferences(
             pluginTimetableRowVisibility = decodePluginTimetableRows(prefs[KEY_PLUGIN_TIMETABLE_ROWS].orEmpty()),
             themeMode = prefs[KEY_THEME_MODE]
@@ -128,6 +142,7 @@ class DataStoreUserPreferencesRepository(
             ),
             autoSilenceSession = prefs.toAutoSilenceSession(),
             autoUpdateEnabled = prefs[KEY_AUTO_UPDATE_ENABLED] ?: true,
+            updatePopupEnabled = prefs[KEY_UPDATE_POPUP_ENABLED] ?: false,
             pluginAutoUpdateCheckEnabled = prefs[KEY_PLUGIN_AUTO_UPDATE_CHECK] ?: true,
             pluginUpdateBadgeEnabled = prefs[KEY_PLUGIN_UPDATE_BADGE] ?: true,
             pluginUpdateCheckIntervalHours = prefs[KEY_PLUGIN_UPDATE_INTERVAL]?.takeIf { it in listOf(1, 6, 12, 24) } ?: 6,
@@ -168,7 +183,6 @@ class DataStoreUserPreferencesRepository(
             ),
             loaded = true,
         )
-    }
 
     override suspend fun setThemeMode(mode: ThemeMode) {
         store.edit { prefs -> prefs[KEY_THEME_MODE] = mode.name }
@@ -403,7 +417,7 @@ class DataStoreUserPreferencesRepository(
             prefs[KEY_SCHEDULE_BACKGROUND_COLOR_ARGB] = ScheduleBackgroundPreferences.coerceArgb(argb)
             prefs.remove(KEY_SCHEDULE_BACKGROUND_IMAGE_URI)
         }
-        releasePersistedReadPermission(previousImageUri)
+        BackgroundImageOwner.Schedule.deleteReplacedImage(appContext, previousImageUri)
     }
 
     override suspend fun setScheduleBackgroundImageTransparencyPercent(percent: Int) {
@@ -419,7 +433,7 @@ class DataStoreUserPreferencesRepository(
             prefs[KEY_SCHEDULE_BACKGROUND_IMAGE_URI] = uri
         }
         if (previousImageUri != uri) {
-            releasePersistedReadPermission(previousImageUri)
+            BackgroundImageOwner.Schedule.deleteReplacedImage(appContext, previousImageUri)
         }
     }
 
@@ -430,7 +444,7 @@ class DataStoreUserPreferencesRepository(
             prefs[KEY_SCHEDULE_BACKGROUND_TYPE] = ScheduleBackgroundType.Color.name
             prefs.remove(KEY_SCHEDULE_BACKGROUND_IMAGE_URI)
         }
-        releasePersistedReadPermission(previousImageUri)
+        BackgroundImageOwner.Schedule.deleteReplacedImage(appContext, previousImageUri)
     }
 
     override suspend fun setScheduleBackgroundUseHeaderColor() {
@@ -442,7 +456,7 @@ class DataStoreUserPreferencesRepository(
             prefs.remove(KEY_SCHEDULE_BACKGROUND_COLOR_ARGB)
             prefs.remove(KEY_SCHEDULE_BACKGROUND_IMAGE_TRANSPARENCY_PERCENT)
         }
-        releasePersistedReadPermission(previousImageUri)
+        BackgroundImageOwner.Schedule.deleteReplacedImage(appContext, previousImageUri)
     }
 
     override suspend fun setScheduleCustomColorsAdaptToTheme(enabled: Boolean) {
@@ -662,7 +676,13 @@ class DataStoreUserPreferencesRepository(
     }
 
     override suspend fun setBetaUpdatesEnabled(enabled: Boolean) {
-        store.edit { prefs -> prefs[KEY_BETA_UPDATES_ENABLED] = enabled }
+        store.edit { prefs ->
+            if ((prefs[KEY_BETA_UPDATES_ENABLED] ?: false) != enabled) {
+                prefs.remove(KEY_UPDATE_NOTICE_VERSION_CODE)
+                prefs.remove(KEY_UPDATE_NOTICE_VERSION_NAME)
+            }
+            prefs[KEY_BETA_UPDATES_ENABLED] = enabled
+        }
     }
 
     override suspend fun setLastSeenVersionCode(versionCode: Int) {
@@ -682,6 +702,10 @@ class DataStoreUserPreferencesRepository(
 
     override suspend fun setAutoUpdateEnabled(enabled: Boolean) {
         store.edit { prefs -> prefs[KEY_AUTO_UPDATE_ENABLED] = enabled }
+    }
+
+    override suspend fun setUpdatePopupEnabled(enabled: Boolean) {
+        store.edit { prefs -> prefs[KEY_UPDATE_POPUP_ENABLED] = enabled }
     }
     override suspend fun setPluginUpdateOptions(autoCheck: Boolean, badge: Boolean, intervalHours: Int) {
         require(intervalHours in listOf(1, 6, 12, 24))
@@ -865,7 +889,7 @@ class DataStoreUserPreferencesRepository(
             previousImageUri = prefs[KEY_SCHEDULE_BACKGROUND_IMAGE_URI]
             prefs.removeScheduleAppearanceAndDisplay()
         }
-        releasePersistedReadPermission(previousImageUri)
+        BackgroundImageOwner.Schedule.deleteReplacedImage(appContext, previousImageUri)
     }
 
     override suspend fun resetAllSettings() {
@@ -876,7 +900,7 @@ class DataStoreUserPreferencesRepository(
             previousAlarmRingtoneUri = prefs[KEY_ALARM_RINGTONE_URI]
             prefs.removeAllSettings()
         }
-        releasePersistedReadPermission(previousImageUri)
+        BackgroundImageOwner.Schedule.deleteReplacedImage(appContext, previousImageUri)
         releasePersistedReadPermission(previousAlarmRingtoneUri)
         mirrorPrivateFilesProviderEnabled(false)
         notifyPrivateFilesProviderRootsChanged()
@@ -897,8 +921,8 @@ class DataStoreUserPreferencesRepository(
         val privateFilesProviderEnabled = restored[KEY_PRIVATE_FILES_PROVIDER_ENABLED] ?: false
         mirrorPrivateFilesProviderEnabled(privateFilesProviderEnabled)
         notifyPrivateFilesProviderRootsChanged()
-        if (shouldReleasePersistedUriPermission(previousImageUri, restored[KEY_SCHEDULE_BACKGROUND_IMAGE_URI])) {
-            releasePersistedReadPermission(previousImageUri)
+        if (previousImageUri != restored[KEY_SCHEDULE_BACKGROUND_IMAGE_URI]) {
+            BackgroundImageOwner.Schedule.deleteReplacedImage(appContext, previousImageUri)
         }
         if (shouldReleasePersistedUriPermission(previousAlarmRingtoneUri, restored[KEY_ALARM_RINGTONE_URI])) {
             releasePersistedReadPermission(previousAlarmRingtoneUri)
@@ -1369,6 +1393,7 @@ class DataStoreUserPreferencesRepository(
         val KEY_AUTO_SILENCE_SESSION_SUPPRESSED_UNTIL_MILLIS =
             longPreferencesKey("auto_silence_session_suppressed_until_millis")
         val KEY_AUTO_UPDATE_ENABLED = booleanPreferencesKey("auto_update_enabled")
+        val KEY_UPDATE_POPUP_ENABLED = booleanPreferencesKey("update_popup_enabled")
         val KEY_PLUGIN_AUTO_UPDATE_CHECK = booleanPreferencesKey("plugin_auto_update_check")
         val KEY_PLUGIN_UPDATE_BADGE = booleanPreferencesKey("plugin_update_badge")
         val KEY_PLUGIN_UPDATE_INTERVAL = intPreferencesKey("plugin_update_interval_hours")
@@ -1450,6 +1475,7 @@ class DataStoreUserPreferencesRepository(
             remove(KEY_CLASS_NOTICE_EXAM_ALERT_ENABLED)
             remove(KEY_CLASS_NOTICE_EXAM_ALERT_ADVANCE_MINUTES)
             remove(KEY_AUTO_UPDATE_ENABLED)
+            remove(KEY_UPDATE_POPUP_ENABLED)
             remove(KEY_IGNORED_UPDATE_VERSION_CODE)
             remove(KEY_UPDATE_NOTICE_VERSION_CODE)
             remove(KEY_UPDATE_NOTICE_VERSION_NAME)

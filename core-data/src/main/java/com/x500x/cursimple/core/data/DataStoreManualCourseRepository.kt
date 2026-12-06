@@ -12,10 +12,13 @@ import com.x500x.cursimple.core.data.exportSnapshot
 import com.x500x.cursimple.core.data.restoreSnapshot
 import com.x500x.cursimple.core.data.term.TermProfileRepository
 import com.x500x.cursimple.core.kernel.model.CourseItem
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
 
@@ -31,13 +34,18 @@ class DataStoreManualCourseRepository(
     private val serializer = ListSerializer(CourseItem.serializer())
     private val deletedSerializer = ListSerializer(DeletedCourse.serializer())
 
-    override val manualCoursesFlow: Flow<List<CourseItem>> = if (termProfileRepository != null) {
+    private val activeCoursesJson = if (termProfileRepository != null) {
         combine(store.data, termProfileRepository.activeTermIdFlow) { prefs, termId ->
-            decode(prefs, termId)
+            termId to coursesJson(prefs, termId)
         }
     } else {
-        store.data.map { decode(it, "") }
+        store.data.map { "" to coursesJson(it, "") }
     }
+
+    override val manualCoursesFlow: Flow<List<CourseItem>> = activeCoursesJson
+        .distinctUntilChanged()
+        .map { (_, raw) -> decode(raw) }
+        .flowOn(Dispatchers.Default)
 
     override suspend fun addCourse(course: CourseItem) = addCourses(listOf(course))
 
@@ -51,11 +59,14 @@ class DataStoreManualCourseRepository(
     }
 
     /** Catalog reads never activate a term or change its saved courses. */
-    val savedCoursesFlow: Flow<Map<String, List<CourseItem>>> = if (termProfileRepository != null) {
+    val savedCoursesFlow: Flow<Map<String, List<CourseItem>>> = (if (termProfileRepository != null) {
         combine(store.data, termProfileRepository.termsFlow) { prefs, terms ->
-            terms.associate { term -> term.id to decode(prefs, term.id) }
+            terms.associate { term -> term.id to coursesJson(prefs, term.id) }
         }
-    } else store.data.map { mapOf("" to decode(it, "")) }
+    } else store.data.map { mapOf("" to coursesJson(it, "")) })
+        .distinctUntilChanged()
+        .map { courses -> courses.mapValues { decode(it.value) } }
+        .flowOn(Dispatchers.Default)
 
     override suspend fun updateCourse(course: CourseItem) {
         val termId = termProfileRepository?.activeTermId().orEmpty()
@@ -85,9 +96,11 @@ class DataStoreManualCourseRepository(
         }
     }
 
-    override val deletedCoursesFlow: Flow<List<DeletedCourse>> = store.data.map { prefs ->
-        decodeDeleted(prefs).sortedByDescending { it.deletedAt }
-    }
+    override val deletedCoursesFlow: Flow<List<DeletedCourse>> = store.data
+        .map { it[KEY_DELETED_COURSES] }
+        .distinctUntilChanged()
+        .map { decodeDeleted(it).sortedByDescending(DeletedCourse::deletedAt) }
+        .flowOn(Dispatchers.Default)
 
     override suspend fun restoreCourse(courseId: String) {
         store.edit { prefs ->
@@ -109,9 +122,12 @@ class DataStoreManualCourseRepository(
         store.edit { prefs -> prefs.remove(KEY_DELETED_COURSES) }
     }
 
-    private fun decodeDeleted(prefs: androidx.datastore.preferences.core.Preferences): List<DeletedCourse> =
+    private fun decodeDeleted(prefs: Preferences): List<DeletedCourse> =
+        decodeDeleted(prefs[KEY_DELETED_COURSES])
+
+    private fun decodeDeleted(raw: String?): List<DeletedCourse> =
         runCatching {
-            prefs[KEY_DELETED_COURSES]?.let { json.decodeFromString(deletedSerializer, it) }.orEmpty()
+            raw?.let { json.decodeFromString(deletedSerializer, it) }.orEmpty()
         }.getOrDefault(emptyList())
 
     override suspend fun removeFromLibrary(termId: String, selectedIds: Set<String>, syncedCourses: List<CourseItem>) {
@@ -168,11 +184,14 @@ class DataStoreManualCourseRepository(
         store.restoreSnapshot(snapshot)
     }
 
-    private fun decode(prefs: Preferences, termId: String): List<CourseItem> {
-        val raw = prefs[coursesKey(termId)] ?: prefs[KEY_LEGACY_COURSES_JSON]
-        return raw?.let { runCatching { json.decodeFromString(serializer, it) }.getOrNull() }
-            ?: emptyList()
-    }
+    private fun coursesJson(prefs: Preferences, termId: String): String? =
+        prefs[coursesKey(termId)] ?: prefs[KEY_LEGACY_COURSES_JSON]
+
+    private fun decode(prefs: Preferences, termId: String): List<CourseItem> =
+        decode(coursesJson(prefs, termId))
+
+    private fun decode(raw: String?): List<CourseItem> =
+        raw?.let { runCatching { json.decodeFromString(serializer, it) }.getOrNull() }.orEmpty()
 
     private fun coursesKey(termId: String) = stringPreferencesKey(coursesBucketKey(termId))
 

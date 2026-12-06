@@ -27,47 +27,51 @@ import com.x500x.cursimple.feature.plugin.ui.AppAtomicText
 import com.x500x.cursimple.feature.plugin.ui.AppConfirmationDialog
 import com.x500x.cursimple.feature.plugin.ui.AppOutlinedButton
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CheckCircle
 
-/** Capture the tapped task; confirmation applies only to the same unfinished content. */
+/** Confirm the captured change only if the target still has the same content and state. */
 class MemoCompletionRequest private constructor(
     val noteId: String,
-    val lineIndex: Int?,
+    private val lineIndex: Int?,
     val label: String,
+    val wasCompleted: Boolean,
     private val revision: String,
 ) {
-    fun completedNote(latest: MemoNote): MemoNote? {
-        if (latest.id != noteId || latest.completed || memoTodoRevision(latest.body) != revision) return null
+    fun applyTo(latest: MemoNote): MemoNote? {
+        if (latest.id != noteId || memoTodoRevision(latest.body) != revision) return null
         if (lineIndex == null) {
-            if (latest.title != label) return null
-            return latest.copy(completed = true)
+            if (latest.title != label || latest.completed != wasCompleted) return null
+            return latest.copy(completed = !wasCompleted)
         }
+        if (latest.completed) return null
         val item = latest.body.lines().getOrNull(lineIndex)?.let(::parseChecklistLine) ?: return null
-        if (item.first) return null
+        if (item.first != wasCompleted) return null
         return latest.copy(body = toggleChecklistLine(latest.body, lineIndex))
     }
 
     companion object {
         fun from(note: MemoNote, lineIndex: Int? = null): MemoCompletionRequest? {
-            if (note.completed) return null
-            val label = if (lineIndex == null) note.title else {
-                val item = note.body.lines().getOrNull(lineIndex)?.let(::parseChecklistLine) ?: return null
-                if (item.first) return null
-                item.second
+            if (lineIndex == null) {
+                return MemoCompletionRequest(note.id, null, note.title, note.completed, memoTodoRevision(note.body))
             }
-            return MemoCompletionRequest(note.id, lineIndex, label, memoTodoRevision(note.body))
+            if (note.completed) return null
+            val (checked, label) = note.body.lines().getOrNull(lineIndex)?.let(::parseChecklistLine) ?: return null
+            return MemoCompletionRequest(note.id, lineIndex, label, checked, memoTodoRevision(note.body))
         }
     }
 }
 
 @Composable
-internal fun MemoCompletionDialog(label: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+internal fun MemoCompletionDialog(label: String, wasCompleted: Boolean, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     AppConfirmationDialog(
-        icon = Icons.Rounded.Check,
-        title = stringResource(R.string.memo_complete_confirm_title),
-        message = stringResource(R.string.memo_complete_confirm_body, label.ifBlank { stringResource(R.string.memo_untitled) }),
-        confirmLabel = stringResource(R.string.memo_complete_confirm_action),
+        icon = if (wasCompleted) Icons.AutoMirrored.Rounded.Undo else Icons.Rounded.Check,
+        title = stringResource(if (wasCompleted) R.string.memo_reopen_confirm_title else R.string.memo_complete_confirm_title),
+        message = stringResource(
+            if (wasCompleted) R.string.memo_reopen_confirm_body else R.string.memo_complete_confirm_body,
+            label.ifBlank { stringResource(R.string.memo_untitled) },
+        ),
+        confirmLabel = stringResource(if (wasCompleted) R.string.memo_reopen_confirm_action else R.string.memo_complete_confirm_action),
         cancelLabel = stringResource(R.string.schedule_action_cancel),
         onConfirm = onConfirm,
         onDismiss = onDismiss,

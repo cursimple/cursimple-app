@@ -414,7 +414,7 @@ private fun PluginLoginSheet(
         onDispose {
             view.stopLoading()
             CookieManager.getInstance().flush()
-            view.removeJavascriptInterface(WebLoginAssist.BRIDGE_NAME)
+            assist.uninstall(view)
             view.destroy()
             popups.forEach { it.destroy() }
         }

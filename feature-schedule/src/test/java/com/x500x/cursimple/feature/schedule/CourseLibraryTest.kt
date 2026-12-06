@@ -124,6 +124,26 @@ class CourseLibraryTest {
     }
 
     @Test
+    fun `hidden manual courses stay out of the active library`() {
+        val library = buildCourseLibrary(
+            pluginCourses = listOf(course("plugin")),
+            manualCourses = listOf(course("deleted").copy(hidden = true)),
+        )
+
+        assertTrue(library.none { it.course.id == "deleted" })
+    }
+
+    @Test
+    fun `hidden manual tombstones keep the matching plugin course out`() {
+        val library = buildCourseLibrary(
+            pluginCourses = listOf(course("deleted")),
+            manualCourses = listOf(course("deleted").copy(hidden = true)),
+        )
+
+        assertTrue(library.isEmpty())
+    }
+
+    @Test
     fun `a manual course wins over a plugin course with the same id`() {
         val library = buildCourseLibrary(
             pluginCourses = listOf(course("same", title = "插件版")),

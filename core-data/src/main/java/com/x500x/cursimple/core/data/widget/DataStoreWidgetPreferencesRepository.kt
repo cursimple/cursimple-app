@@ -1,8 +1,6 @@
 package com.x500x.cursimple.core.data.widget
 
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -12,7 +10,7 @@ import com.x500x.cursimple.core.data.AppBackupStores
 import com.x500x.cursimple.core.data.PreferencesStoreSnapshot
 import com.x500x.cursimple.core.data.exportSnapshot
 import com.x500x.cursimple.core.data.restoreSnapshot
-import com.x500x.cursimple.core.data.shouldReleasePersistedUriPermission
+import com.x500x.cursimple.core.data.BackgroundImageOwner
 import com.x500x.cursimple.core.data.ThemeAccent
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.MutablePreferences
@@ -306,7 +304,7 @@ class DataStoreWidgetPreferencesRepository(
             preferences[KEY_WIDGET_BACKGROUND_MODE] = WidgetBackgroundMode.Theme.name
             preferences.remove(KEY_WIDGET_BACKGROUND_IMAGE_URI)
         }
-        releasePersistedReadPermission(previousImageUri)
+        BackgroundImageOwner.Widget.deleteReplacedImage(appContext, previousImageUri)
     }
 
     override suspend fun setWidgetThemeCustomColor(argb: Int) {
@@ -318,7 +316,7 @@ class DataStoreWidgetPreferencesRepository(
             preferences[KEY_WIDGET_BACKGROUND_MODE] = WidgetBackgroundMode.Theme.name
             preferences.remove(KEY_WIDGET_BACKGROUND_IMAGE_URI)
         }
-        releasePersistedReadPermission(previousImageUri)
+        BackgroundImageOwner.Widget.deleteReplacedImage(appContext, previousImageUri)
     }
 
     override suspend fun followAppThemeAccent() {
@@ -329,7 +327,7 @@ class DataStoreWidgetPreferencesRepository(
             preferences[KEY_WIDGET_BACKGROUND_MODE] = WidgetBackgroundMode.Theme.name
             preferences.remove(KEY_WIDGET_BACKGROUND_IMAGE_URI)
         }
-        releasePersistedReadPermission(previousImageUri)
+        BackgroundImageOwner.Widget.deleteReplacedImage(appContext, previousImageUri)
     }
 
     override suspend fun setWidgetBackgroundImageTransparencyPercent(percent: Int) {
@@ -347,7 +345,7 @@ class DataStoreWidgetPreferencesRepository(
             preferences[KEY_WIDGET_BACKGROUND_IMAGE_URI] = uri
         }
         if (previousImageUri != uri) {
-            releasePersistedReadPermission(previousImageUri)
+            BackgroundImageOwner.Widget.deleteReplacedImage(appContext, previousImageUri)
         }
     }
 
@@ -358,7 +356,7 @@ class DataStoreWidgetPreferencesRepository(
             preferences[KEY_WIDGET_BACKGROUND_MODE] = WidgetBackgroundMode.Theme.name
             preferences.remove(KEY_WIDGET_BACKGROUND_IMAGE_URI)
         }
-        releasePersistedReadPermission(previousImageUri)
+        BackgroundImageOwner.Widget.deleteReplacedImage(appContext, previousImageUri)
     }
 
     override suspend fun setWidgetOpenAppOnDoubleClickEnabled(enabled: Boolean) {
@@ -398,7 +396,7 @@ class DataStoreWidgetPreferencesRepository(
             previousImageUri = preferences[KEY_WIDGET_BACKGROUND_IMAGE_URI]
             preferences.removeWidgetThemePreferences()
         }
-        releasePersistedReadPermission(previousImageUri)
+        BackgroundImageOwner.Widget.deleteReplacedImage(appContext, previousImageUri)
     }
 
     suspend fun exportBackupSnapshot(): PreferencesStoreSnapshot =
@@ -408,18 +406,8 @@ class DataStoreWidgetPreferencesRepository(
         val previousImageUri = store.data.first()[KEY_WIDGET_BACKGROUND_IMAGE_URI]
         store.restoreSnapshot(snapshot)
         val restoredImageUri = store.data.first()[KEY_WIDGET_BACKGROUND_IMAGE_URI]
-        if (shouldReleasePersistedUriPermission(previousImageUri, restoredImageUri)) {
-            releasePersistedReadPermission(previousImageUri)
-        }
-    }
-
-    private fun releasePersistedReadPermission(uriString: String?) {
-        if (uriString.isNullOrBlank()) return
-        runCatching {
-            appContext.contentResolver.releasePersistableUriPermission(
-                Uri.parse(uriString),
-                Intent.FLAG_GRANT_READ_URI_PERMISSION,
-            )
+        if (previousImageUri != restoredImageUri) {
+            BackgroundImageOwner.Widget.deleteReplacedImage(appContext, previousImageUri)
         }
     }
 

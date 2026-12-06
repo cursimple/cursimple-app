@@ -64,13 +64,14 @@ fun coursesScheduledOn(
     includeCancelled: Boolean = false,
 ): List<CourseItem> {
     val resolution = resolveScheduleDay(date, overrides, holidayCalendar)
+    val coursesById = courses.distinctBy { it.id }.associateBy { it.id }
     val activeOn: (CourseItem, LocalDate) -> Boolean = { course, day ->
         termStartDate == null || course.isActiveInTermWeekNumber(resolveTermWeekNumber(termStartDate, day))
     }
     val movedIn = coursesMovedTo(
         date = date,
         overrides = overrides,
-        courseById = { id -> courses.firstOrNull { it.id == id } },
+        courseById = coursesById::get,
         isOriginallyActive = activeOn,
     )
     val staying = if (resolution.isHoliday) {

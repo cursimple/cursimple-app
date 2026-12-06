@@ -21,8 +21,15 @@ object MemoShareCode {
     // Keep dense codes within QR byte-mode capacity at error correction M.
     const val MAX_QR_CHARS = 2_200
 
-    fun encode(notes: List<MemoNote>, images: List<MemoTransferImage> = emptyList()): String {
-        val raw = MemoTransferCodec.encode(notes, images)
+    fun encode(
+        notes: List<MemoNote>,
+        images: List<MemoTransferImage> = emptyList(),
+        documents: List<MemoTransferDocument> = emptyList(),
+    ): String {
+        val encodedBytes = images.sumOf { it.data.length.toLong() } + documents.sumOf { it.data.length.toLong() }
+        if (encodedBytes > MemoTransferCodec.MAX_CODE_BYTES) throw MemoShareCodeException(MemoShareCodeFailure.TooLarge)
+        val raw = MemoTransferCodec.encode(notes, images, documents)
+        if (raw.size > MemoTransferCodec.MAX_CODE_BYTES) throw MemoShareCodeException(MemoShareCodeFailure.TooLarge)
         val compressed = ShareCodeCompression.compress(raw)
         val code = PREFIX_V2 + Base64.UrlSafe.encode(compressed)
         if (code.length > MAX_CHARS) throw MemoShareCodeException(MemoShareCodeFailure.TooLarge)
@@ -51,7 +58,7 @@ object MemoShareCode {
                     while (true) {
                         val count = input.read(buffer)
                         if (count < 0) break
-                        if (out.size() + count > MemoTransferCodec.MAX_BYTES) {
+                        if (out.size() + count > MemoTransferCodec.MAX_CODE_BYTES) {
                             throw MemoShareCodeException(MemoShareCodeFailure.TooLarge)
                         }
                         out.write(buffer, 0, count)
@@ -59,7 +66,7 @@ object MemoShareCode {
                     out.toByteArray()
                 }
             } else {
-                ShareCodeCompression.decompress(compressed, MemoTransferCodec.MAX_BYTES)
+                ShareCodeCompression.decompress(compressed, MemoTransferCodec.MAX_CODE_BYTES)
             }
             return MemoTransferCodec.decode(bytes)
         } catch (error: MemoShareCodeException) { throw error }

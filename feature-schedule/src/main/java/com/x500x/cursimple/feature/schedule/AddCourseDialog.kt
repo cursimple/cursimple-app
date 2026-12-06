@@ -65,19 +65,24 @@ fun AddCourseDialog(
     maxNodeCount: Int = maxOf(8, existingCourses.maxOfOrNull { it.time.endNode } ?: 0),
     maxWeekCount: Int = DEFAULT_TERM_WEEK_COUNT,
     initial: CourseItem? = null,
+    copyFrom: CourseItem? = null,
     slotTimes: List<ClassSlotTime> = emptyList(),
     initialScheduleType: ScheduleItemType = ScheduleItemType.Course,
     defaultDate: LocalDate? = null,
     termStartDate: LocalDate? = null,
     onConfirmBatch: (List<CourseItem>) -> Unit = { courses -> courses.forEach(onConfirm) },
 ) {
-    var scheduleType by rememberSaveable(initial, initialScheduleType) {
-        mutableStateOf(if (initial != null) ScheduleItemType.Course else initialScheduleType)
+    var scheduleType by rememberSaveable(initial, copyFrom, initialScheduleType) {
+        mutableStateOf(when {
+            initial != null -> ScheduleItemType.Course
+            copyFrom?.category == CourseCategory.Exam -> ScheduleItemType.Exam
+            else -> initialScheduleType
+        })
     }
 
     // Shared state between Course and Event forms so user inputs are retained if they toggle
-    var sharedTitle by rememberSaveable { mutableStateOf(initial?.title.orEmpty()) }
-    var sharedLocation by rememberSaveable { mutableStateOf(initial?.location.orEmpty()) }
+    var sharedTitle by rememberSaveable { mutableStateOf((copyFrom ?: initial)?.title.orEmpty()) }
+    var sharedLocation by rememberSaveable { mutableStateOf((copyFrom ?: initial)?.location.orEmpty()) }
 
     // Course draft state
     var drafts by remember(initial) { mutableStateOf(emptyList<CourseItem>()) }
@@ -237,6 +242,8 @@ fun AddCourseDialog(
                 } else {
                     CourseEditFormFields(
                         initial = initial,
+                        copyFrom = copyFrom,
+                        copyMode = copyFrom != null,
                         initialCategory = if (scheduleType == ScheduleItemType.Exam) CourseCategory.Exam else CourseCategory.Course,
                         existingCourses = existingCourses,
                         maxNodeCount = maxNodeCount,

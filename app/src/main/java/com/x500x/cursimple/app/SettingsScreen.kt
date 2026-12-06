@@ -209,6 +209,7 @@ import com.x500x.cursimple.app.permission.permissionRequestOutcome
 import com.x500x.cursimple.core.data.AutoSilenceMode
 import com.x500x.cursimple.core.data.AutoSilencePreferences
 import com.x500x.cursimple.core.data.DataStoreUserPreferencesRepository
+import com.x500x.cursimple.core.data.BackgroundImageOwner
 import com.x500x.cursimple.core.data.ScheduleBackgroundPreferences
 import com.x500x.cursimple.core.data.ScheduleBackgroundType
 import com.x500x.cursimple.core.data.ScheduleCardStylePreferences
@@ -1216,63 +1217,16 @@ fun AppSettingsRoute(
     var showHolidayEditor by rememberSaveable { mutableStateOf(false) }
     var showResetScheduleAppearanceConfirm by rememberSaveable { mutableStateOf(false) }
     var showResetAllSettingsConfirm by rememberSaveable { mutableStateOf(false) }
-    var pendingBackgroundSource by remember { mutableStateOf<android.net.Uri?>(null) }
-    pendingBackgroundSource?.let { source ->
-        ScheduleBackgroundCropDialog(
-            source = source,
-            frameAspect = SCHEDULE_BACKGROUND_FRAME_ASPECT,
-            onDismiss = { pendingBackgroundSource = null },
-            onCropped = { cropped ->
-                pendingBackgroundSource = null
-                onScheduleBackgroundImageUriChange(cropped.toString())
-            },
-        )
-    }
-    val scheduleBackgroundLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            val persisted = runCatching {
-                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }.isSuccess
-            if (persisted) {
-                pendingBackgroundSource = uri
-            } else {
-                Toast.makeText(
-                    context,
-                    context.getString(R.string.settings_toast_background_image_permission_failed),
-                    Toast.LENGTH_SHORT,
-                ).show()
-            }
-        }
-    }
-    // Crop widget backgrounds before applying them to wide layouts.
-    var pendingWidgetBackgroundSource by remember { mutableStateOf<android.net.Uri?>(null) }
-    pendingWidgetBackgroundSource?.let { source ->
-        ScheduleBackgroundCropDialog(
-            source = source,
-            frameAspect = WIDGET_BACKGROUND_FRAME_ASPECT,
-            onDismiss = { pendingWidgetBackgroundSource = null },
-            onCropped = { cropped ->
-                pendingWidgetBackgroundSource = null
-                onWidgetBackgroundImageUriChange(cropped.toString())
-            },
-        )
-    }
-    val widgetBackgroundLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            val persisted = runCatching {
-                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }.isSuccess
-            if (persisted) {
-                pendingWidgetBackgroundSource = uri
-            } else {
-                Toast.makeText(
-                    context,
-                    context.getString(R.string.settings_toast_widget_background_image_permission_failed),
-                    Toast.LENGTH_SHORT,
-                ).show()
-            }
-        }
-    }
+    val pickScheduleBackground = rememberBackgroundImagePicker(
+        owner = BackgroundImageOwner.Schedule,
+        frameAspect = SCHEDULE_BACKGROUND_FRAME_ASPECT,
+        onSaved = onScheduleBackgroundImageUriChange,
+    )
+    val pickWidgetBackground = rememberBackgroundImagePicker(
+        owner = BackgroundImageOwner.Widget,
+        frameAspect = WIDGET_BACKGROUND_FRAME_ASPECT,
+        onSaved = onWidgetBackgroundImageUriChange,
+    )
     val darkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val searchEntries = if (destination == SettingsDestination.Root && settingsQuery.isNotBlank()) {
         settingsSearchEntries(
@@ -2117,7 +2071,7 @@ fun AppSettingsRoute(
                                     } else {
                                         stringResource(R.string.settings_background_image_none)
                                     },
-                                    onClick = { widgetBackgroundLauncher.launch(arrayOf("image/*")) },
+                                    onClick = pickWidgetBackground,
                                 )
                                 if (widgetThemePreferences.backgroundMode == WidgetBackgroundMode.Image ||
                                     widgetThemePreferences.backgroundImageUri != null
@@ -2167,9 +2121,9 @@ fun AppSettingsRoute(
                                     subtitle = if (scheduleBackground.imageUri != null) {
                                         stringResource(R.string.settings_background_image_selected)
                                     } else {
-                                        stringResource(R.string.settings_background_image_none)
+                                        stringResource(R.string.settings_schedule_background_image_formats)
                                     },
-                                    onClick = { scheduleBackgroundLauncher.launch(arrayOf("image/*")) },
+                                    onClick = pickScheduleBackground,
                                 )
                                 ColorAlphaRow(stringResource(R.string.settings_background_color), scheduleBackground.colorArgb, onScheduleBackgroundColorArgbChange)
                                 SettingsActionRow(
@@ -2186,7 +2140,6 @@ fun AppSettingsRoute(
                                 }
                             }
                             if (scheduleBackground.type == ScheduleBackgroundType.Image || scheduleBackground.imageUri != null) {
-                                SettingsHintText(stringResource(R.string.settings_background_image_note))
                                 SettingsCard {
                                     SliderPercentRow(
                                         title = stringResource(R.string.settings_background_image_transparency),
@@ -3397,6 +3350,7 @@ internal fun PermissionsSection(
     alarmKeepAliveEnabled: Boolean,
     onAlarmKeepAliveEnabledChange: (Boolean) -> Unit,
     showDiagnostics: Boolean = true,
+    includeCoreRows: Boolean = true,
 ) {
     val context = LocalContext.current
     var permissionResultVersion by remember { mutableIntStateOf(0) }
@@ -3463,20 +3417,22 @@ internal fun PermissionsSection(
 
     SettingsSectionHeader(stringResource(R.string.permissions_group_notifications))
     SettingsCard {
-        val requestNotification = !state.notification &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            Manifest.permission.POST_NOTIFICATIONS !in blockedRuntimePermissions
-        PermissionRow(
-            icon = Icons.Rounded.Notifications,
-            title = stringResource(R.string.settings_permission_notification),
-            granted = state.notification,
-            purpose = stringResource(R.string.permissions_notification_purpose),
-            runtimeRequest = requestNotification,
-            onClick = {
-                if (requestNotification) notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                else launchSettingsIntents(context, AlarmSettingsIntents.notifications(context))
-            },
-        )
+        if (includeCoreRows) {
+            val requestNotification = !state.notification &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                Manifest.permission.POST_NOTIFICATIONS !in blockedRuntimePermissions
+            PermissionRow(
+                icon = Icons.Rounded.Notifications,
+                title = stringResource(R.string.settings_permission_notification),
+                granted = state.notification,
+                purpose = stringResource(R.string.permissions_notification_purpose),
+                runtimeRequest = requestNotification,
+                onClick = {
+                    if (requestNotification) notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    else launchSettingsIntents(context, AlarmSettingsIntents.notifications(context))
+                },
+            )
+        }
         PermissionRow(
             icon = Icons.Rounded.Fullscreen,
             title = stringResource(R.string.notice_guide_step_overlay_title),
@@ -3497,27 +3453,29 @@ internal fun PermissionsSection(
 
     SettingsSectionHeader(stringResource(R.string.permissions_group_alarms))
     SettingsCard {
-        PermissionRow(
-            icon = Icons.Rounded.Schedule,
-            title = stringResource(R.string.settings_permission_exact_alarm),
-            granted = state.exactAlarm,
-            purpose = stringResource(R.string.permissions_exact_alarm_purpose),
-            onClick = { launchSettingsIntents(context, AlarmSettingsIntents.exactAlarm(context)) },
-        )
-        PermissionRow(
-            icon = Icons.Rounded.Fullscreen,
-            title = stringResource(R.string.settings_permission_full_screen),
-            granted = state.fullScreenIntent,
-            purpose = stringResource(R.string.permissions_full_screen_purpose),
-            onClick = { launchSettingsIntents(context, AlarmSettingsIntents.fullScreenIntent(context)) },
-        )
-        PermissionRow(
-            icon = Icons.Rounded.BatterySaver,
-            title = stringResource(R.string.settings_permission_battery_title),
-            granted = state.batteryOptimizationIgnored,
-            purpose = stringResource(R.string.permissions_battery_purpose),
-            onClick = { launchSettingsIntents(context, AlarmSettingsIntents.batteryOptimization(context)) },
-        )
+        if (includeCoreRows) {
+            PermissionRow(
+                icon = Icons.Rounded.Schedule,
+                title = stringResource(R.string.settings_permission_exact_alarm),
+                granted = state.exactAlarm,
+                purpose = stringResource(R.string.permissions_exact_alarm_purpose),
+                onClick = { launchSettingsIntents(context, AlarmSettingsIntents.exactAlarm(context)) },
+            )
+            PermissionRow(
+                icon = Icons.Rounded.Fullscreen,
+                title = stringResource(R.string.settings_permission_full_screen),
+                granted = state.fullScreenIntent,
+                purpose = stringResource(R.string.permissions_full_screen_purpose),
+                onClick = { launchSettingsIntents(context, AlarmSettingsIntents.fullScreenIntent(context)) },
+            )
+            PermissionRow(
+                icon = Icons.Rounded.BatterySaver,
+                title = stringResource(R.string.settings_permission_battery_title),
+                granted = state.batteryOptimizationIgnored,
+                purpose = stringResource(R.string.permissions_battery_purpose),
+                onClick = { launchSettingsIntents(context, AlarmSettingsIntents.batteryOptimization(context)) },
+            )
+        }
         PermissionRow(
             icon = Icons.Rounded.Security,
             title = stringResource(R.string.settings_dnd_permission_title),

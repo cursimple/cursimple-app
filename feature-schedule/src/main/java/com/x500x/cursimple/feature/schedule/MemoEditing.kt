@@ -1,6 +1,7 @@
 package com.x500x.cursimple.feature.schedule
 
 import com.x500x.cursimple.core.kernel.model.MemoImageRef
+import com.x500x.cursimple.core.kernel.model.MemoDocumentRef
 
 /** Pure block and cursor transformations serialize back to the existing Markdown format. */
 internal data class MemoTextState(val text: String, val selectionStart: Int, val selectionEnd: Int = selectionStart)
@@ -17,7 +18,10 @@ internal fun wrapSelection(state: MemoTextState, marker: String): MemoTextState 
     }
 }
 
-internal enum class MemoLineKind { Plain, Check, Bullet, Numbered, Heading, Quote, Image, Divider }
+internal enum class MemoLineKind { Plain, Check, Bullet, Numbered, Heading, Quote, Image, Document, Divider }
+
+internal val MemoLineKind.isEditable: Boolean
+    get() = this != MemoLineKind.Image && this != MemoLineKind.Document && this != MemoLineKind.Divider
 
 internal data class MemoLine(
     val id: Long,
@@ -28,6 +32,7 @@ internal data class MemoLine(
     val headingLevel: Int = 1,
     /** Typed or continued ordered-list start; followers in one run count up from it. */
     val number: Int = 1,
+    val editorGap: Boolean = false,
 )
 
 internal data class MemoEditResult(val lines: List<MemoLine>, val focusId: Long, val cursor: Int)
@@ -38,6 +43,7 @@ private val MEMO_LINE_PREFIX = Regex("""^( *)(?:- \[([ xX])] |([-*•]) |(\d{1,3
 
 internal fun parseMemoLine(raw: String, id: Long): MemoLine {
     if (MemoImageRef.parse(raw) != null) return MemoLine(id, MemoLineKind.Image, raw.trim())
+    if (MemoDocumentRef.parse(raw) != null) return MemoLine(id, MemoLineKind.Document, raw.trim())
     if (raw.trim() in setOf("---", "***", "___")) return MemoLine(id, MemoLineKind.Divider)
     val match = MEMO_LINE_PREFIX.find(raw) ?: return MemoLine(id, content = raw)
     val indent = match.groupValues[1].length
@@ -54,6 +60,17 @@ internal fun parseMemoLine(raw: String, id: Long): MemoLine {
 
 internal fun parseMemoLines(body: String, newId: () -> Long): List<MemoLine> =
     body.split('\n').map { parseMemoLine(it, newId()) }
+
+/** Make every boundary between non-editable blocks reachable without adding Markdown blank lines. */
+internal fun memoEditableLines(lines: List<MemoLine>, newId: () -> Long): List<MemoLine> = buildList {
+    lines.forEach { line ->
+        if (!line.kind.isEditable && lastOrNull()?.kind?.isEditable != true) {
+            add(MemoLine(newId(), editorGap = true))
+        }
+        add(line)
+    }
+    if (lastOrNull()?.kind?.isEditable != true) add(MemoLine(newId(), editorGap = true))
+}
 
 /** Contiguous ordered items count up from the run's first number; nonordered blocks receive zero. */
 internal fun memoLineNumbers(lines: List<MemoLine>): IntArray {
@@ -72,7 +89,8 @@ internal fun memoLineNumbers(lines: List<MemoLine>): IntArray {
 
 internal fun serializeMemoLines(lines: List<MemoLine>): String {
     val numbers = memoLineNumbers(lines)
-    return lines.mapIndexed { index, line ->
+    return lines.mapIndexedNotNull { index, line ->
+        if (line.editorGap && line.kind == MemoLineKind.Plain && line.content.isEmpty()) return@mapIndexedNotNull null
         val pad = " ".repeat(line.indent)
         when (line.kind) {
             MemoLineKind.Plain -> pad + line.content
@@ -81,7 +99,7 @@ internal fun serializeMemoLines(lines: List<MemoLine>): String {
             MemoLineKind.Numbered -> "$pad${numbers[index]}. ${line.content}"
             MemoLineKind.Heading -> "#".repeat(line.headingLevel.coerceIn(1, 3)) + " " + line.content
             MemoLineKind.Quote -> "> ${line.content}"
-            MemoLineKind.Image -> line.content
+            MemoLineKind.Image, MemoLineKind.Document -> line.content
             MemoLineKind.Divider -> "---"
         }
     }.joinToString("\n")
@@ -129,7 +147,7 @@ internal fun memoBackspaceAtStart(lines: List<MemoLine>, index: Int): MemoEditRe
     }
     if (index == 0) return null
     val previous = lines[index - 1]
-    if (previous.kind == MemoLineKind.Image || previous.kind == MemoLineKind.Divider) return null
+    if (!previous.kind.isEditable) return null
     val merged = previous.copy(content = previous.content + line.content)
     val out = lines.toMutableList()
     out[index - 1] = merged
@@ -192,7 +210,7 @@ internal fun memoApplyShortcut(line: MemoLine): Pair<MemoLine, Int>? {
     }
     if (line.kind != MemoLineKind.Plain) return null
     val parsed = parseMemoLine(" ".repeat(line.indent) + line.content, line.id)
-    if (parsed.kind in setOf(MemoLineKind.Plain, MemoLineKind.Image, MemoLineKind.Divider)) return null
+    if (parsed.kind == MemoLineKind.Plain || !parsed.kind.isEditable) return null
     if (parsed.kind == MemoLineKind.Quote && !line.content.startsWith("> ")) return null
     val removed = line.content.length - parsed.content.length
     return parsed to removed

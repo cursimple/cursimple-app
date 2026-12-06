@@ -365,29 +365,30 @@ class PluginMarketUiTest {
             description = "测试仓库简介", sizeBytes = 8L * 1024 * 1024,
         )
         show(PluginMarketUiState(installPreview = preview, installPreviewOrigin = origin, packageSizeBytes = 2L * 1024 * 1024))
-        compose.onNodeWithTag("preview-name").assertTextContains("测试组件")
-        compose.onNodeWithTag("preview-description").assertTextContains("测试仓库简介")
-        compose.onNodeWithTag("preview-source").assertTextContains(context.getString(R.string.plugin_catalog_public_source))
-        compose.onNodeWithTag("preview-size").assertTextContains(Formatter.formatShortFileSize(context, 2L * 1024 * 1024))
-        compose.onNodeWithTag("preview-technical-content").assertDoesNotExist()
+        compose.onNodeWithTag("preview-name", useUnmergedTree = true).assertTextContains("测试组件")
+        compose.onNodeWithTag("preview-description", useUnmergedTree = true).assertTextContains("测试仓库简介")
+        compose.onNodeWithTag("preview-source", useUnmergedTree = true).assertTextContains(context.getString(R.string.plugin_catalog_public_source))
+        compose.onNodeWithTag("preview-size", useUnmergedTree = true).assertTextContains(Formatter.formatShortFileSize(context, 2L * 1024 * 1024))
+        compose.onNodeWithTag("preview-technical-content", useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithText("secret.example.com").assertDoesNotExist()
         compose.onNodeWithTag("preview-confirm").assertIsEnabled()
         compose.onNodeWithTag("preview-technical-toggle").performScrollTo()
         val fixedNodes = listOf("install-preview", "preview-scroll", "preview-confirm", "preview-cancel")
+        fun boundsOf(tag: String) = compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInWindow
         val initialBounds = fixedNodes.associateWith { tag ->
-            compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInWindow
+            boundsOf(tag)
         }
         fun assertWindowAndActionsStayFixed() {
             fixedNodes.forEach { tag ->
-                assertEquals(tag, initialBounds.getValue(tag), compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInWindow)
+                assertEquals(tag, initialBounds.getValue(tag), boundsOf(tag))
             }
         }
         compose.onNodeWithTag("preview-technical-toggle").performScrollTo().performClick()
         assertWindowAndActionsStayFixed()
-        compose.onNodeWithText("secret.example.com").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("secret.example.com", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
         assertWindowAndActionsStayFixed()
         compose.onNodeWithTag("preview-technical-toggle").performScrollTo().performClick()
-        compose.onNodeWithTag("preview-technical-content").assertDoesNotExist()
+        compose.onNodeWithTag("preview-technical-content", useUnmergedTree = true).assertDoesNotExist()
         assertWindowAndActionsStayFixed()
     }
 
@@ -396,7 +397,7 @@ class PluginMarketUiTest {
         val preview = PluginInstallPreview(manifest(), checksumVerified = false, source = PluginInstallSource.Local)
         show(PluginMarketUiState(installPreview = preview, packageSizeBytes = 1024L))
         compose.onNodeWithTag("preview-technical-content").assertDoesNotExist()
-        compose.onNodeWithTag("preview-block-reason").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("preview-block-reason", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("preview-confirm").assertIsNotEnabled()
     }
 
@@ -423,7 +424,7 @@ class PluginMarketUiTest {
         compose.onNodeWithText(context.getString(R.string.plugin_catalog_details)).performClick()
         compose.onNodeWithTag("install:${repo.fullName}").performClick()
         compose.onNodeWithTag("market-download").assertExists()
-        compose.onNodeWithTag("download-percent").assertTextContains("20%")
+        compose.onNodeWithTag("download-percent", useUnmergedTree = true).assertTextContains("20%")
         compose.onNodeWithText(context.getString(R.string.extension_download_title)).assertExists()
         compose.onNodeWithTag("download-cancel").performClick()
         compose.runOnIdle { assertEquals(1, cancelled) }
@@ -445,7 +446,7 @@ class PluginMarketUiTest {
         compose.onNodeWithTag("market-download").assertDoesNotExist()
         compose.runOnIdle { state.value = state.value.copy(downloadProgress = PluginDownloadProgress(threshold, null)) }
         compose.onNodeWithTag("market-download").assertExists()
-        compose.onNodeWithTag("download-percent").assertDoesNotExist()
+        compose.onNodeWithTag("download-percent", useUnmergedTree = true).assertDoesNotExist()
         compose.runOnIdle { state.value = state.value.copy(downloadProgress = PluginDownloadProgress(1, threshold)) }
         compose.onNodeWithTag("market-download").assertExists()
     }
