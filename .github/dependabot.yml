@@ -6,12 +6,6 @@ updates:
       interval: weekly
     target-branch: pre
     open-pull-requests-limit: 5
-  - package-ecosystem: npm
-    directory: /promo-video
-    schedule:
-      interval: weekly
-    target-branch: pre
-    open-pull-requests-limit: 5
   - package-ecosystem: github-actions
     directory: /
     schedule:
