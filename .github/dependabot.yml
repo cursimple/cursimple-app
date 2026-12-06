@@ -6,12 +6,9 @@ updates:
       interval: weekly
     target-branch: pre
     open-pull-requests-limit: 5
-  - package-ecosystem: npm
-    directory: /promo-video
-    schedule:
-      interval: weekly
-    target-branch: pre
-    open-pull-requests-limit: 5
+    ignore:
+      # The vendor SDK is pinned and Dependabot cannot reach its Maven host.
+      - dependency-name: vivo:intentionkit-donate-external
   - package-ecosystem: github-actions
     directory: /
     schedule:
