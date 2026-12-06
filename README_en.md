@@ -1,238 +1,138 @@
 <div align="center">
 
-<img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png" width="104" alt="CurSimple">
+<img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png" width="96" alt="CurSimple">
 
-# CurSimple · 课简
+# CurSimple
 
-**Timetables, notes, reminders and independent components for your whole semester.**
+**Timetables, events, course notes, and reminders**
 
-An open-source, free Android timetable app without ads. Import courses with school plugins, connect learning platforms and notification services with components, and manage courses, events and tasks on your phone and home screen.
+CurSimple is a free, ad-free, open-source Android app. Import your school timetable, fit classes, exams, and personal events into one schedule, and keep notes and upcoming lessons on your home screen.
 
-[![CI](https://github.com/cursimple/cursimple-app/actions/workflows/android-ci.yml/badge.svg)](https://github.com/cursimple/cursimple-app/actions/workflows/android-ci.yml)
-[![Latest stable 1.0.0](https://img.shields.io/badge/Latest%20stable-1.0.0-2e8b57)](https://github.com/cursimple/cursimple-app/releases/tag/v1.0.0)
-[![Downloads](https://img.shields.io/github/downloads/cursimple/cursimple-app/total)](https://github.com/cursimple/cursimple-app/releases)
-[![License](https://img.shields.io/github/license/cursimple/cursimple-app)](LICENSE)
-[![Android](https://img.shields.io/badge/Android-7.0%2B-3DDC84?logo=android&logoColor=white)](https://developer.android.com)
+[![CI](https://github.com/cursimple/cursimple-app/actions/workflows/android-ci.yml/badge.svg)](https://github.com/cursimple/cursimple-app/actions/workflows/android-ci.yml) [![Stable](https://img.shields.io/badge/stable-v1.0.1-2e8b57)](https://github.com/cursimple/cursimple-app/releases/tag/v1.0.1) [![License](https://img.shields.io/github/license/cursimple/cursimple-app)](LICENSE)
 
-[Website](https://cursimple.github.io/) · [Download](https://github.com/cursimple/cursimple-app/releases) · [Plugin catalog](https://cursimple.github.io/cursimple-plugins/) · [Component catalog](https://cursimple.github.io/cursimple-components/) · [简体中文](README.md)
+[Website](https://cursimple.github.io/?lang=en) · [Downloads](https://github.com/cursimple/cursimple-app/releases/tag/v1.0.1) · [School plugins](https://cursimple.github.io/cursimple-plugins/) · [Components](https://cursimple.github.io/cursimple-components/)
+
+[简体中文](README.md) · [繁體中文](README_zh-TW.md) · [English](README_en.md)
 
 </div>
 
-The current public package is **stable v1.0.0**.
+## Download and install
 
-## How CurSimple fits together
+The current public stable release is **v1.0.1** and requires Android 7.0 or later. Most phones use `CurSimple-arm64-v8a.apk`. If you are unsure, choose `CurSimple-universal.apk`. The release also includes `armeabi-v7a`, `x86`, and `x86_64` builds. Newer APKs with the same package name and signing certificate generally install over the existing app. Export a backup before changing signing sources or downgrading.
 
-| Part | Purpose | Links |
-|---|---|---|
-| CurSimple app | Timetables, course notes, events, reminders, backups and home screen widgets | [Download the app](https://github.com/cursimple/cursimple-app/releases) |
-| School import plugins | Sign in to a school's academic system and import courses; each school adapter updates independently | [Plugin catalog](https://cursimple.github.io/cursimple-plugins/) · [Registry](https://github.com/cursimple/cursimple-plugins) |
-| Extension components | Sync learning tasks and announcements, connect notification services, and provide their own pages and declared widgets | [Component catalog](https://cursimple.github.io/cursimple-components/) · [Registry](https://github.com/cursimple/cursimple-components) |
+## Getting started
 
-Home screen widgets display courses, notes or component content. Components are installed and enabled as needed; components that declare widgets expose their own entries, which disappear when disabled or removed.
-
-## Download and get started
-
-Choose v1.0.0 from [Releases](https://github.com/cursimple/cursimple-app/releases) or use the [website download section](https://cursimple.github.io/#download). Stable updates use the stable feed.
-
-| APK | Device |
-|---|---|
-| `CurSimple-arm64-v8a.apk` | Common 64-bit ARM phones |
-| `CurSimple-armeabi-v7a.apk` | Older 32-bit ARM devices |
-| `CurSimple-x86_64.apk` / `CurSimple-x86.apk` | Matching Intel devices or emulators |
-| `CurSimple-universal.apk` | Universal package when unsure |
-
-1. Set your semester and starting date.
-2. Install a school plugin from the Plugins market, sign in and sync. Manual entry, timetable codes, QR scanning and AI screenshot import are also available.
-3. Keep course notes and tasks in Notes, and add personal events to the timetable.
-4. Configure class notices and alarms, then check notification, exact-alarm and background permissions.
-5. Install any components you need, sign in or bind notification recipients, and add widgets to your home screen.
+1. Set the term start date and class periods, then check the teaching week.
+2. Open “Import from your university,” find your school, and follow the plugin’s sign-in and sync steps. If there is no school plugin, try generic portal import, a share code, manual entry, or AI image recognition.
+3. Review notification and exact alarm permissions in Settings. Home-screen widgets, notification presentation, and background refresh depend on device and launcher settings.
 
 ## Features
 
-### Timetables and events
-
-- **Academic-system import**: search the included school list and prefer an installed plugin. Schools without a plugin use General import, and plugin schools can fall back to it. If a school is not listed, enter its own externally reachable academic-system URL, sign in and tap “Upload timetable”.
-- **Import safety**: parse failures explain what could not be read. A course missing its title, weeks or periods is not saved, so a partial timetable cannot overwrite your data.
-
-- **Week and day views:** merged multi-period courses, odd/even/custom weeks, exams, cancellations and rescheduling.
-- **Today overview:** current and next class, countdowns, a full-day timeline and conflict details.
-- **Real-time events:** meetings, clubs and personal events use actual start/end times and appear beside overlapping classes or in folded groups.
-- **Course editing:** long-press to reschedule or add another course at the same day and period; teachers and rooms can vary by week.
-- **Appearance and zoom:** customize text, colours, cards, grids and background images, with pinch zoom and panning.
-- **Semesters:** independent timetables, daily schedules and week counts; holiday, make-up day and temporary overrides.
-
-### Course notes and memos
-
-| Capability | What it does |
+| Feature | What you can do |
 |---|---|
-| Course notebooks | Course-specific and general notes; search titles, full text, course information and completed notes |
-| Tasks | Checklists, priorities, pins, deadlines and completion; filter due-today and overdue items |
-| Read safely | Saved notes open read-only; enter edit mode explicitly and confirm changes or discarded drafts |
-| Images | Insert local images, open thumbnails for zoom and panning; images are copied into app storage |
-| Tools | Checklists, bullets, numbers, headings, bold, italic, quotes, strike, inline code, links and dividers; a scrolling toolbar with undo/redo in the upper right |
-| Typing | Enter makes a normal line break; use list tools to continue numbering. Inline formatting renders away from the active caret |
-| Share/import | All notes or a single note as a CurSimple file, code, QR, long image, Word, Markdown or plain text; paste, scan, read a QR image or select a file, then preview and confirm |
-| Course matching | Imported notes map to course names, preserve text and metadata, and keep local edits on repeated imports |
+| Timetable and events | Switch between week and day views. Schedule odd, even, or custom weeks, consecutive periods, exams, and moved classes. Events use exact start and end times, with event counts beside the date. |
+| Term and course management | Keep a timetable and period settings per term. Reuse course titles, instructors, and rooms, or set instructor and room overrides for individual weeks. |
+| Notes | Organize notes by course or keep standalone notes. Add images, checklists, priorities, pins, and full-text search. Share one or more notes as a CurSimple file, QR code, text code, image, Word document, Markdown, or plain text. |
+| Reminders and alarms | Manage class notifications, per-class reminders, manual alarms, and period rules separately. Choose lead time, ringtone, vibration, and holiday exceptions. Verify exported alarms in your system Clock app. |
+| Home-screen widgets | See the daily agenda, next class, alarms, or a weekly and monthly calendar. Check off note tasks from the home screen and add widgets provided by enabled components. |
+| Backup and sharing | Export local ZIP backups, use WebDAV, share a timetable by QR code, or export `.ics`. Preview changes before restoring. Standard backups exclude account passwords and tokens. AI recognition requires your own service settings. |
+| Appearance and language | Pinch to zoom and customize colors, cards, grid lines, and backgrounds. Choose Simplified Chinese, Traditional Chinese, or English, and set the app’s time zone. |
 
-Images travel with CurSimple notes files and backups and appear in Word/image exports. Markdown with images exports as a ZIP. Choose a notes file for larger image notes: share codes and one QR have capacity limits.
+### Academic imports and backups
 
-### Reminders and alarms
+- Generic import accepts your school’s academic system URL. After signing in, open the current semester’s timetable and tap **Upload timetable**. If parsing fails, the app reports the missing information and keeps your existing timetable available.
+- Share a timetable as an image, QR code, or `.ics` file, or add it to your phone’s calendar. Use a CurSimple note file for longer notes with images. Markdown exports that include images come as ZIP files.
+- Choose which data categories to include in a local backup. Review the additions, edits, and removals before restoring to your device.
 
-Manage class notices, manual alarms, automatic period rules and single-course reminders separately. Configure lead time, ringtones, vibration, repeat count, holiday exceptions and pre-alarm notices, or send eligible alarms to the system Clock.
+## What’s new in 1.0.1
 
-System notifications are the default. Overlay, live status bar and lock-screen presentation depend on device capabilities and permissions. Background checks can re-register cleared plans, subject to system limits. Clock exports are creation requests: verify them in Clock, and adjust exported alarms separately after schedule changes.
+[Read the full release notes and see the screenshots](docs/release-notes/v1.0.1.en.md).
 
-Date pickers support month swipes, arrows and date taps.
-
-### Home screen widgets
-
-| Widget | Content and actions |
-|---|---|
-| Today's timetable / Next class | Class times, rooms, current and next courses |
-| Reminders | Upcoming course alarms |
-| Course calendar | Week/month views with courses, exams, events and holiday/workday markers; tap dates to open the timetable |
-| Note tasks | Tick tasks on the desktop, edit/add through the mini editor and choose a course; priority, notebook colour and pins are shown |
-| Component widgets | Independent components declare their UI and content; add after installation/enabling and tap to open the source component |
-
-Widgets refresh through system scheduling, background jobs and period boundaries. Timing depends on launcher and background restrictions. Native HarmonyOS service widgets remain in integration testing; Huawei launchers supporting Android widgets expose them under Widgets at the bottom of Service widgets.
-
-### Import, sharing and backups
-
-- **Local backup**: Settings has a standalone Local backup page for exporting and importing ZIP files. You can export everything or selected categories, including timetables, courses, events, notes, memos, note images, terms, reminders, widgets and plugin records.
-- **Safe restore**: the preview shows only added, modified and removed data. Confirmation is required before overwriting matching data, and categories absent from a partial backup stay on the device. Passwords, tokens and notification credentials are excluded.
-
-- Timetable QR/code sharing, image export, system calendar writes and `.ics`; save QR images and preview images before sending.
-- AI screenshot/camera import with your own recognition API configuration.
-- Local and WebDAV backups include courses, events, notes and note images. Passwords, tokens and notification credentials are excluded from ordinary backup migration.
-- Simplified Chinese, Traditional Chinese and English, including localized announcements; independently configurable app timezone.
-- Settings search, customizable favourites and timetable appearance.
-
-## Extension components
-
-Components own their home pages, settings, sign-in and data fetching. Install/update them in the Components market, search names, features, aliases or sources, and inspect repository and compatibility details before installing.
-
-| Component | Purpose | Links |
-|---|---|---|
-| YuKeTang notices | Assignments, exams, courseware tasks and course announcements; new-item/deadline reminders, calendars, timetable events and declared widgets. Complete learning/submission in YuKeTang | [Repository](https://github.com/cursimple/YuKeTang_notice_plugin) · [Releases](https://github.com/cursimple/YuKeTang_notice_plugin/releases) |
-| Multi-platform notifications | Send class notices, note deadlines and component messages to WeChat, QQ, Feishu, WeCom, DingTalk, email, ServerChan, PushPlus, WxPusher, PushDeer, Bark and other services; configure each target and inspect receipts | [Repository](https://github.com/cursimple/cursimple-notify-component) · [Releases](https://github.com/cursimple/cursimple-notify-component/releases) |
-
-[Browse components](https://cursimple.github.io/cursimple-components/) · [Component registry](https://github.com/cursimple/cursimple-components) · [Contribute a component](https://github.com/cursimple/cursimple-components#contribute)
-
-**Installation:** use the market or download a component ZIP from its Release and choose Import ZIP. Sign in or bind recipients, then enable the desired sync/notifications. Platform authorization can expire; test a newly bound target and verify its real result. Features and minimum host versions depend on each component's manifest.
-
-## School plugins and market sources
-
-School plugins sign in to academic systems and import courses. The default registry currently lists the [Yangtze University plugin](https://github.com/cursimple/YangtzU_course_plugin), which fetches full teaching weeks, teachers, rooms and periods.
-
-[Browse school plugins](https://cursimple.github.io/cursimple-plugins/) · [Plugin registry](https://github.com/cursimple/cursimple-plugins) · [Plugin releases](https://github.com/cursimple/YangtzU_course_plugin/releases)
-
-Plugins and components have separate source lists, defaulting to `cursimple/cursimple-plugins` and `cursimple/cursimple-components`. Add other registries or individual Release repositories in settings; an unavailable source does not block the others.
-
-Public sources work directly. Private repositories use a token with read permission to the target repository, encrypted on the device; signing out or switching GitHub accounts clears account-specific market caches. School and learning-platform accounts belong to their respective plugins/components.
+- Pick several dates and set periods separately for each date. Copy a class or exam to new dates with its details.
+- Set several reminder dates on one note or repeat daily, weekly, or monthly. Preview Word and PDF files and play common MP3 and MP4 files. Inspect Excel and PowerPoint filenames, formats, and sizes before opening them in another app.
+- The daily widget defaults to 4×2 and the mini timetable to 4×5. Set a GIF timetable background and choose the widget background separately. Updates show a dot by default, with optional pop-ups in About.
 
 ## Screenshots
 
-<div align="center">
+These Android emulator screenshots use sample classes and notes. Each README shows the app in its own language.
 
-| Week view | Day view | Notes |
+| Weekly timetable | Daily timetable | Pinch to zoom |
 |:--:|:--:|:--:|
-| <img src="docs/screenshots/week.png" width="230"> | <img src="docs/screenshots/day.png" width="230"> | <img src="docs/screenshots/memo.png" width="230"> |
-| Every period on one screen, with your own events placed at their real times | Swipe between days; events sit between classes | One notebook per course: checklists, priorities and due dates |
+| <img src="docs/screenshots/en/week.webp" alt="Weekly timetable" width="234"> | <img src="docs/screenshots/en/day.webp" alt="Daily timetable" width="234"> | <img src="docs/screenshots/en/zoom.webp" alt="Pinch to zoom" width="234"> |
 
-| Pinch to zoom | Class notice | Settings |
+| Notes | Checklist and attachment | Event management |
 |:--:|:--:|:--:|
-| <img src="docs/screenshots/zoom.png" width="230"> | <img src="docs/screenshots/notice.png" width="230"> | <img src="docs/screenshots/settings.png" width="230"> |
-| Zoom up to 300% and pan freely; headers stay pinned | Course, time and room just before class, with a status bar chip | Search jumps straight to a setting; pick your own quick settings |
+| <img src="docs/screenshots/en/memo.webp" alt="Notes" width="234"> | <img src="docs/screenshots/en/memo-detail.webp" alt="Checklist and attachment" width="234"> | <img src="docs/screenshots/en/library.webp" alt="Event management" width="234"> |
 
-| Reminder settings | Manage list | Plugin marketplace |
+| Daily agenda widget | Mini timetable widget | Reminders and alarms |
 |:--:|:--:|:--:|
-| <img src="docs/screenshots/reminder.png" width="230"> | <img src="docs/screenshots/library.png" width="230"> | <img src="docs/release-notes/images/v0.7.5/plugin-market.png" width="230" alt="Plugin marketplace"> |
-| Class notices and alarms managed separately, with a per-device setup guide | Courses and events in one searchable list | Search plugins and components; see sources, versions and installation status |
+| <img src="docs/screenshots/en/widget-today.webp" alt="Daily agenda widget" width="234"> | <img src="docs/screenshots/en/widget-calendar.webp" alt="Mini timetable widget" width="234"> | <img src="docs/screenshots/en/reminder.webp" alt="Reminders and alarms" width="234"> |
 
-| Today's overview | Full-text note search | Alarm screen |
+| Plugin market | Settings | Timetable colors |
 |:--:|:--:|:--:|
-| <img src="docs/release-notes/images/v0.7.5/agenda.png" width="230" alt="Today's course timeline"> | <img src="docs/release-notes/images/v0.7.5/memo-search.png" width="230" alt="Full-text note search"> | <img src="docs/release-notes/images/v0.7.5/alarm-ringing.png" width="230" alt="Alarm screen"> |
-| Current and next class, countdowns, a full-day timeline and conflict details | Search titles, full text and courses across notebooks, including completed notes | Large clock, date and theme colours; slide to dismiss or tap to snooze |
+| <img src="docs/screenshots/en/market.webp" alt="Plugin market" width="234"> | <img src="docs/screenshots/en/settings.webp" alt="Settings" width="234"> | <img src="docs/screenshots/en/color-picker.webp" alt="Timetable colors" width="234"> |
 
-| Course calendar widget | Pending tasks widget | Export to system Clock |
-|:--:|:--:|:--:|
-| <img src="docs/release-notes/images/v0.7.5/calendar-widget.png" width="230" alt="Course calendar widget"> | <img src="docs/release-notes/images/v0.7.5/pending-widget.png" width="230" alt="Pending tasks widget"> | <img src="docs/release-notes/images/v0.7.5/system-clock.png" width="230" alt="System Clock export confirmation"> |
-| Switch between a week timetable and month calendar; tap a date to open it | Unfinished items and due status from enabled components | Send tomorrow's alarms manually and verify them in Clock |
+## School plugins and components
 
-</div>
+School plugins import timetables, and independent components extend the app. Install from the in-app market or import a ZIP from the package’s Releases page. Check the package for its minimum version and supported features.
 
-Screenshots use fictional demo data and show the main CurSimple screens.
-
-## Build from source
-
-Use **JDK 17** and an Android SDK containing `platforms;android-36`:
-
-```bash
-./gradlew assembleDebug       # com.x500x.cursimple.ci; coexists with the normal app
-./gradlew assembleRelease     # ABI-specific and universal APKs; signing required
-./gradlew testDebugUnitTest lintDebug
-```
-
-Maintain the version in `gradle.properties`:
-
-```properties
-app.versionCode=46
-app.versionName=1.0.0
-app.releaseChannel=stable
-```
-
-See [keystore.example.properties](keystore.example.properties) and [development notes](README_dev.md) for release signing. The current source supports component host **API 11**, with compatibility checks before installation.
-
-| Module | Responsibility |
+| Package | What it does |
 |---|---|
-| `app` | Entry points, assembly, settings, updates, notices and generic component hosting |
-| `core-kernel` | Shared models and protocols |
-| `core-plugin` | Manifests, installation, web sessions and registry APIs |
-| `core-data` | Repositories, preferences, note images and sharing |
-| `core-reminder` | Rules, planning and delivery |
-| `feature-schedule` | Timetable, events, notes and editors |
-| `feature-plugin` | Markets, component pages and shared UI |
-| `feature-widget` | Home screen presentation, actions and refresh |
+| [Yangtze University academic portal](https://github.com/cursimple/YangtzU_course_plugin) | Imports the academic timetable and provides grade, student record, curriculum, and credit queries. |
+| [Rain Classroom notifications](https://github.com/cursimple/YuKeTang_notice_plugin) | Syncs assignments, exams, announcements, and courseware tasks. Provides reminders, a calendar, and home-screen widgets. |
+| [Multi-platform notifications](https://github.com/cursimple/cursimple-notify-component) | Routes selected reminders to configured recipients on channels such as WeChat, QQ, Feishu, WeCom, DingTalk, and email. |
 
-Use the [plugin/component development guide](docs/plugin-system.md) for adapters and components. Components own their business logic, pages and platform protocols; the host supplies generic theme, notifications, storage and timetable capabilities.
+Plugins and components maintain separate market sources. You can add a registry or an individual repository. Private GitHub repositories use a token with the required read access, stored on your device. Use a component’s home page to sign in or link notification channels after installation.
 
 ## Troubleshooting
 
 <details>
 <summary>Missing notifications or alarms</summary>
 
-Check notification permissions, channel importance, exact alarms, background access, Do Not Disturb, battery limits and device settings. Force-stopping clears scheduled plans; reopen the app. Verify exported alarms separately in Clock.
+In Settings → Permissions, check notifications, notification channels, and exact alarms. Review battery restrictions, background permissions, and Do Not Disturb. Reopen the app after force-stopping it.
 
 </details>
 
 <details>
-<summary>A component is missing or will not install</summary>
+<summary>Adding widgets on HarmonyOS</summary>
 
-Check source settings, connectivity and the repository's Release ZIP/download manifest. Private sources require the correct read permissions. Check host/component compatibility if installation is rejected.
-
-</details>
-
-<details>
-<summary>Notes are too large for a code or QR</summary>
-
-Choose a CurSimple notes file for image notes or larger collections. The recipient selects the file from Import notes, previews it and confirms; notes map to course names and do not overwrite existing content.
+On devices that support Android widgets, pinch the home screen and open Cards → All cards. Look for CurSimple under Plugins or Widgets at the bottom. Native HarmonyOS NEXT requires a compatible native app.
 
 </details>
 
 <details>
-<summary>A home screen widget is not refreshing</summary>
+<summary>School import fails or misses classes</summary>
 
-Check whether its component is installed, enabled and declares widgets, as well as background permissions. Remove and re-add if needed. On Huawei launchers, check the Android Widgets entry under Service widgets.
+Confirm that you are signed in and on the timetable page for the correct term. Check that the portal lists course names, weeks, and periods. Try the dedicated plugin or generic import. Include the school, term, app version, and sanitized information when reporting a problem.
 
 </details>
 
-## Feedback and contributing
+<details>
+<summary>A note does not fit in a QR code</summary>
 
-- [Bugs and suggestions](https://github.com/cursimple/cursimple-app/issues)
+For notes with images, attachments, or large amounts of text, share a CurSimple note file. The recipient can review the import before confirming.
+
+</details>
+
+## Build from source
+
+Use JDK 17 and the Android SDK with `platforms;android-36`.
+
+```bash
+./gradlew :app:assembleDebug
+./gradlew :app:assembleRelease
+./gradlew testDebugUnitTest lintDebug
+```
+
+See the [developer notes](README_dev.md) for signing and release steps. Version settings live in `gradle.properties`. See the [plugin guide](docs/plugin-system.md) to write a school plugin or component.
+
+## Feedback and contributions
+
+- [Report an issue](https://github.com/cursimple/cursimple-app/issues)
 - [Discussions](https://github.com/cursimple/cursimple-app/discussions)
-- [School plugins](https://github.com/cursimple/cursimple-plugins)
-- [Extension components](https://github.com/cursimple/cursimple-components#contribute)
+- [Contribute a school plugin](https://github.com/cursimple/cursimple-plugins)
+- [Contribute a component](https://github.com/cursimple/cursimple-components#contribute)
 
 ## License
 
-[MIT License](LICENSE) · Copyright © 2026 CurSimple contributors
+[MIT License](LICENSE) · Copyright © 2026 CurSimple
