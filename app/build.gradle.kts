@@ -1,11 +1,8 @@
 import org.gradle.api.GradleException
-import org.jetbrains.kotlin.gradle.dsl.JvmTarget
-import org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile
 import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
 }
@@ -77,7 +74,7 @@ require(appReleaseChannel in setOf("beta", "stable")) { "app.releaseChannel å¿…é
 
 android {
     namespace = "com.x500x.cursimple"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.x500x.cursimple"
@@ -176,9 +173,8 @@ gradle.taskGraph.whenReady {
     }
 }
 
-tasks.withType<KotlinJvmCompile>().configureEach {
+kotlin {
     compilerOptions {
-        jvmTarget.set(JvmTarget.JVM_17)
         freeCompilerArgs.add("-Xannotation-default-target=param-property")
     }
 }

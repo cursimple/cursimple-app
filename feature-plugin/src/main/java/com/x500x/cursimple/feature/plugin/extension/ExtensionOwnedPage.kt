@@ -45,6 +45,7 @@ import com.x500x.cursimple.core.plugin.storage.PluginFileStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -256,7 +257,7 @@ internal fun ExtensionOwnedDocument(
                         "qr.encode" -> {
                             val text = (payload["text"] as? JsonPrimitive)?.contentOrNull.orEmpty()
                             require(text.isNotBlank() && text.length <= 4096) { "二维码内容无效" }
-                            JsonPrimitive(componentQrImage(text))
+                            withContext(Dispatchers.Default) { JsonPrimitive(componentQrImage(text)) }
                         }
                         "media.open" -> {
                             val url = (payload["url"] as? JsonPrimitive)?.contentOrNull.orEmpty()
