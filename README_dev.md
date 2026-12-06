@@ -6,7 +6,7 @@
 
 ## 构建与验证
 
-使用 JDK 17、Android SDK platform 36。通过 `local.properties` 或 `ANDROID_HOME` 配置 SDK。
+使用 JDK 17 和 Android SDK Platform 37.0（`platforms;android-37.0`）。通过 `local.properties` 或 `ANDROID_HOME` 配置 SDK。
 
 ```sh
 ./gradlew :app:assembleDebug

@@ -1,12 +1,7 @@
-// Kotlin 2.4 security fixes require R8 >= 9.1.29; keep the existing AGP DSL.
-// https://developer.android.com/build/kotlin-support
 buildscript {
     repositories {
         google()
         mavenCentral()
-    }
-    dependencies {
-        classpath("com.android.tools:r8:9.1.57")
     }
     // AGP's build-only transitives also process untrusted archives, XML and network data.
     // Keep compatible patch releases until AGP itself supplies these security fixes.
@@ -32,7 +27,6 @@ buildscript {
 plugins {
     alias(libs.plugins.android.application) apply false
     alias(libs.plugins.android.library) apply false
-    alias(libs.plugins.kotlin.android) apply false
     alias(libs.plugins.kotlin.compose) apply false
     alias(libs.plugins.kotlin.serialization) apply false
 }
