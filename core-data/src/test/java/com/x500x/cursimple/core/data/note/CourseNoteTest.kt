@@ -267,4 +267,43 @@ class CourseNoteTest {
         assertTrue(resolveCourseNotes(listOf(math), emptyList()).byCourseId.isEmpty())
         assertEquals(notes, reconcileCourseNotes(emptyList(), notes))
     }
+
+    @Test
+    fun `session notes stay isolated to their own dates and survive resync`() {
+        val math = course("plugin-1", "高等数学")
+        val courses = listOf(math)
+
+        val first = upsertCourseNote(courses, emptyList(), math, "带实验报告", updatedAt = 10L, sessionDate = "2026-10-13")
+        val bothSessions = upsertCourseNote(courses, first, math, "随堂小测", updatedAt = 20L, sessionDate = "2026-10-20")
+        val withWholeCourse = upsertCourseNote(courses, bothSessions, math, "记得带计算器", updatedAt = 30L, sessionDate = null)
+
+        val resolved = resolveCourseNotes(courses, withWholeCourse)
+        assertEquals("带实验报告", resolved.sessionTextOf("plugin-1", "2026-10-13"))
+        assertEquals("随堂小测", resolved.sessionTextOf("plugin-1", "2026-10-20"))
+        assertEquals("", resolved.sessionTextOf("plugin-1", "2026-10-27"))
+        assertEquals("记得带计算器", resolved.textOf("plugin-1"))
+        assertEquals(3, resolved.noteCountOf("plugin-1"))
+        assertTrue(resolved.hasNoteOn("plugin-1", "2026-10-13"))
+
+        // Clearing one session keeps the other session and the course-wide note intact.
+        val afterClear = upsertCourseNote(courses, withWholeCourse, math, "", updatedAt = 40L, sessionDate = "2026-10-13")
+        val afterIndex = resolveCourseNotes(courses, afterClear)
+        assertEquals("", afterIndex.sessionTextOf("plugin-1", "2026-10-13"))
+        assertEquals("随堂小测", afterIndex.sessionTextOf("plugin-1", "2026-10-20"))
+        assertEquals("记得带计算器", afterIndex.textOf("plugin-1"))
+
+        // Session-only notes only light up their specific date, not other dates.
+        val sessionOnly = upsertCourseNote(courses, emptyList(), math, "仅这节交作业", updatedAt = 50L, sessionDate = "2026-10-13")
+        val sessionOnlyIndex = resolveCourseNotes(courses, sessionOnly)
+        assertTrue(sessionOnlyIndex.hasNoteOn("plugin-1", "2026-10-13"))
+        assertFalse(sessionOnlyIndex.hasNoteOn("plugin-1", "2026-10-20"))
+        assertTrue(sessionOnlyIndex.hasNote("plugin-1"))
+
+        // Re-sync with new course ID preserves the session note via anchor signature.
+        val resynced = math.copy(id = "plugin-new")
+        val reboundIndex = resolveCourseNotes(listOf(resynced), sessionOnly)
+        assertEquals("仅这节交作业", reboundIndex.sessionTextOf("plugin-new", "2026-10-13"))
+        assertTrue(reboundIndex.hasNoteOn("plugin-new", "2026-10-13"))
+        assertFalse(reboundIndex.hasNoteOn("plugin-new", "2026-10-20"))
+    }
 }

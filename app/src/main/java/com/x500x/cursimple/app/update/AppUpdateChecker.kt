@@ -121,7 +121,9 @@ class AppUpdateChecker(
                 JSONObject(releaseResponse.body)
             }
             val tagName = release.optString("tag_name")
-            if (isTestReleaseTag(tagName)) return@runCatching AppUpdateCheckResult.NoRelease
+            if (release.optBoolean("draft") ||
+                !isUpdateReleaseEligible(tagName, release.optBoolean("prerelease", isPrereleaseBuild(tagName)), includePrerelease)
+            ) return@runCatching AppUpdateCheckResult.NoRelease
             val htmlUrl = release.optString("html_url")
             val releaseBody = release.optString("body")
             val assets = release.optJSONArray("assets")
@@ -161,6 +163,7 @@ class AppUpdateChecker(
             val remoteVersionCode = manifest.optInt("versionCode", -1)
             val remoteVersionName = manifest.optString("versionName")
             val manifestTag = manifest.optString("tagName", tagName)
+            if (!isManifestEligible(manifest, manifestTag, includePrerelease)) return AppUpdateCheckResult.NoRelease
             val releaseNotes = parseReleaseNotes(manifest, releaseBody)
             // An unreadable version cannot establish that the app is current.
             updateManifestVersionProblem(remoteVersionCode, remoteVersionName)?.let {
@@ -222,7 +225,7 @@ class AppUpdateChecker(
         val results = Channel<UpdateFeed>(Channel.UNLIMITED)
         val requests = candidates.map { candidate ->
             detachedScope.launch {
-                results.trySend(runCatching { requestFeed(candidate) }.getOrNull() ?: UpdateFeed.Miss)
+                results.trySend(runCatching { requestFeed(candidate, includePrerelease) }.getOrNull() ?: UpdateFeed.Miss)
             }
         }
         val found = mutableListOf<UpdateFeed>()
@@ -253,7 +256,7 @@ class AppUpdateChecker(
             ?: found.firstOrNull { it == UpdateFeed.NoRelease }
     }
 
-    private fun requestFeed(candidate: DownloadCandidate): UpdateFeed? {
+    private fun requestFeed(candidate: DownloadCandidate, includePrerelease: Boolean): UpdateFeed? {
         val connection = (URL(candidate.url).openConnection() as HttpURLConnection).apply {
             connectTimeout = FEED_CONNECT_TIMEOUT_MILLIS
             readTimeout = FEED_READ_TIMEOUT_MILLIS
@@ -269,11 +272,15 @@ class AppUpdateChecker(
             if (json.optBoolean("noRelease", false)) return@use UpdateFeed.NoRelease
             json.takeIf {
                 it.optInt("versionCode", -1) > 0 &&
-                    it.optString("tagName").isNotBlank() &&
-                    !isTestReleaseTag(it.optString("tagName")) &&
+                    isManifestEligible(it, it.optString("tagName"), includePrerelease) &&
                     hasOnlyOwnReleaseAssets(it)
             }?.let(UpdateFeed::Manifest)
         }
+    }
+
+    private fun isManifestEligible(manifest: JSONObject, tagName: String, includePrerelease: Boolean): Boolean {
+        val legacyPrerelease = isPrereleaseBuild(tagName) || isPrereleaseBuild(manifest.optString("versionName"))
+        return isUpdateReleaseEligible(tagName, manifest.optBoolean("prerelease", legacyPrerelease), includePrerelease)
     }
 
     /** Reject feed assets outside this repository's Releases before presenting an update. */

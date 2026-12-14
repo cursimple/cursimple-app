@@ -156,8 +156,11 @@ class UpdateBadgeUiQaTest {
         compose.onNodeWithContentDescription(text(R.string.main_open_drawer)).performClick()
         compose.onNodeWithText(text(R.string.screen_about)).performClick()
         val popupSwitch = compose.onNodeWithText(text(R.string.update_popup_title))
+        val updateSettings = compose.onNodeWithText(text(R.string.about_update_preferences_title))
+        updateSettings.performScrollTo().performClick()
         popupSwitch.performScrollTo().assertIsOff()
         capture("update-about-switch.png")
+        androidx.test.espresso.Espresso.pressBack()
 
         val check = compose.onNodeWithText(activity.getString(R.string.update_status_available_tap, offer.versionName))
         val title = compose.onNodeWithText(activity.getString(R.string.update_dialog_title, offer.versionName))
@@ -170,8 +173,11 @@ class UpdateBadgeUiQaTest {
         title.assertIsDisplayed()
         compose.onNodeWithText(text(R.string.update_dialog_later)).performClick()
 
+        updateSettings.performScrollTo().performClick()
         popupSwitch.performScrollTo().performClick()
         popupSwitch.assertIsOn()
+        androidx.test.espresso.Espresso.pressBack()
+        updateSettings.assertIsDisplayed()
         androidx.test.espresso.Espresso.pressBack()
         title.assertIsDisplayed()
         compose.onNodeWithText(text(R.string.update_dialog_later)).performClick()

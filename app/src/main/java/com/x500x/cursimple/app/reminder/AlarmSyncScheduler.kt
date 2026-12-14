@@ -7,8 +7,8 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.x500x.cursimple.core.kernel.time.BeijingTime
 import java.time.Duration
-import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.ZonedDateTime
 import java.util.concurrent.TimeUnit
 
 /**
@@ -47,20 +47,16 @@ object AlarmSyncScheduler {
             .setRequiresBatteryNotLow(true)
             .build()
 
-        val now = BeijingTime.nowDateTime()
-        val targetTime = if (now.toLocalTime().isBefore(DAILY_GUARD_TIME)) {
-            LocalDateTime.of(now.toLocalDate(), DAILY_GUARD_TIME)
-        } else {
-            LocalDateTime.of(now.toLocalDate().plusDays(1), DAILY_GUARD_TIME)
-        }
-        val initialDelayMinutes = Duration.between(now, targetTime).toMinutes()
+        val now = ZonedDateTime.now(BeijingTime.zone)
+        val today = now.toLocalDate().atTime(DAILY_GUARD_TIME).atZone(now.zone)
+        val targetTime = if (today.isAfter(now)) today else now.toLocalDate().plusDays(1).atTime(DAILY_GUARD_TIME).atZone(now.zone)
 
         val workRequest = PeriodicWorkRequestBuilder<DailyGuardWorker>(
             24, TimeUnit.HOURS,
             1, TimeUnit.HOURS,
         )
             .setConstraints(constraints)
-            .setInitialDelay(initialDelayMinutes, TimeUnit.MINUTES)
+            .setInitialDelay(Duration.between(now, targetTime).toMillis(), TimeUnit.MILLISECONDS)
             .addTag(DAILY_GUARD_WORK_NAME)
             .build()
 

@@ -2,6 +2,7 @@ package com.x500x.cursimple.core.kernel.model
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import java.time.LocalDate
 import java.time.LocalTime
 
@@ -35,9 +36,10 @@ data class ScheduleEvent(
     /** Null follows the global event-reminder preference, zero disables this event. */
     @SerialName("reminderMinutes") val reminderMinutes: Int? = null,
 ) {
-    val localDate: LocalDate? get() = runCatching { LocalDate.parse(date) }.getOrNull()
-    val startLocalTime: LocalTime? get() = parseClock(startTime)
-    val endLocalTime: LocalTime? get() = parseClock(endTime)
+    @Transient val localDate: LocalDate? = parseDate(date)
+    @Transient val startLocalTime: LocalTime? = parseClock(startTime)
+    @Transient val endLocalTime: LocalTime? = parseClock(endTime)
+    @Transient private val lastDate: LocalDate? = repeatUntil?.let(::parseDate)
 
     val startMinute: Int? get() = startLocalTime?.let { it.hour * 60 + it.minute }
     val endMinute: Int? get() = endLocalTime?.let { it.hour * 60 + it.minute }
@@ -50,7 +52,7 @@ data class ScheduleEvent(
             return localDate != null && end > start && title.isNotBlank()
         }
 
-    val pickedDates: List<LocalDate> get() = weekDates.mapNotNull { runCatching { LocalDate.parse(it) }.getOrNull() }.sorted()
+    @Transient val pickedDates: List<LocalDate> = if (weekDates.isEmpty()) emptyList() else weekDates.mapNotNull(::parseDate).sorted()
 
     val isRecurring: Boolean get() = repeatWeekly || weekDates.size > 1
 
@@ -61,12 +63,13 @@ data class ScheduleEvent(
     fun occursOn(day: LocalDate): Boolean {
         val first = localDate ?: return false
         if (!isValid) return false
-        if (weekDates.isNotEmpty()) return day in pickedDates
+        if (weekDates.isNotEmpty()) return pickedDates.binarySearch(day) >= 0
         if (!repeatWeekly) return day == first
         if (day.isBefore(first) || day.dayOfWeek != first.dayOfWeek) return false
-        val until = repeatUntil?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-        return until == null || !day.isAfter(until)
+        return lastDate == null || !day.isAfter(lastDate)
     }
+
+    private fun parseDate(raw: String): LocalDate? = runCatching { LocalDate.parse(raw) }.getOrNull()
 
     private fun parseClock(raw: String): LocalTime? = runCatching {
         val (h, m) = raw.trim().split(':').map { it.toInt() }
@@ -86,5 +89,9 @@ data class ScheduleEventSource(
     val itemId: String,
 )
 
-fun List<ScheduleEvent>.occurrencesOn(day: LocalDate): List<ScheduleEvent> =
-    filter { it.occursOn(day) }.sortedWith(compareBy({ it.startMinute }, { it.endMinute }, { it.title }))
+private val occurrenceOrder = compareBy<ScheduleEvent>({ it.startMinute }, { it.endMinute }, { it.title })
+
+fun List<ScheduleEvent>.occurrencesOn(day: LocalDate): List<ScheduleEvent> {
+    if (isEmpty()) return emptyList()
+    return filterTo(ArrayList()) { it.occursOn(day) }.apply { sortWith(occurrenceOrder) }
+}

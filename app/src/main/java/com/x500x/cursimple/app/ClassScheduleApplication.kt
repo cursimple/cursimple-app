@@ -11,13 +11,13 @@ import com.x500x.cursimple.app.holiday.HolidayEveNoticeWorker
 import com.x500x.cursimple.app.holiday.HolidaySyncOutcome
 import com.x500x.cursimple.app.holiday.holidaySyncYears
 import com.x500x.cursimple.core.data.AppLocale
-import com.x500x.cursimple.core.data.reminder.DataStoreReminderRepository
 import com.x500x.cursimple.app.notice.AlarmPreNoticeScheduler
 import com.x500x.cursimple.app.notice.ClassNoticeGateway
 import com.x500x.cursimple.app.notice.classNoticeScheduleChanged
 import android.os.Build
 import com.x500x.cursimple.app.reminder.AlarmRuntimeMaintenance
 import com.x500x.cursimple.app.reminder.AlarmSyncScheduler
+import com.x500x.cursimple.app.reminder.AutoSilenceController
 import com.x500x.cursimple.app.reminder.ReminderGuardJobService
 import com.x500x.cursimple.app.util.AppDiagnosticsFileSink
 import com.x500x.cursimple.app.util.AppDiagnosticsLogger
@@ -30,12 +30,12 @@ import com.x500x.cursimple.core.plugin.logging.PluginLogger
 import com.x500x.cursimple.core.reminder.logging.ReminderLogger
 import com.x500x.cursimple.core.reminder.model.ReminderSyncReason
 import com.x500x.cursimple.feature.widget.ScheduleWidgetUpdater
-import com.x500x.cursimple.feature.widget.ScheduleWidgetWorkScheduler
 import com.x500x.cursimple.feature.widget.applyWidgetProviderVisibility
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectIndexed
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
@@ -105,6 +105,7 @@ class ClassScheduleApplication : Application() {
             override fun onActivitySaveInstanceState(activity: android.app.Activity, outState: android.os.Bundle) = Unit
             override fun onActivityDestroyed(activity: android.app.Activity) = Unit
         })
+        LogCleanupScheduler.schedule(this)
         val diagnosticsSink = CategoryFilteredSink(this, AppDiagnosticsFileSink(this))
         AppDiagnosticsLogger.setSink(diagnosticsSink)
         ReminderLogger.setSink(diagnosticsSink)
@@ -118,21 +119,13 @@ class ClassScheduleApplication : Application() {
             ),
         )
         appContainer = AppContainer(this)
-        android.os.Handler(android.os.Looper.getMainLooper()).post {
-            runCatching {
-                com.x500x.cursimple.feature.plugin.extension.ExtensionWebViewPool.prewarm(this)
-            }
-        }
         // Read exit history before startup work displaces its limited records.
         com.x500x.cursimple.app.reminder.ForceStopMonitor.onProcessStart(this)
-        ScheduleWidgetWorkScheduler.schedule(this)
         com.x500x.cursimple.feature.widget.WidgetDayChangeWatcher.register(this)
-        LogCleanupScheduler.schedule(this)
-
         AlarmSyncScheduler.schedulePeriodicSync(this)
         AlarmSyncScheduler.scheduleDailyGuard(this)
         HolidayEveNoticeWorker.schedule(this)
-        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch {
+        appScope.launch {
             runCatching { com.x500x.cursimple.app.webdav.WebDavAutoBackupWorker.syncFromSettings(this@ClassScheduleApplication) }
         }
         com.x500x.cursimple.app.greeting.FestivalGreetingWorker.schedule(this)
@@ -180,11 +173,14 @@ class ClassScheduleApplication : Application() {
             appContainer.userPreferencesRepository.preferencesFlow
                 .map { it.alarmKeepAliveEnabled }
                 .distinctUntilChanged()
-                .collect { enabled ->
-                    ReminderGuardJobService.applyPreference(this@ClassScheduleApplication)
+                .collectIndexed { index, enabled ->
+                    ReminderGuardJobService.applyPreference(this@ClassScheduleApplication, enabled)
                     if (!enabled) com.x500x.cursimple.app.reminder.ReminderGuardForegroundService.setEnabled(this@ClassScheduleApplication, false)
                     if (enabled) {
-                        runCatching { AlarmRuntimeMaintenance.onAlarmStarted(this@ClassScheduleApplication) }
+                        runCatching {
+                            if (index == 0) AutoSilenceController.evaluate(this@ClassScheduleApplication, "startup")
+                            else AlarmRuntimeMaintenance.onAlarmStarted(this@ClassScheduleApplication)
+                        }
                             .onFailure { ReminderLogger.warn("reminder.silent_guard.resync.failure", emptyMap(), it) }
                     }
                 }
@@ -193,7 +189,7 @@ class ClassScheduleApplication : Application() {
         appScope.launch {
             appContainer.bootstrapJob.join()
             combine(
-                DataStoreReminderRepository(this@ClassScheduleApplication).systemAlarmRecordsFlow
+                appContainer.reminderRepository.systemAlarmRecordsFlow
                     .map { records -> records.filter { it.enabled }.map { it.alarmKey to it.triggerAtMillis }.toSet() },
                 appContainer.userPreferencesRepository.preferencesFlow.map { it.alarmPreNotice },
             ) { records, settings -> records to settings }
@@ -211,7 +207,10 @@ class ClassScheduleApplication : Application() {
                 .onFailure { error ->
                     ReminderLogger.warn("reminder.startup.health_check.failure", emptyMap(), error)
                 }
-            appContainer.tryRunSharedAlarmPoll(ReminderSyncReason.WidgetRefresh)
+            runCatching {
+                val guardEnabled = appContainer.userPreferencesRepository.preferencesFlow.first().alarmKeepAliveEnabled
+                appContainer.runSharedAlarmIntegrityCheck(ReminderSyncReason.WidgetRefresh, includeTomorrow = guardEnabled)
+            }.onFailure { ReminderLogger.warn("reminder.startup.sync.failure", emptyMap(), it) }
         }
 
         appScope.launch {

@@ -2,7 +2,6 @@ package com.x500x.cursimple.feature.plugin.extension
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -13,13 +12,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.x500x.cursimple.core.plugin.install.InstalledPluginRecord
 import com.x500x.cursimple.feature.plugin.R
 import com.x500x.cursimple.core.plugin.manifest.PluginExtensionUiPage
 import com.x500x.cursimple.core.plugin.manifest.PluginManifest
+import com.x500x.cursimple.feature.plugin.ui.AppMotion
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -93,12 +96,19 @@ internal fun ExtensionOwnedPage(
             loading = false
             if (destination != null && painted[target] != true) { delay(180); loading = true }
         }
+        val context = LocalContext.current
+        val motionEnabled = AppMotion.isMotionEnabled(context)
+        val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
         LaunchedEffect(destination, painted[target]) {
             progress.snapTo(0f)
             val next = destination ?: return@LaunchedEffect
             if (painted[next.last()] != true) return@LaunchedEffect
             loading = false
-            progress.animateTo(1f, tween(240, easing = FastOutSlowInEasing))
+            if (motionEnabled) {
+                progress.animateTo(1f, tween(250, easing = AppMotion.EmphasizedDecelerate))
+            } else {
+                progress.snapTo(1f)
+            }
             history = next
             destination = null
             // Login polling and sockets must stop when leaving that document.
@@ -140,9 +150,10 @@ internal fun ExtensionOwnedPage(
                                 documentPage == visible -> 1f
                                 else -> 0f
                             }
-                            val distance = size.width.coerceAtMost(480.dp.toPx()) * .08f
-                            translationX = if (target == null) 0f else if (incoming) (1f - fraction) * distance * (if (backwards) -1 else 1)
-                                else -fraction * distance * (if (backwards) -1 else 1)
+                            val distance = size.width.coerceAtMost(480.dp.toPx()) * .10f
+                            val dir = if (backwards != rtl) -1 else 1
+                            translationX = if (target == null) 0f else if (incoming) (1f - fraction) * distance * dir
+                                else -fraction * distance * dir * 0.45f
                         },
                     )
                 }

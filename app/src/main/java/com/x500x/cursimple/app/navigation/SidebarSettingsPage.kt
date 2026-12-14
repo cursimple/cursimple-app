@@ -1,5 +1,11 @@
 package com.x500x.cursimple.app.navigation
 
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +22,10 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ViewSidebar
@@ -42,6 +52,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -49,6 +60,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -60,7 +72,9 @@ import com.x500x.cursimple.app.SettingsSwitchRow
 import com.x500x.cursimple.core.data.navigation.BottomBarSize
 import com.x500x.cursimple.core.data.navigation.DrawerLayout
 import com.x500x.cursimple.core.data.navigation.NavDestination
+import com.x500x.cursimple.feature.plugin.ui.AppMotion
 import com.x500x.cursimple.feature.plugin.ui.AppOutlinedButton
+import com.x500x.cursimple.feature.plugin.ui.rememberAppHaptics
 
 /** Host sidebar customization; works without any layout component installed. */
 @Composable
@@ -76,6 +90,7 @@ fun SidebarSettingsPage(
 ) {
     val currentLayout by rememberUpdatedState(layout)
     val currentOnChange by rememberUpdatedState(onChange)
+    val haptics = rememberAppHaptics()
     // Local order while dragging; persisted once on release so storage writes cannot race the gesture.
     var dragOrder by remember { mutableStateOf<List<NavDestination>?>(null) }
     var dragged by remember { mutableStateOf<NavDestination?>(null) }
@@ -146,6 +161,7 @@ fun SidebarSettingsPage(
                                     if (step != 0) {
                                         dragOrder = working.toMutableList().apply { add(at + step, removeAt(at)) }
                                         dragOffset -= step * rowHeight
+                                        haptics.tick()
                                     }
                                 },
                                 onDragEnd = {
@@ -185,6 +201,14 @@ fun SidebarSettingsPage(
 
 @Composable
 private fun BottomBarSizeGroup(size: BottomBarSize, onChange: (BottomBarSize) -> Unit) {
+    val motionEnabled = AppMotion.isMotionEnabled(LocalContext.current)
+    val haptics = rememberAppHaptics()
+    val indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+    val selectedIndex by animateFloatAsState(
+        targetValue = BottomBarSize.entries.indexOf(size).toFloat(),
+        animationSpec = if (motionEnabled) spring(dampingRatio = 0.78f, stiffness = 420f) else snap(),
+        label = "bottom_bar_size_indicator",
+    )
     SettingsCardGroup(stringResource(R.string.settings_bottom_bar_group)) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(14.dp),
@@ -196,21 +220,48 @@ private fun BottomBarSizeGroup(size: BottomBarSize, onChange: (BottomBarSize) ->
                 fontWeight = FontWeight.Bold,
             )
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .drawBehind {
+                        val cellWidth = this.size.width / BottomBarSize.entries.size
+                        val visualIndex = if (layoutDirection == LayoutDirection.Rtl) {
+                            BottomBarSize.entries.lastIndex - selectedIndex
+                        } else selectedIndex
+                        val horizontalInset = 2.dp.toPx()
+                        drawRoundRect(
+                            color = indicatorColor,
+                            topLeft = Offset(visualIndex * cellWidth + horizontalInset, 0f),
+                            size = Size(cellWidth - horizontalInset * 2f, this.size.height),
+                            cornerRadius = CornerRadius(14.dp.toPx()),
+                        )
+                    },
+                horizontalArrangement = Arrangement.Start,
             ) {
                 BottomBarSize.entries.forEach { option ->
                     val selected = option == size
+                    val textColor by animateColorAsState(
+                        targetValue = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        animationSpec = if (motionEnabled) {
+                            tween(AppMotion.SWITCH_MILLIS, easing = AppMotion.EmphasizedDecelerate)
+                        } else snap(),
+                        label = "bottom_bar_size_text",
+                    )
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(36.dp)
+                            .height(48.dp)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(
-                                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
-                                else Color.Transparent,
-                            )
-                            .selectable(selected = selected, role = Role.RadioButton) { onChange(option) }
+                            .selectable(selected = selected, role = Role.RadioButton) {
+                                if (!selected) {
+                                    haptics.click()
+                                    onChange(option)
+                                }
+                            }
                             .testTag("bar-size-${option.id}"),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -218,11 +269,7 @@ private fun BottomBarSizeGroup(size: BottomBarSize, onChange: (BottomBarSize) ->
                             text = stringResource(option.labelRes),
                             style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.5.sp, letterSpacing = 0.sp),
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
+                            color = textColor,
                             maxLines = 1,
                         )
                     }
@@ -259,14 +306,34 @@ private fun SidebarItemRow(
         if (canMoveDown) add(CustomAccessibilityAction(moveDown) { onMove(1); true })
     }
     // The lifted row is opaque so its shadow reads above the rows it passes.
+    val motionEnabled = AppMotion.isMotionEnabled(LocalContext.current)
     val liftShape = RoundedCornerShape(18.dp)
+    val liftScale by animateFloatAsState(
+        targetValue = if (lifted) 1.02f else 1f,
+        animationSpec = if (motionEnabled) spring(dampingRatio = 0.78f, stiffness = 420f) else snap(),
+        label = "sidebar_item_scale",
+    )
+    val shadow by animateDpAsState(
+        targetValue = if (lifted) 8.dp else 0.dp,
+        animationSpec = if (motionEnabled) tween(AppMotion.SWITCH_MILLIS, easing = AppMotion.EmphasizedDecelerate) else snap(),
+        label = "sidebar_item_shadow",
+    )
+    val tonal by animateDpAsState(
+        targetValue = if (lifted) 2.dp else 0.dp,
+        animationSpec = if (motionEnabled) tween(AppMotion.SWITCH_MILLIS, easing = AppMotion.EmphasizedDecelerate) else snap(),
+        label = "sidebar_item_tonal",
+    )
     Surface(
         color = if (lifted) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent,
         shape = if (lifted) liftShape else RectangleShape,
-        shadowElevation = if (lifted) 8.dp else 0.dp,
-        tonalElevation = if (lifted) 2.dp else 0.dp,
+        shadowElevation = shadow,
+        tonalElevation = tonal,
         modifier = modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = liftScale
+                scaleY = liftScale
+            }
             .testTag("sidebar-item-${destination.id}"),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

@@ -1,0 +1,10 @@
+{
+  "color": [
+    { "name": "surface", "value": "#101D18" },
+    { "name": "text", "value": "#E5F2EB" },
+    { "name": "secondary", "value": "#B9CCC2" },
+    { "name": "accent", "value": "#81DFC1" },
+    { "name": "highlight", "value": "#213D32" },
+    { "name": "error", "value": "#FFB4AB" }
+  ]
+}

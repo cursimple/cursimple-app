@@ -33,7 +33,7 @@ import java.time.format.TextStyle
 /** Week/month calendar widget with date navigation into the app's day view. */
 open class CalendarWidgetReceiver : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (handleVendorWidgetUpdate(context, intent) { updateWidgets(it) }) return
+        if (handleVendorWidgetUpdate(context, intent, Companion::updateWidgets)) return
         super.onReceive(context, intent)
     }
 
@@ -43,7 +43,7 @@ open class CalendarWidgetReceiver : AppWidgetProvider() {
     }
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        reconcileSystemAlarmsFromWidget(context)
+        notifyWidgetUpdated(context)
         launchAsync { updateWidgets(context.applicationContext, appWidgetIds) }
     }
 
@@ -59,6 +59,7 @@ open class CalendarWidgetReceiver : AppWidgetProvider() {
 
     override fun onDeleted(context: Context, appWidgetIds: IntArray) {
         super.onDeleted(context, appWidgetIds)
+        WidgetBoundaryRefreshScheduler.remove(context, appWidgetIds)
         appWidgetIds.forEach { CalendarWidgetState.clear(context, it) }
         WidgetLifecycleRefresher.onWidgetSetChanged(context.applicationContext, reason = "calendar_widget_deleted")
     }
@@ -83,6 +84,7 @@ open class CalendarWidgetReceiver : AppWidgetProvider() {
                 runCatching {
                     val data = CalendarWidgetDataSource.load(appContext, appWidgetId)
                     manager.updateAppWidget(appWidgetId, sizedViews(appContext, manager, appWidgetId, data))
+                    WidgetBoundaryRefreshScheduler.record(appContext, CATALOG_ID, intArrayOf(appWidgetId), data.refreshAtMillis)
                 }.onFailure { error ->
                     ReminderLogger.warn("widget.calendar.update.failure", mapOf("id" to appWidgetId), error)
                 }
@@ -192,7 +194,7 @@ open class CalendarWidgetReceiver : AppWidgetProvider() {
                         row.setInt(id, "setHeight", height.coerceAtLeast(1))
                         val courses = day?.courses.orEmpty().filter { it.time.startNode <= slot.endNode && it.time.endNode >= slot.startNode }
                         if (day != null && courses.isNotEmpty()) {
-                            row.setContentDescription(id, context.widgetDateWithWeekdayText(day.date) + " · " + slot.label + " · " + courses.joinToString { it.title })
+                            row.setContentDescription(id, context.widgetDateWithWeekdayText(day.date) + " " + slot.label + " " + courses.joinToString { it.title })
                             row.setOnClickPendingIntent(id, widgetCourseDetailPendingIntent(context, appWidgetId, data.termId, day.date, slot.startNode, slot.endNode))
                         }
                     }
@@ -205,30 +207,20 @@ open class CalendarWidgetReceiver : AppWidgetProvider() {
                 views.setViewVisibility(R.id.calendar_hit_area, View.GONE)
                 return
             }
+            val month = data.month ?: return
             views.setViewVisibility(R.id.calendar_hit_area, View.VISIBLE)
-            val days: List<LocalDate>
-            val rows: Int
-            if (data.week != null) {
-                days = data.week.days.map { it.date }
-                rows = 1
-                views.setViewPadding(R.id.calendar_hit_area, (CalendarWidgetRenderer.weekGutterDp(data.week) * density).toInt(), 0, 0, 0)
-            } else {
-                val month = data.month ?: return
-                days = month.days.map { it.date }
-                rows = month.rows
-                views.setViewPadding(
-                    R.id.calendar_hit_area,
-                    0,
-                    (CalendarWidgetRenderer.MONTH_HEADER_DP * density).toInt(),
-                    0,
-                    (CalendarWidgetRenderer.MONTH_LEGEND_DP * density).toInt(),
-                )
-            }
+            views.setViewPadding(
+                R.id.calendar_hit_area,
+                0,
+                (CalendarWidgetRenderer.MONTH_HEADER_DP * density).toInt(),
+                0,
+                (CalendarWidgetRenderer.MONTH_LEGEND_DP * density).toInt(),
+            )
             for (row in 0 until HIT_ROWS) {
-                views.setViewVisibility(HIT_ROW_IDS[row], if (row < rows) View.VISIBLE else View.GONE)
+                views.setViewVisibility(HIT_ROW_IDS[row], if (row < month.rows) View.VISIBLE else View.GONE)
                 for (col in 0 until 7) {
                     val cellId = HIT_CELL_IDS[row][col]
-                    val date = if (row < rows) days.getOrNull(row * 7 + col) else null
+                    val date = if (row < month.rows) month.days.getOrNull(row * 7 + col)?.date else null
                     if (date == null) {
                         views.setViewVisibility(cellId, View.GONE)
                         continue

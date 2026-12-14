@@ -8,6 +8,7 @@ import com.x500x.cursimple.core.data.R
 import com.x500x.cursimple.core.data.toLocale
 import com.x500x.cursimple.core.kernel.model.ClassSlotTime
 import com.x500x.cursimple.core.kernel.model.TermTimingProfile
+import com.x500x.cursimple.core.kernel.model.formatScheduleNumberRange
 import com.x500x.cursimple.core.kernel.model.slotsCovering
 import java.time.LocalTime
 import java.util.Locale
@@ -60,10 +61,8 @@ fun Context.timingDraftErrorText(error: TimingDraftError): String = when (error)
         getString(R.string.data_timing_error_time_reversed, error.row)
     is TimingDraftError.NodeRangeOverlap -> getString(
         R.string.data_timing_error_node_overlap,
-        error.previousStartNode,
-        error.previousEndNode,
-        error.currentStartNode,
-        error.currentEndNode,
+        formatScheduleNumberRange(error.previousStartNode, error.previousEndNode),
+        formatScheduleNumberRange(error.currentStartNode, error.currentEndNode),
     )
 }
 

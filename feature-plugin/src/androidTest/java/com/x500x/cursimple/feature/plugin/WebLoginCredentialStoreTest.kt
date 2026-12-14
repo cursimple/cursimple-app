@@ -96,4 +96,24 @@ class WebLoginCredentialStoreTest {
         saved.save(general, credential())
         assertFalse(saved.isNeverSave("plugin-a", "portal.a.edu.cn"))
     }
+
+    @Test fun listAndDeleteStaySynchronizedAcrossSharedAliasesAndBumpChangesFlow() {
+        val s = store()
+        val before = WebLoginCredentialStore.changesFlow.value
+        assertTrue(s.save(general, credential("portal.a.edu.cn", "pass-portal")))
+        assertTrue(s.save("plugin-a", credential("sso.a.edu.cn", "pass-sso")))
+        assertTrue(WebLoginCredentialStore.changesFlow.value > before)
+
+        val listed = s.list("plugin-a")
+        assertEquals(listOf("portal.a.edu.cn", "sso.a.edu.cn"), listed.map { it.host })
+        assertEquals("pass-portal", listed[0].password)
+        assertEquals("pass-sso", listed[1].password)
+
+        val beforeDelete = WebLoginCredentialStore.changesFlow.value
+        s.delete("plugin-a", "portal.a.edu.cn")
+        assertTrue(WebLoginCredentialStore.changesFlow.value > beforeDelete)
+        assertNull(s.find(general, "portal.a.edu.cn"))
+        assertNull(s.find("plugin-a", "portal.a.edu.cn"))
+        assertEquals(listOf("sso.a.edu.cn"), s.list("plugin-a").map { it.host })
+    }
 }

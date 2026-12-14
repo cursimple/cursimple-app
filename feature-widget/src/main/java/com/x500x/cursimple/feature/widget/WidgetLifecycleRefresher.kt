@@ -41,43 +41,17 @@ internal object WidgetLifecycleRefresher {
                     error,
                 )
             }
-            runCatching {
-                ScheduleWidgetWorkScheduler.schedule(appContext)
-            }.onFailure { error ->
-                ReminderLogger.warn(
-                    "widget.lifecycle.worker_schedule.failure",
-                    mapOf("reason" to reason),
-                    error,
-                )
-            }
-            runCatching {
-                WidgetAlarmGuardScheduler.ensureScheduled(appContext)
-            }.onFailure { error ->
-                ReminderLogger.warn(
-                    "widget.lifecycle.alarm_guard_schedule.failure",
-                    mapOf("reason" to reason),
-                    error,
-                )
-            }
             if (refreshWidgets) {
                 runCatching {
-                    ScheduleWidgetUpdater.refreshAll(appContext)
+                    ScheduleWidgetWorkScheduler.schedule(appContext)
+                    ScheduleWidgetUpdater.refreshDue(appContext)
                 }.onFailure { error ->
                     ReminderLogger.warn(
-                        "widget.lifecycle.refresh_all.failure",
+                        "widget.lifecycle.refresh_due.failure",
                         mapOf("reason" to reason),
                         error,
                     )
                 }
-            }
-            runCatching {
-                WidgetSystemAlarmSynchronizer.reconcileToday(appContext)
-            }.onFailure { error ->
-                ReminderLogger.warn(
-                    "widget.lifecycle.alarm_reconcile.failure",
-                    mapOf("reason" to reason),
-                    error,
-                )
             }
         }
     }

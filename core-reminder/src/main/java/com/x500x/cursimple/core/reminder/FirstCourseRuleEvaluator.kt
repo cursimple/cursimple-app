@@ -1,20 +1,16 @@
 package com.x500x.cursimple.core.reminder
 
 import com.x500x.cursimple.core.kernel.model.ClassSlotTime
-import com.x500x.cursimple.core.kernel.model.locationForWeek
 import com.x500x.cursimple.core.kernel.model.CourseItem
-import com.x500x.cursimple.core.kernel.model.HolidayCalendarSettings
-import com.x500x.cursimple.core.kernel.model.TermSchedule
 import com.x500x.cursimple.core.kernel.model.TermTimingProfile
-import com.x500x.cursimple.core.kernel.model.TemporaryScheduleOverride
+import com.x500x.cursimple.core.kernel.model.isCourseMovedAwayFrom
+import com.x500x.cursimple.core.kernel.model.isCourseTemporarilyCancelled
 import com.x500x.cursimple.core.kernel.model.slotFor
 import com.x500x.cursimple.core.kernel.model.isTermWeekNumberActive
 import com.x500x.cursimple.core.kernel.model.coursesMovedToWithOrigin
-import com.x500x.cursimple.core.kernel.model.resolveScheduleDay
-import com.x500x.cursimple.core.kernel.model.temporaryScheduleCourseSourceDate
 import com.x500x.cursimple.core.kernel.model.startLocalTime
+import com.x500x.cursimple.core.kernel.model.startLocalTimeOrNull
 import com.x500x.cursimple.core.kernel.model.endLocalTime
-import com.x500x.cursimple.core.kernel.model.termStartLocalDate
 import com.x500x.cursimple.core.reminder.model.FirstCourseCandidateScope
 import com.x500x.cursimple.core.reminder.model.ReminderAction
 import com.x500x.cursimple.core.reminder.model.ReminderActionType
@@ -28,127 +24,89 @@ import com.x500x.cursimple.core.reminder.model.ReminderRule
 import com.x500x.cursimple.core.reminder.model.ReminderTimeRange
 import java.time.LocalDate
 import java.time.LocalTime
+import java.util.IdentityHashMap
 
 internal class FirstCourseRuleEvaluator {
-    fun expand(
-        rule: ReminderRule,
-        schedule: TermSchedule,
+    fun expandAll(
+        rules: List<ReminderRule>,
+        days: List<ReminderDay>,
         timingProfile: TermTimingProfile,
-        fromDate: LocalDate,
-        temporaryScheduleOverrides: List<TemporaryScheduleOverride>,
         customOccupancies: List<ReminderCustomOccupancy>,
-        holidayCalendar: HolidayCalendarSettings = HolidayCalendarSettings.NONE,
-        dayPolicy: ReminderDayPolicy = ReminderDayPolicy(),
     ): List<ReminderPlanTarget> {
-        val termStart = timingProfile.termStartLocalDate() ?: return emptyList()
-        val occurrences = schedule.dailySchedules
-            .flatMap { it.courses }
-            .filter { rule.courseId.isNullOrBlank() || it.id == rule.courseId }
-            .flatMap { course ->
-                val slot = timingProfile.slotFor(course)
-                    ?: return@flatMap emptyList()
-                courseOccurrenceDates(
-                    course = course,
-                    termStart = termStart,
-                    fromDate = fromDate,
-                    temporaryScheduleOverrides = temporaryScheduleOverrides,
-                    holidayCalendar = holidayCalendar,
-                    dayPolicy = dayPolicy,
-                ).map { courseDate ->
-                    val daySource = resolveScheduleDay(
-                        courseDate,
-                        temporaryScheduleOverrides,
-                        holidayCalendar,
-                    ).sourceDate
-                    // Moved courses use their original source week; partial swaps resolve each course separately.
-                    val moved = coursesMovedToWithOrigin(
-                        date = courseDate,
-                        overrides = temporaryScheduleOverrides,
-                        courseById = { id -> course.takeIf { it.id == id } },
-                    ).firstOrNull()
-                    val movedFrom = moved?.second
-                    val sourceDate = movedFrom ?: temporaryScheduleCourseSourceDate(
-                        date = courseDate,
-                        course = course,
-                        sourceDate = daySource,
-                        overrides = temporaryScheduleOverrides,
-                    ) ?: daySource
-                    CourseOccurrence(
-                        course = (moved?.first ?: course).copy(location = course.locationForWeek(resolveTermWeek(termStart, sourceDate))),
-                        courseDate = courseDate,
-                        termWeek = resolveTermWeek(termStart, sourceDate),
-                        slot = moved?.first?.let { timingProfile.slotFor(it) } ?: slot,
-                        sourceCourse = course,
-                    )
+        if (rules.isEmpty()) return emptyList()
+        val slots = IdentityHashMap<CourseItem, ClassSlotTime>()
+        val boundIds = rules.mapNotNullTo(hashSetOf()) { it.courseId?.takeIf(String::isNotBlank) }
+        val boundOnly = rules.all { !it.courseId.isNullOrBlank() }
+        val targets = List(rules.size) { mutableListOf<ReminderPlanTarget>() }
+        for (day in days) {
+            val occurrences = day.courses.mapNotNull { course ->
+                if (boundOnly && course.id !in boundIds) return@mapNotNull null
+                if (!day.withinCourseDates(course)) return@mapNotNull null
+                if (isCourseTemporarilyCancelled(day.date, course, day.overrides) ||
+                    isCourseMovedAwayFrom(day.date, course, day.overrides)
+                ) return@mapNotNull null
+                val moved = if (!day.hasMoves) null else coursesMovedToWithOrigin(
+                    day.date, day.overrides, courseById = { id -> course.takeIf { it.id == id } },
+                ).firstOrNull()
+                val week = if (moved == null) day.regularWeek(course) ?: return@mapNotNull null else {
+                    resolveTermWeek(day.termStart, moved.second).takeIf { course.isActiveInTermWeek(it) } ?: return@mapNotNull null
                 }
+                val originalSlot = slots.getOrPut(course) { timingProfile.slotFor(course) ?: return@mapNotNull null }
+                val slot = moved?.first?.let { timingProfile.slotFor(it) } ?: originalSlot
+                if (slot.startLocalTimeOrNull() == null) return@mapNotNull null
+                CourseOccurrence((moved?.first ?: course).atWeekLocation(week), week, slot, course)
             }
-
-        return if (rule.usesLegacyFirstCourseShape()) {
-            expandLegacy(rule, occurrences)
-        } else {
-            expandFlexible(rule, occurrences, customOccupancies, termStart)
+            if (occurrences.isEmpty()) continue
+            val byId = if (boundIds.isEmpty()) emptyMap() else occurrences.groupBy { it.course.id }
+            rules.forEachIndexed { index, rule ->
+                val scoped = if (rule.courseId.isNullOrBlank()) occurrences else byId[rule.courseId].orEmpty()
+                if (scoped.isEmpty()) return@forEachIndexed
+                val selected = if (rule.usesLegacyFirstCourseShape()) {
+                    selectLegacy(rule, scoped)
+                } else {
+                    selectFlexible(rule, scoped, customOccupancies, day)
+                } ?: return@forEachIndexed
+                targets[index].add(ReminderPlanTarget(rule, selected.course, day.date, selected.slot))
+            }
         }
-            .distinctBy { "${it.courseDate}_${it.course.id}_${it.slot.startTime}" }
-            .sortedWith(compareBy<ReminderPlanTarget>({ it.courseDate }, { it.slot.startLocalTime() }, { it.course.time.startNode }))
+        return targets.flatten()
     }
 
-    private fun expandLegacy(
+    private fun selectLegacy(
         rule: ReminderRule,
         occurrences: List<CourseOccurrence>,
-    ): List<ReminderPlanTarget> {
-        val period = rule.period ?: return emptyList()
-        return occurrences
-            .filter { occurrence ->
-                val muted = rule.mutedNodeRanges.any {
-                    it.overlaps(occurrence.course.time.startNode, occurrence.course.time.endNode)
-                }
-                val inPeriod = rule.includesCourseInLegacyPeriod(occurrence.course, occurrence.slot.startLocalTime())
-                muted || inPeriod
+    ): CourseOccurrence? {
+        if (rule.period == null) return null
+        var first: CourseOccurrence? = null
+        for (occurrence in occurrences) {
+            val time = occurrence.course.time
+            if (rule.mutedNodeRanges.any { it.overlaps(time.startNode, time.endNode) }) return null
+            if (rule.includesCourseInLegacyPeriod(occurrence.course, occurrence.slot.startLocalTime()) &&
+                (first == null || occurrenceOrder.compare(occurrence, first) < 0)
+            ) {
+                first = occurrence
             }
-            .groupBy { it.courseDate }
-            .values
-            .mapNotNull { dayOccurrences ->
-                if (dayOccurrences.any { occurrence ->
-                        rule.mutedNodeRanges.any {
-                            it.overlaps(occurrence.course.time.startNode, occurrence.course.time.endNode)
-                        }
-                    }
-                ) {
-                    return@mapNotNull null
-                }
-                dayOccurrences
-                    .filter { rule.includesCourseInLegacyPeriod(it.course, it.slot.startLocalTime()) }
-                    .earliest()
-                    ?.toTarget(period)
-            }
+        }
+        return first
     }
 
-    private fun expandFlexible(
+    private fun selectFlexible(
         rule: ReminderRule,
         occurrences: List<CourseOccurrence>,
         customOccupancies: List<ReminderCustomOccupancy>,
-        termStart: LocalDate,
-    ): List<ReminderPlanTarget> {
+        day: ReminderDay,
+    ): CourseOccurrence? {
         val baseScope = rule.firstCourseCandidate ?: rule.legacyCandidateScope()
-        return occurrences
-            .groupBy { it.courseDate }
-            .values
-            .mapNotNull { dayOccurrences ->
-                val date = dayOccurrences.firstOrNull()?.courseDate ?: return@mapNotNull null
-                val activeOccupancies = customOccupancies.filter {
-                    it.pluginId == rule.pluginId && it.isActiveOn(date, termStart)
-                }
-                val context = FirstCourseEvaluationContext(
-                    rule = rule,
-                    date = date,
-                    termWeek = resolveTermWeek(termStart, date),
-                    dayOccurrences = dayOccurrences,
-                    candidateOccurrences = dayOccurrences.filter { it.matchesScope(baseScope, date, !rule.courseId.isNullOrBlank()) },
-                    activeOccupancies = activeOccupancies,
-                )
-                if (!context.conditionsMatch()) return@mapNotNull null
-                context.applyActions(baseScope)?.toTarget(rule.period)
-            }
+        val context = FirstCourseEvaluationContext(
+            rule = rule,
+            date = day.date,
+            termWeek = day.week,
+            dayOccurrences = occurrences,
+            candidateOccurrences = occurrences.filter { it.matchesScope(baseScope, day.date, !rule.courseId.isNullOrBlank()) },
+            activeOccupancies = customOccupancies.filter { it.pluginId == rule.pluginId && it.isActiveOn(day.date, day.termStart) },
+        )
+        if (!context.conditionsMatch()) return null
+        return context.applyActions(baseScope)
     }
 
     private fun FirstCourseEvaluationContext.conditionsMatch(): Boolean {
@@ -245,7 +203,7 @@ internal class FirstCourseRuleEvaluator {
         if (scope.daysOfWeek.isNotEmpty() && scopeDay !in scope.daysOfWeek) return false
         if (scope.weeks.isNotEmpty() && termWeek !in scope.weeks) return false
         if (scope.includeDates.isNotEmpty() && date.toString() !in scope.includeDates) return false
-        if (date.toString() in scope.excludeDates) return false
+        if (scope.excludeDates.isNotEmpty() && date.toString() in scope.excludeDates) return false
         scope.nodeRange?.let { if (!selectedCourse.overlaps(it)) return false }
         scope.timeRange?.let { if (!slot.overlaps(it)) return false }
         if (scope.categories.isNotEmpty() && course.category !in scope.categories) return false
@@ -311,31 +269,14 @@ internal class FirstCourseRuleEvaluator {
         if (daysOfWeek.isNotEmpty() && date.dayOfWeek.value !in daysOfWeek) return false
         if (weeks.isNotEmpty() && week !in weeks) return false
         if (includeDates.isNotEmpty() && date.toString() !in includeDates) return false
-        if (date.toString() in excludeDates) return false
+        if (excludeDates.isNotEmpty() && date.toString() in excludeDates) return false
         return true
     }
 
     private fun ReminderCustomOccupancy.matchesOccupancyId(id: String?): Boolean =
         id.isNullOrBlank() || occupancyId == id
 
-    private fun List<CourseOccurrence>.earliest(): CourseOccurrence? =
-        minWithOrNull(
-            compareBy<CourseOccurrence>(
-                { it.slot.startLocalTime() },
-                { it.course.time.startNode },
-                { it.course.time.endNode },
-                { it.course.title },
-                { it.course.id },
-            ),
-        )
-
-    private fun CourseOccurrence.toTarget(period: ReminderDayPeriod?): ReminderPlanTarget =
-        ReminderPlanTarget(
-            course = course,
-            courseDate = courseDate,
-            slot = slot,
-            period = period,
-        )
+    private fun List<CourseOccurrence>.earliest(): CourseOccurrence? = minWithOrNull(occurrenceOrder)
 
     private fun String.parseLocalTimeOrNull(): LocalTime? =
         runCatching { LocalTime.parse(this) }.getOrNull()
@@ -355,21 +296,24 @@ internal class FirstCourseRuleEvaluator {
 
     private data class CourseOccurrence(
         val course: CourseItem,
-        val courseDate: LocalDate,
         val termWeek: Int,
         val slot: ClassSlotTime,
         val sourceCourse: CourseItem = course,
     )
 
     private companion object {
+        val occurrenceOrder = compareBy<CourseOccurrence>(
+            { it.slot.startLocalTime() }, { it.course.time.startNode }, { it.course.time.endNode },
+            { it.course.title }, { it.course.id },
+        )
         val NOON: LocalTime = LocalTime.NOON
         val EVENING: LocalTime = LocalTime.of(18, 0)
     }
 }
 
 internal data class ReminderPlanTarget(
+    val rule: ReminderRule,
     val course: CourseItem,
     val courseDate: LocalDate,
     val slot: ClassSlotTime,
-    val period: ReminderDayPeriod?,
 )

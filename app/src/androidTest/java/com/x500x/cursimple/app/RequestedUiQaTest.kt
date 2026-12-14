@@ -266,6 +266,10 @@ class RequestedUiQaTest {
             compose.onAllNodesWithText(activity.getString(R.string.reminders_tab_alarms))
                 .fetchSemanticsNodes(atLeastOneRootRequired = false).any { it.config.contains(androidx.compose.ui.semantics.SemanticsProperties.Selected) }
         }
+        val notice = hasText(activity.getString(R.string.reminders_tab_notice))
+        val alarms = hasText(activity.getString(R.string.reminders_tab_alarms))
+        compose.onNode(notice and isSelected()).assertIsDisplayed()
+        compose.onNode(alarms and isNotSelected()).performClick()
         screen("alarms-top")
         compose.onNodeWithText(activity.getString(ScheduleR.string.schedule_more_title)).performScrollTo().performClick()
         compose.onNodeWithText(activity.getString(ScheduleR.string.schedule_placeholder_card_title)).performScrollTo().assertIsDisplayed()

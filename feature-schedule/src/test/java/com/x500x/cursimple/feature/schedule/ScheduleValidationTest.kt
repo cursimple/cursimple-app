@@ -5,10 +5,12 @@ import com.x500x.cursimple.core.data.ScheduleDisplayPreferences
 import com.x500x.cursimple.core.kernel.model.CourseItem
 import com.x500x.cursimple.core.kernel.model.CourseTimeSlot
 import com.x500x.cursimple.core.kernel.model.DailySchedule
+import com.x500x.cursimple.core.kernel.model.HolidayCalendarSettings
 import com.x500x.cursimple.core.kernel.model.TermSchedule
 import com.x500x.cursimple.core.kernel.model.TemporaryScheduleOverride
 import com.x500x.cursimple.core.kernel.model.TemporaryScheduleOverrideType
 import com.x500x.cursimple.core.kernel.model.TermWeekLabel
+import com.x500x.cursimple.core.kernel.model.locationForWeek
 import com.x500x.cursimple.core.kernel.model.termWeekLabel
 import com.x500x.cursimple.core.kernel.time.BeijingTime
 import com.x500x.cursimple.core.kernel.time.WeekStartDay
@@ -383,6 +385,42 @@ class ScheduleValidationTest {
 
         assertTrue(entries.any { it.course.id == "source-week" && it.placement.dayIndex == 2 && !it.inactive })
         assertFalse(entries.any { it.course.id == "target-week" && it.placement.dayIndex == 2 })
+    }
+
+    @Test
+    fun `moved course wins over its faded placeholder in the same destination slot`() {
+        val termStart = LocalDate.of(2026, 9, 7)
+        val destination = LocalDate.of(2026, 12, 24)
+        val lesson = course(id = "logic", weeks = listOf(13, 14, 15)).copy(
+            time = CourseTimeSlot(4, 1, 2),
+            location = "Regular classroom",
+            weekLocations = mapOf(14 to "Lab 110"),
+        )
+        val move = TemporaryScheduleOverride(
+            id = "move-logic",
+            type = TemporaryScheduleOverrideType.MoveCourse,
+            sourceDate = "2026-12-10",
+            targetDate = destination.toString(),
+            moveCourseId = lesson.id,
+            moveToStartNode = 1,
+            moveToEndNode = 2,
+        )
+        val displayed = buildWeekRenderEntries(
+            allCourses = listOf(lesson),
+            slots = listOf(testSlot()),
+            weekIndex = 16,
+            totalScheduleDisplayEnabled = true,
+            weekStart = destination.minusDays(3),
+            termStart = termStart,
+            temporaryScheduleOverrides = listOf(move),
+        ).single()
+        assertFalse(displayed.inactive)
+        assertTrue(displayed.movedIn)
+        assertEquals(3, displayed.placement.dayIndex)
+        assertEquals(14, displayed.sourceWeekIndex)
+        assertEquals("Lab 110", displayed.course.locationForWeek(displayed.sourceWeekIndex))
+        assertEquals(14, detailCourseWeekNumber(destination, displayed.course, termStart, listOf(move), HolidayCalendarSettings.NONE))
+        assertEquals(listOf(displayed), entriesForScheduleLayout(listOf(displayed), InactiveCourseDisplayMode.Hidden))
     }
 
     @Test

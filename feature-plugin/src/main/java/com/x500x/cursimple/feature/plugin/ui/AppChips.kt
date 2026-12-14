@@ -1,5 +1,8 @@
 package com.x500x.cursimple.feature.plugin.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.height
@@ -16,8 +19,12 @@ import androidx.compose.material3.SelectableChipColors
 import androidx.compose.material3.SelectableChipElevation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
@@ -54,6 +61,22 @@ fun AppFilterChip(
     interactionSource: MutableInteractionSource? = null,
     height: Dp = 36.dp,
 ) {
+    val resolvedInteractionSource = remember(interactionSource) {
+        interactionSource ?: MutableInteractionSource()
+    }
+    val motionEnabled = AppMotion.isMotionEnabled(LocalContext.current)
+    val targetBorderColor = (border?.brush as? SolidColor)?.value
+        ?: if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.72f)
+    val animatedBorderColor by animateColorAsState(
+        targetValue = targetBorderColor,
+        animationSpec = if (motionEnabled) tween(180, easing = AppMotion.EmphasizedDecelerate) else snap(),
+        label = "filter_chip_border",
+    )
+    val animatedBorder = when {
+        border == null -> null
+        border.brush is SolidColor -> BorderStroke(border.width, animatedBorderColor)
+        else -> border
+    }
     FilterChip(
         selected = selected,
         onClick = onClick,
@@ -66,15 +89,15 @@ fun AppFilterChip(
                 ),
             ) { label() }
         },
-        modifier = modifier.height(height),
+        modifier = modifier.height(height).pressFeedback(resolvedInteractionSource, 0.96f),
         enabled = enabled,
         leadingIcon = leadingIcon,
         trailingIcon = trailingIcon,
         shape = shape,
         colors = colors,
         elevation = elevation,
-        border = border,
-        interactionSource = interactionSource,
+        border = animatedBorder,
+        interactionSource = resolvedInteractionSource,
     )
 }
 
@@ -100,10 +123,13 @@ fun AppAssistChip(
     ),
     interactionSource: MutableInteractionSource? = null,
 ) {
+    val resolvedInteractionSource = remember(interactionSource) {
+        interactionSource ?: MutableInteractionSource()
+    }
     AssistChip(
         onClick = onClick,
         label = label,
-        modifier = modifier,
+        modifier = modifier.pressFeedback(resolvedInteractionSource, 0.96f),
         enabled = enabled,
         leadingIcon = leadingIcon,
         trailingIcon = trailingIcon,
@@ -111,6 +137,6 @@ fun AppAssistChip(
         colors = colors,
         elevation = elevation,
         border = border,
-        interactionSource = interactionSource,
+        interactionSource = resolvedInteractionSource,
     )
 }

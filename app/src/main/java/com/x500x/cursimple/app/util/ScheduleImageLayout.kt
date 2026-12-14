@@ -19,7 +19,6 @@ import com.x500x.cursimple.core.kernel.model.locationForWeek
 import com.x500x.cursimple.core.kernel.model.teacherForWeek
 import com.x500x.cursimple.core.kernel.model.resolveScheduleDay
 import com.x500x.cursimple.core.kernel.model.resolveTermWeekNumber
-import com.x500x.cursimple.core.kernel.model.temporaryScheduleCourseSourceDate
 import com.x500x.cursimple.core.kernel.model.visibleScheduleCourses
 import com.x500x.cursimple.core.kernel.time.WeekStartDay
 import com.x500x.cursimple.core.kernel.time.columnDate
@@ -622,8 +621,8 @@ object ScheduleImageLayout {
             subtitle = when {
                 allWeeks -> labels.allWeeksSubtitle
                 !options.showDates -> labels.weekLabel(safeWeek)
-                weekBegin == weekEnd -> "${labels.weekLabel(safeWeek)} · ${labels.dateLabel(weekBegin)}"
-                else -> "${labels.weekLabel(safeWeek)} · ${labels.dateLabel(weekBegin)} - ${labels.dateLabel(weekEnd)}"
+                weekBegin == weekEnd -> "${labels.weekLabel(safeWeek)} ${labels.dateLabel(weekBegin)}"
+                else -> "${labels.weekLabel(safeWeek)} ${labels.dateLabel(weekBegin)} - ${labels.dateLabel(weekEnd)}"
             },
             weekNumber = safeWeek,
             allWeeks = allWeeks,
@@ -837,8 +836,7 @@ object ScheduleImageLayout {
                 courses = pool,
                 overrides = overrides,
             ).filter { course ->
-                val courseSource = temporaryScheduleCourseSourceDate(date, course, sourceDate, overrides)
-                    ?: return@filter false
+                val courseSource = resolution.sourceDateFor(course) ?: return@filter false
                 isTermWeekNumberActive(resolveTermWeekNumber(termStartDate, courseSource), course.weeks)
             } + movedIn
         }

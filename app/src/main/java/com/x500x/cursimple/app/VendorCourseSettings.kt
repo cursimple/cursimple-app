@@ -65,7 +65,7 @@ internal fun VendorCourseSettingsSection() {
                 onCheckedChange = { VendorCourseStore.save(context, config.copy(aodEnabled = it)) })
             HorizontalDivider()
             VendorCourseStore.statuses(context).forEach { (vendor, status) ->
-                Text("${when(vendor) { "android" -> "Android"; "oppo" -> "OPPO / OnePlus"; "honor" -> "HONOR"; else -> "vivo / iQOO" }} · ${stringResource(vendorStatusLabel(status))}", style = MaterialTheme.typography.bodySmall)
+                Text("${when(vendor) { "android" -> "Android"; "oppo" -> "OPPO / OnePlus"; "honor" -> "HONOR"; else -> "vivo / iQOO" }}，${stringResource(vendorStatusLabel(status))}", style = MaterialTheme.typography.bodySmall)
             }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (preferences.advancedToolsEnabled) {

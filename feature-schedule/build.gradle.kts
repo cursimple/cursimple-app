@@ -89,7 +89,10 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons.extended)
     implementation(libs.zxing.core)
-    implementation(libs.apache.poi.scratchpad)
+    implementation(libs.apache.poi.scratchpad) {
+        exclude(group = "org.apache.commons", module = "commons-math3")
+        exclude(group = "commons-codec", module = "commons-codec")
+    }
     add(desktopPoi.name, libs.apache.poi.core)
     implementation(files(androidPoiJar))
     implementation(libs.apache.commons.collections)

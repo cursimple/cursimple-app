@@ -43,9 +43,9 @@ object AlarmDiagnostics {
         val silentGuard = preferences?.alarmKeepAliveEnabled ?: false
 
         val lines = buildList {
-            add(appContext.getString(R.string.alarm_diag_device) to "${Build.MANUFACTURER} ${Build.MODEL}")
+            add(context.getString(R.string.alarm_diag_device) to "${Build.MANUFACTURER} ${Build.MODEL}")
             add(
-                appContext.getString(R.string.alarm_diag_system) to appContext.getString(
+                context.getString(R.string.alarm_diag_system) to context.getString(
                     R.string.alarm_diag_system_value,
                     Build.VERSION.RELEASE,
                     Build.VERSION.SDK_INT,
@@ -53,20 +53,20 @@ object AlarmDiagnostics {
             )
 
             add(
-                appContext.getString(R.string.alarm_diag_notifications) to
-                    appContext.granted(hasNotificationPermission(appContext)),
+                context.getString(R.string.alarm_diag_notifications) to
+                    context.granted(hasNotificationPermission(appContext)),
             )
-            add(appContext.getString(R.string.alarm_diag_channel) to appContext.ringingChannelState())
+            add(context.getString(R.string.alarm_diag_channel) to context.ringingChannelState())
             add(
-                appContext.getString(R.string.alarm_diag_exact_alarm) to
-                    appContext.granted(canScheduleExactAlarms(appContext)),
-            )
-            add(
-                appContext.getString(R.string.alarm_diag_full_screen) to
-                    appContext.granted(canUseFullScreenIntent(appContext)),
+                context.getString(R.string.alarm_diag_exact_alarm) to
+                    context.granted(canScheduleExactAlarms(appContext)),
             )
             add(
-                appContext.getString(R.string.alarm_diag_battery) to appContext.getString(
+                context.getString(R.string.alarm_diag_full_screen) to
+                    context.granted(canUseFullScreenIntent(appContext)),
+            )
+            add(
+                context.getString(R.string.alarm_diag_battery) to context.getString(
                     if (isIgnoringBatteryOptimizations(appContext)) {
                         R.string.alarm_diag_battery_unrestricted
                     } else {
@@ -75,7 +75,7 @@ object AlarmDiagnostics {
                 ),
             )
             add(
-                appContext.getString(R.string.alarm_diag_power_save) to appContext.getString(
+                context.getString(R.string.alarm_diag_power_save) to context.getString(
                     if (isPowerSaveMode(appContext)) {
                         R.string.alarm_diag_power_save_on
                     } else {
@@ -83,9 +83,9 @@ object AlarmDiagnostics {
                     },
                 ),
             )
-            add(appContext.getString(R.string.alarm_diag_dnd) to appContext.interruptionFilterState())
+            add(context.getString(R.string.alarm_diag_dnd) to context.interruptionFilterState())
             add(
-                appContext.getString(R.string.alarm_diag_vendor_autostart) to appContext.getString(
+                context.getString(R.string.alarm_diag_vendor_autostart) to context.getString(
                     if (AlarmSettingsIntents.hasVendorAutoStartPage(appContext)) {
                         R.string.alarm_diag_vendor_autostart_present
                     } else {
@@ -95,20 +95,20 @@ object AlarmDiagnostics {
             )
 
             add(
-                appContext.getString(R.string.alarm_diag_keep_alive) to
-                    appContext.silentGuardState(silentGuard),
+                context.getString(R.string.alarm_diag_keep_alive) to
+                    context.silentGuardState(silentGuard),
             )
             add(
-                appContext.getString(R.string.alarm_diag_registered) to
-                    appContext.registeredSummary(records),
+                context.getString(R.string.alarm_diag_registered) to
+                    context.registeredSummary(records),
             )
             add(
-                appContext.getString(R.string.alarm_diag_next) to
-                    appContext.nextAlarmSummary(records),
+                context.getString(R.string.alarm_diag_next) to
+                    context.nextAlarmSummary(records),
             )
             add(
-                appContext.getString(R.string.alarm_diag_recent_rings) to
-                    appContext.recentRingSummary(),
+                context.getString(R.string.alarm_diag_recent_rings) to
+                    context.recentRingSummary(),
             )
         }
         return AlarmDiagnosticsReport(lines)

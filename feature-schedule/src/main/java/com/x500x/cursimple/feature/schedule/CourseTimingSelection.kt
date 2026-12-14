@@ -129,11 +129,8 @@ internal fun CourseDateMode(
                 val dateRows: @Composable () -> Unit = {
                     dates.forEach { date ->
                         val time = dateTimes[date.toEpochDay()] ?: defaultTime
-                        val timeSummary = time?.let {
-                            if (it.startNode == it.endNode) stringResource(R.string.schedule_node_single, it.startNode)
-                            else stringResource(R.string.schedule_node_range, it.startNode, it.endNode)
-                        }
-                        val label = listOfNotNull(formatPickerDate(date), timeSummary).joinToString(" · ")
+                        val timeSummary = time?.let { schedulePeriodText(it.startNode, it.endNode) }
+                        val label = listOfNotNull(formatPickerDate(date), timeSummary).joinToString(" ")
                         AppFilterChip(
                             selected = date in datesBeingEdited,
                             onClick = {

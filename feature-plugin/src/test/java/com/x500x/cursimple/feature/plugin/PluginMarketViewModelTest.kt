@@ -562,6 +562,29 @@ class PluginMarketViewModelTest {
     }
 
     @Test
+    fun `installThenSync opens plugin import automatically after confirmation and cancels on dismiss`() {
+        Harness(plugins = emptyList(), components = emptyList()).use { h ->
+            val target = repo("school/fresh", release = asset())
+            h.vm.installThenSync(target)
+            assertNotNull(h.state.installPreview)
+            assertNull(h.state.readyToSyncKey)
+
+            h.vm.confirmInstall()
+            assertEquals(record().installKey, h.state.readyToSyncKey)
+            h.vm.consumeReadyToSync()
+            assertNull(h.state.readyToSyncKey)
+
+            // Dismissing the install prompt clears pending auto-sync; a plain market install does not auto-sync.
+            h.vm.installThenSync(target)
+            assertNotNull(h.state.installPreview)
+            h.vm.dismissInstallPreview()
+            h.vm.installFromGitHub(target)
+            h.vm.confirmInstall()
+            assertNull(h.state.readyToSyncKey)
+        }
+    }
+
+    @Test
     fun `installed custom source uses account API before registry is fetched after restart`() {
         Harness(plugins = listOf("private/registry"), components = emptyList(), accounts = MutableStateFlow("alice:1")).use { h ->
             val installed = record(registrySource = "private/registry")
@@ -773,6 +796,20 @@ class PluginMarketViewModelTest {
         assertTrue(state.copy(installedPlugins = listOf(installed.copy(version = "3.0.0"))).availableUpdateKeys().isEmpty())
     }
 
+    @Test fun `update badges require an installed plugin or component even with cached releases`() {
+        val plugin = record().copy(sourceRepo = "school/plugin")
+        val component = record().copy(pluginId = "component", sourceRepo = "school/component", kind = "extension")
+        val state = PluginMarketUiState(
+            latestReleases = mapOf("school/plugin" to asset("3.0.0")),
+            allMarketRepos = listOf(repo("school/component", release = asset("3.0.0"))),
+        )
+
+        assertTrue(state.availableUpdateKeys().isEmpty())
+        assertEquals(setOf(plugin.installKey, component.installKey),
+            state.copy(installedPlugins = listOf(plugin, component)).availableUpdateKeys())
+        assertEquals(setOf(plugin.installKey), state.copy(installedPlugins = listOf(plugin)).availableUpdateKeys())
+    }
+
     @Test fun `one slow installed repository does not hide a completed update result`() {
         val gate = CompletableDeferred<Unit>()
         Harness().use { h ->
@@ -802,6 +839,173 @@ class PluginMarketViewModelTest {
                 restored.vm.refreshInstalledPluginVersions(automatic = true)
                 assertTrue(restored.ops.releaseCalls.isEmpty())
             }
+        }
+    }
+
+    @Test fun `batch update verifies safety flags new permissions skips blocked and installs selected items`() {
+        Harness(plugins = listOf("one/registry"), components = listOf("ext/registry")).use { h ->
+            val safePlugin = record().copy(
+                pluginId = "safe-p",
+                name = "安全插件",
+                version = "1.0.0",
+                sourceRepo = "school/safe",
+                permissions = listOf(com.x500x.cursimple.core.plugin.manifest.PluginPermission.ScheduleWrite),
+                allowedHosts = listOf("jwxt.a.edu.cn"),
+            )
+            val reviewComp = record().copy(
+                pluginId = "review-ext",
+                name = "通知组件",
+                version = "1.0.0",
+                sourceRepo = "school/review",
+                kind = PluginManifest.KIND_EXTENSION,
+                permissions = listOf(com.x500x.cursimple.core.plugin.manifest.PluginPermission.NetworkFetch),
+                allowedHosts = listOf("api.a.edu.cn"),
+            )
+            val badPlugin = record().copy(
+                pluginId = "bad-p",
+                name = "异常插件",
+                version = "1.0.0",
+                sourceRepo = "school/bad",
+            )
+            h.ops.installedPluginsFlow.value = listOf(safePlugin, reviewComp, badPlugin)
+            h.ops.release = { slug, _, _ -> asset("2.0.0") }
+            h.vm.refreshInstalledPluginVersions(force = true)
+            assertEquals(3, h.state.availableUpdateKeys().size)
+
+            h.ops.download = { r, _, _ -> r.fullName.toByteArray() }
+            h.ops.preview = { bytes, source ->
+                when (bytes.decodeToString()) {
+                    "school/safe" -> PluginInstallPreview(
+                        manifest = PluginManifest(
+                            id = "safe-p",
+                            name = "安全插件",
+                            version = "2.0.0",
+                            versionCode = 2,
+                            apiVersion = 2,
+                            entry = "main.js",
+                            permissions = listOf(com.x500x.cursimple.core.plugin.manifest.PluginPermission.ScheduleWrite),
+                            allowedHosts = listOf("jwxt.a.edu.cn"),
+                        ),
+                        checksumVerified = true,
+                        source = source,
+                    )
+                    "school/review" -> PluginInstallPreview(
+                        manifest = PluginManifest(
+                            id = "review-ext",
+                            name = "通知组件",
+                            version = "2.0.0",
+                            versionCode = 2,
+                            apiVersion = 2,
+                            entry = "main.js",
+                            kind = PluginManifest.KIND_EXTENSION,
+                            permissions = listOf(
+                                com.x500x.cursimple.core.plugin.manifest.PluginPermission.NetworkFetch,
+                                com.x500x.cursimple.core.plugin.manifest.PluginPermission.StoragePlugin,
+                            ),
+                            allowedHosts = listOf("api.a.edu.cn", "extra.b.edu.cn"),
+                        ),
+                        checksumVerified = true,
+                        source = source,
+                    )
+                    else -> PluginInstallPreview(
+                        manifest = PluginManifest(
+                            id = "bad-p",
+                            name = "异常插件",
+                            version = "2.0.0",
+                            versionCode = 2,
+                            apiVersion = 2,
+                            entry = "main.js",
+                        ),
+                        checksumVerified = false,
+                        source = source,
+                    )
+                }
+            }
+
+            h.vm.startBatchUpdate()
+            val batch = h.state.batchUpdate!!
+            assertFalse(batch.preparing)
+            assertEquals(3, batch.totalCount)
+            assertEquals(2, batch.readyCount)
+            assertEquals(1, batch.safeCount)
+            assertEquals(1, batch.reviewCount)
+            assertEquals(1, batch.blockedCount)
+
+            val reviewItem = batch.items.first { it.record.pluginId == "review-ext" }
+            assertEquals(BatchUpdateSafety.NeedsReview, reviewItem.safety)
+            assertEquals(listOf(com.x500x.cursimple.core.plugin.manifest.PluginPermission.StoragePlugin), reviewItem.newlyAddedPermissions)
+            assertEquals(listOf("extra.b.edu.cn"), reviewItem.newlyAddedHosts)
+
+            val badItem = batch.items.first { it.record.pluginId == "bad-p" }
+            assertEquals(BatchUpdateSafety.Blocked, badItem.safety)
+            assertFalse(badItem.selected)
+            assertFalse(badItem.canInstall)
+
+            // Search & category filter
+            assertEquals(1, filterBatchUpdateItems(batch.items, "通知", BatchUpdateFilter.All).size)
+            assertEquals(2, filterBatchUpdateItems(batch.items, "", BatchUpdateFilter.Plugins).size)
+            assertEquals(1, filterBatchUpdateItems(batch.items, "", BatchUpdateFilter.Extensions).size)
+
+            // Uncheck review item -> only safe plugin gets installed
+            h.vm.toggleBatchUpdateItem(reviewItem.installKey)
+            assertEquals(1, h.state.batchUpdate!!.selectedCount)
+
+            val installedRepos = mutableListOf<String?>()
+            h.ops.install = { _, _, sourceRepo, registrySource ->
+                installedRepos += sourceRepo
+                PluginInstallResult.Success(
+                    safePlugin.copy(version = "2.0.0", versionCode = 2, registrySource = registrySource),
+                )
+            }
+            h.vm.confirmBatchUpdate()
+            assertTrue(h.state.batchUpdate!!.completed)
+            assertEquals(1, h.state.batchUpdate!!.succeededCount)
+            assertEquals(listOf("school/safe"), installedRepos)
+            // Silent post-update refresh: installed list immediately shows the latest version and drops the update badge.
+            assertEquals("2.0.0", h.state.installedPlugins.first { it.pluginId == "safe-p" }.version)
+            assertFalse(safePlugin.installKey in h.state.availableUpdateKeys())
+            assertEquals("2.0.0", h.state.batchUpdate!!.items.first { it.record.pluginId == "safe-p" }.record.version)
+            assertFalse(h.state.isLoading)
+            assertFalse(h.state.isRefreshingReleases)
+
+            h.vm.dismissBatchUpdate()
+            assertNull(h.state.batchUpdate)
+        }
+    }
+
+    @Test fun `single plugin update silently refreshes installed version and clears update state`() {
+        Harness().use { h ->
+            val oldRecord = record().copy(version = "1.0.0", versionCode = 1)
+            val releaseAsset = asset("2.0.1")
+            val marketRepo = repo("school/one", release = releaseAsset)
+            h.ops.installedPluginsFlow.value = listOf(oldRecord)
+            h.ops.source = { _, _ -> listOf(marketRepo) }
+            h.ops.release = { _, _, _ -> releaseAsset }
+            h.vm.loadRegistry()
+            h.vm.refreshInstalledPluginVersions(force = true)
+            assertEquals(setOf(oldRecord.installKey), h.state.availableUpdateKeys())
+
+            // Even if manifest version inside the downloaded release slightly lags the tag (e.g. 2.0.0 vs v2.0.1),
+            // installing that exact release asset must immediately clear the update badge and show the installed version.
+            h.ops.preview = { _, source ->
+                PluginInstallPreview(
+                    PluginManifest("one", "one", version = "2.0.0", versionCode = 2, apiVersion = 2, entry = "main.js"),
+                    checksumVerified = true,
+                    source = source,
+                )
+            }
+            h.ops.install = { _, _, _, registrySource ->
+                PluginInstallResult.Success(oldRecord.copy(version = "2.0.0", versionCode = 2, registrySource = registrySource))
+            }
+
+            h.vm.installFromGitHub(marketRepo)
+            h.vm.confirmInstall()
+
+            assertEquals("2.0.0", h.state.installedPlugins.single().version)
+            assertTrue(h.state.availableUpdateKeys().isEmpty())
+            assertNull(availableUpgrade(h.state.installedPlugins.single(), h.state))
+            assertFalse(h.state.isLoading)
+            assertFalse(h.state.isRefreshingReleases)
         }
     }
 
@@ -859,6 +1063,7 @@ class PluginMarketViewModelTest {
         var preview: suspend (ByteArray, PluginInstallSource) -> PluginInstallPreview = { _, source ->
             PluginInstallPreview(PluginManifest("one", "one", version = "2", versionCode = 2, apiVersion = 2, entry = "main.js"), true, source)
         }
+        var install: (suspend (ByteArray, PluginInstallSource, String?, String?) -> PluginInstallResult)? = null
         var remove: suspend (String) -> Unit = {}
         override suspend fun fetchSource(source: PluginMarketSource, preferAccount: Boolean): List<GitHubRepoSummary> {
             sourceCalls += source to preferAccount
@@ -880,7 +1085,8 @@ class PluginMarketViewModelTest {
         override suspend fun previewPackage(bytes: ByteArray, source: PluginInstallSource) = preview(bytes, source)
         override suspend fun installPackage(bytes: ByteArray, source: PluginInstallSource, sourceRepo: String?, registrySource: String?): PluginInstallResult {
             installedOrigin = sourceRepo to registrySource
-            return PluginInstallResult.Success(record(registrySource))
+            return install?.invoke(bytes, source, sourceRepo, registrySource)
+                ?: PluginInstallResult.Success(record(registrySource))
         }
         override suspend fun removePlugin(pluginKey: String) = remove(pluginKey)
     }

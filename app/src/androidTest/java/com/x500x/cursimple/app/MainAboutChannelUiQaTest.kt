@@ -1,5 +1,8 @@
 package com.x500x.cursimple.app
 
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.Intent
 import android.graphics.Bitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -7,7 +10,10 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.x500x.cursimple.BuildConfig
 import com.x500x.cursimple.R
 import com.x500x.cursimple.core.data.*
+import com.x500x.cursimple.core.kernel.HiddenToolsActivation
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.Rule
@@ -45,14 +51,80 @@ class MainAboutChannelUiQaTest {
         assumeTrue(enabled())
         assumeTrue(BuildConfig.RELEASE_CHANNEL == "beta")
         val activity = compose.activity
-        compose.onNodeWithContentDescription(activity.getString(R.string.main_open_drawer)).performClick()
-        compose.onNodeWithText(activity.getString(R.string.screen_about)).performClick()
+        openAbout()
         compose.onAllNodesWithText(activity.getString(R.string.about_channel_beta)).onFirst().assertIsDisplayed()
         compose.onAllNodesWithText(activity.getString(R.string.about_channel_stable)).assertCountEquals(0)
         compose.onAllNodesWithText("v${BuildConfig.VERSION_NAME}").onFirst().assertIsDisplayed()
+        capture("channel")
+    }
+
+    @Test fun websiteAndVersionAreSeparateFromTheReleaseBadge() {
+        assumeTrue(enabled())
+        openAbout()
+        val version = compose.onNodeWithTag("about-version").assertIsDisplayed().assertHasClickAction()
+        val channel = compose.onNodeWithText(text(releaseChannelLabel())).assertIsDisplayed().assertHasNoClickAction()
+        assertTrue(version.fetchSemanticsNode().boundsInRoot.right < channel.fetchSemanticsNode().boundsInRoot.left)
+        val website = compose.onNodeWithText(text(R.string.about_link_website)).assertIsDisplayed().assertHasClickAction()
+        website.assertTextContains("cursimple.github.io")
+        capture("overview")
+        val urls = mutableListOf<String>()
+        val monitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                if (intent.action != Intent.ACTION_VIEW) return null
+                intent.dataString?.let(urls::add)
+                return Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
+            }
+        }
+        instrumentation.addMonitor(monitor)
+        try {
+            website.performClick()
+            compose.runOnIdle { assertEquals(listOf(CURSIMPLE_WEBSITE_URL), urls) }
+        } finally {
+            instrumentation.removeMonitor(monitor)
+        }
+    }
+
+    @Test fun diagnosticsAppearAsASeparateEntryAfterTappingOnlyTheVersion() {
+        assumeTrue(enabled())
+        openAbout()
+        val diagnostics = compose.onNodeWithText(text(R.string.settings_advanced_title))
+        diagnostics.assertDoesNotExist()
+        val version = compose.onNodeWithTag("about-version")
+        repeat(HiddenToolsActivation.TAP_TARGET - 1) { version.performClick() }
+        diagnostics.assertDoesNotExist()
+        version.performClick()
+        compose.waitUntil(10_000) { diagnostics.isDisplayed() }
+        diagnostics.assertIsDisplayed().assertTextContains(text(R.string.about_diagnostics_enabled))
+        version.assertHasNoClickAction()
+        capture("diagnostics-enabled")
+        diagnostics.performClick()
+        compose.onNodeWithText(text(R.string.settings_dest_dev_logs)).performScrollTo().assertIsDisplayed()
+        androidx.test.espresso.Espresso.pressBack()
+        diagnostics.assertIsDisplayed()
+    }
+
+    @Test fun technicalDetailsOpenSeparatelyAndReturnToAbout() {
+        assumeTrue(enabled())
+        openAbout()
+        compose.onNodeWithText(text(R.string.about_runtime_title)).assertDoesNotExist()
+        val details = compose.onNode(hasText(text(R.string.about_details_title)) and hasClickAction())
+        details.performScrollTo().performClick()
+        compose.onNodeWithText(text(R.string.about_runtime_title)).performScrollTo().assertIsDisplayed()
+        androidx.test.espresso.Espresso.pressBack()
+        details.assertIsDisplayed()
+    }
+
+    private fun text(res: Int) = compose.activity.getString(res)
+
+    private fun openAbout() {
+        compose.onNodeWithContentDescription(text(R.string.main_open_drawer)).performClick()
+        compose.onNodeWithText(text(R.string.screen_about)).performClick()
+    }
+
+    private fun capture(name: String) {
         compose.waitForIdle(); instrumentation.waitForIdleSync(); Thread.sleep(300)
         val bitmap = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
-        val file = File(context.filesDir, "main-about/main-about-${args.getString("qaVariant") ?: "normal"}.png")
+        val file = File(context.filesDir, "main-about/${args.getString("qaVariant") ?: "normal"}-$name.png")
         file.parentFile!!.mkdirs()
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }; bitmap.recycle()
     }

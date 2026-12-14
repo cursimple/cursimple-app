@@ -7,14 +7,18 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.x500x.cursimple.core.data.AppBackupStores
+import com.x500x.cursimple.core.data.SnapshotDecoder
+import com.x500x.cursimple.core.data.storeJson
 import com.x500x.cursimple.core.data.PreferencesStoreSnapshot
 import com.x500x.cursimple.core.data.R
 import com.x500x.cursimple.core.data.exportSnapshot
 import com.x500x.cursimple.core.data.restoreSnapshot
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.util.UUID
 
@@ -24,22 +28,44 @@ class TermProfileDataCorruptedException : IllegalStateException("学期数据已
 
 class DataStoreTermProfileRepository(
     context: Context,
-    private val json: Json = Json { ignoreUnknownKeys = true; encodeDefaults = true },
+    private val json: Json = storeJson,
 ) : TermProfileRepository {
 
     private val appContext = context.applicationContext
     private val store = appContext.termProfileStore
     private val listSerializer = ListSerializer(TermProfile.serializer())
+    private val terms = SnapshotDecoder(json, listSerializer)
 
-    override val termsFlow: Flow<List<TermProfile>> = store.data.map { prefs ->
-        prefs[KEY_TERMS_JSON]?.let { raw ->
-            runCatching { json.decodeFromString(listSerializer, raw) }.getOrNull()
-        }.orEmpty()
-    }
+    override val termsFlow: Flow<List<TermProfile>> = store.data.map { it[KEY_TERMS_JSON] }
+        .distinctUntilChanged()
+        .map { terms.decodeOrNull(it).orEmpty() }
+        .distinctUntilChanged()
 
     override val activeTermIdFlow: Flow<String> = store.data.map { prefs ->
         prefs[KEY_ACTIVE_TERM_ID].orEmpty()
+    }.distinctUntilChanged()
+
+    val pendingStartReviews: Flow<Map<String, String>> = store.data.map(::readReviews).distinctUntilChanged()
+
+    suspend fun requestStartReviews(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        store.edit { prefs ->
+            val validIds = readTerms(prefs).mapTo(hashSetOf()) { it.id }
+            val reviews = readReviews(prefs).filterKeys { it in validIds }.toMutableMap()
+            ids.filter { it in validIds }.forEach { reviews[it] = UUID.randomUUID().toString() }
+            prefs[KEY_START_REVIEWS] = json.encodeToString(reviews)
+        }
     }
+
+    suspend fun dismissStartReview(id: String, token: String) {
+        store.edit { prefs ->
+            val reviews = readReviews(prefs)
+            if (reviews[id] == token) prefs[KEY_START_REVIEWS] = json.encodeToString(reviews - id)
+        }
+    }
+
+    private fun readReviews(prefs: Preferences): Map<String, String> =
+        prefs[KEY_START_REVIEWS]?.let { json.decodeFromString<Map<String, String>>(it) }.orEmpty()
 
     override suspend fun activeTermId(): String = activeTermIdFlow.first()
 
@@ -126,6 +152,8 @@ class DataStoreTermProfileRepository(
         store.edit { prefs ->
             val list = readTerms(prefs).filterNot { it.id == id }
             prefs[KEY_TERMS_JSON] = json.encodeToString(listSerializer, list)
+            val reviews = readReviews(prefs)
+            if (id in reviews) prefs[KEY_START_REVIEWS] = json.encodeToString(reviews - id)
             if (prefs[KEY_ACTIVE_TERM_ID] == id) {
                 prefs[KEY_ACTIVE_TERM_ID] = list.firstOrNull()?.id.orEmpty()
             }
@@ -177,10 +205,10 @@ class DataStoreTermProfileRepository(
     }
 
     suspend fun exportBackupSnapshot(): PreferencesStoreSnapshot =
-        store.exportSnapshot(AppBackupStores.TERM_PROFILES)
+        store.exportSnapshot(AppBackupStores.TERM_PROFILES, setOf(KEY_START_REVIEWS.name))
 
     suspend fun restoreBackupSnapshot(snapshot: PreferencesStoreSnapshot) {
-        store.restoreSnapshot(snapshot)
+        store.restoreSnapshot(snapshot, setOf(KEY_START_REVIEWS.name))
     }
 
     /**
@@ -196,5 +224,6 @@ class DataStoreTermProfileRepository(
     private companion object {
         val KEY_TERMS_JSON = stringPreferencesKey("term_profiles_json")
         val KEY_ACTIVE_TERM_ID = stringPreferencesKey("active_term_id")
+        val KEY_START_REVIEWS = stringPreferencesKey("pending_term_start_reviews")
     }
 }

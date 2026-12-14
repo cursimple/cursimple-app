@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import com.x500x.cursimple.feature.plugin.ui.AppModalBottomSheet
@@ -80,9 +81,13 @@ internal fun MemoImportOptionsSheet(onCode: (String) -> Unit, onFile: () -> Unit
         }
         return
     }
-    AppModalBottomSheet(onDismissRequest = { if (!reading) onDismiss() },
+    AppModalBottomSheet(
+        onDismissRequest = { if (!reading) onDismiss() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        modifier = Modifier.testTag("memo-import-options")) {
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.testTag("memo-import-options"),
+    ) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
             .padding(bottom = 16.dp).navigationBarsPadding().imePadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(stringResource(R.string.memo_import_action), style = MaterialTheme.typography.titleLarge)

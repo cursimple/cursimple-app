@@ -6,6 +6,8 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.x500x.cursimple.core.data.AppBackupStores
+import com.x500x.cursimple.core.data.SnapshotDecoder
+import com.x500x.cursimple.core.data.storeJson
 import com.x500x.cursimple.core.data.PreferencesStoreSnapshot
 import com.x500x.cursimple.core.data.R
 import com.x500x.cursimple.core.data.exportSnapshot
@@ -24,10 +26,11 @@ private val Context.pluginRegistryStore by preferencesDataStore(name = "plugin_r
 
 class DataStorePluginRegistryRepository(
     context: Context,
-    private val json: Json = Json { ignoreUnknownKeys = true; encodeDefaults = true },
+    private val json: Json = storeJson,
 ) : PluginRegistryRepository {
     private val appContext = context.applicationContext
     private val store = appContext.pluginRegistryStore
+    private val plugins = SnapshotDecoder(json, ListSerializer(InstalledPluginRecord.serializer()))
 
     override val installedPluginsFlow: Flow<List<InstalledPluginRecord>> = store.data.map { preferences ->
         preferences.decodeInstalledPlugins()
@@ -93,7 +96,7 @@ class DataStorePluginRegistryRepository(
     private fun Preferences.decodeInstalledPlugins(): List<InstalledPluginRecord> {
         return this[KEY_INSTALLED_PLUGINS]?.let { raw ->
             runCatching {
-                json.decodeFromString(ListSerializer(InstalledPluginRecord.serializer()), raw)
+                plugins.decode(raw)
                     .map { record -> record.normalizeCompatibility() }
             }.getOrDefault(emptyList())
         }.orEmpty()

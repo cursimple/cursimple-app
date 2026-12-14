@@ -13,26 +13,48 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.x500x.cursimple.app.ClassScheduleApplication
+import com.x500x.cursimple.core.data.AppLocale
+import com.x500x.cursimple.core.data.toLocale
+import com.x500x.cursimple.core.plugin.install.isPluginInstallEnabled
+import com.x500x.cursimple.feature.plugin.home.PluginHomeRefresh
 import com.x500x.cursimple.core.reminder.logging.ReminderLogger
 import com.x500x.cursimple.feature.plugin.extension.ExtensionData
 import com.x500x.cursimple.feature.plugin.extension.nextIgnoredDeadline
 import com.x500x.cursimple.feature.plugin.extension.isIgnored
 import com.x500x.cursimple.feature.plugin.extension.isNotice
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import java.util.concurrent.TimeUnit
 
 /**
- * Network-constrained worker wakes every 30 minutes; components apply their own sync intervals.
+ * Network-constrained worker checks due components and opted-in school plugin homes.
  */
 class ExtensionSyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
         val container = (applicationContext as? ClassScheduleApplication)?.appContainer ?: return Result.success()
-        runCatching { container.extensionCoordinator.syncDue() }
-            .onFailure { ReminderLogger.warn("extension.worker.failed", emptyMap(), it) }
+        try {
+            container.extensionCoordinator.syncDue()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            ReminderLogger.warn("extension.worker.failed", emptyMap(), failure)
+        }
+        val installed = container.pluginManager.getInstalledPlugins()
+        val enabled = container.userPreferencesRepository.preferencesFlow.first().enabledPluginIds
+        val language = (AppLocale.current(applicationContext).toLocale()
+            ?: applicationContext.resources.configuration.locales[0]).toLanguageTag()
+        for (record in installed.filter { !it.isExtension && isPluginInstallEnabled(it, enabled, installed) }) {
+            PluginHomeRefresh.refreshDue(applicationContext, record, language) {
+                val current = container.pluginManager.getInstalledPlugins()
+                val keys = container.userPreferencesRepository.preferencesFlow.first().enabledPluginIds
+                current.any { it.packageRevision == record.packageRevision && isPluginInstallEnabled(it, keys, current) }
+            }
+        }
         return Result.success()
     }
 

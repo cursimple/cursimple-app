@@ -29,10 +29,11 @@ private val Context.scheduleDataStore: DataStore<Preferences> by preferencesData
 class DataStoreScheduleRepository(
     context: Context,
     private val termProfileRepository: TermProfileRepository? = null,
-    private val json: Json = Json { ignoreUnknownKeys = true; encodeDefaults = true },
+    private val json: Json = compactStoreJson,
 ) : ScheduleRepository {
 
     private val store = context.applicationContext.scheduleDataStore
+    private val activeSchedule = SnapshotDecoder(json, TermSchedule.serializer())
 
     private val activeScheduleJson = if (termProfileRepository != null) {
         combine(store.data, termProfileRepository.activeTermIdFlow) { preferences, termId ->
@@ -44,7 +45,7 @@ class DataStoreScheduleRepository(
 
     override val scheduleFlow: Flow<TermSchedule?> = activeScheduleJson
         .distinctUntilChanged()
-        .map { (_, raw) -> decodeSchedule(raw) }
+        .map { (_, raw) -> activeSchedule.decodeOrNull(raw) }
         .flowOn(Dispatchers.Default)
 
     override val lastPluginIdFlow: Flow<String> = store.data

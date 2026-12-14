@@ -2,88 +2,130 @@ package com.x500x.cursimple.feature.widget
 
 import android.app.AlarmManager
 import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
-import android.os.Build
-import com.x500x.cursimple.core.kernel.model.ClassSlotTime
-import com.x500x.cursimple.core.kernel.model.ScheduleEvent
-import com.x500x.cursimple.core.kernel.time.BeijingTime
 import com.x500x.cursimple.core.reminder.logging.ReminderLogger
-import java.time.LocalDateTime
-import java.time.ZoneId
+import com.x500x.cursimple.core.reminder.permission.canScheduleExactAlarms
 
-/** Refresh at advance, start and end boundaries, supplementing the periodic guard. */
 internal object WidgetBoundaryRefreshScheduler {
+    const val ACTION_BOUNDARY = "com.x500x.cursimple.feature.widget.action.REFRESH_DUE"
+    private const val REQUEST_CODE = 6420
+    private const val PREFS = "widget_refresh_deadlines"
+    @Volatile private var nextCheckAt = 0L
+    private var scheduledAt: Long? = null
+    private var exact = false
+    private var initialized = false
 
-    fun reschedule(
-        context: Context,
-        slots: List<ClassSlotTime>,
-        zone: ZoneId = BeijingTime.zone,
-        events: List<ScheduleEvent> = emptyList(),
-    ) {
-        val app = context.applicationContext
-        val alarmManager = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val now = LocalDateTime.now(zone)
-        val boundaries = widgetRefreshBoundaries(
-            slots = slots,
-            now = now,
-            limit = SLOT_COUNT,
-            eventSpans = widgetEventSpans(events, now.toLocalDate()),
-            includeCapsuleWarning = WidgetCatalog.entries(app)
-                .firstOrNull { it.id == CourseCapsuleWidgetReceiver.CATALOG_ID }
-                ?.let { WidgetCatalog.installedCount(app, it) > 0 } == true,
-        )
-        // Cancel unused boundary slots after the schedule shrinks.
-        for (index in boundaries.size until SLOT_COUNT) {
-            cancelSlot(app, alarmManager, index)
+    private fun deadlines(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun mayBeDue(now: Long) = now >= nextCheckAt
+
+    @Synchronized
+    fun record(context: Context, type: String, ids: IntArray, at: Long?) {
+        val prefs = deadlines(context)
+        val edit = prefs.edit()
+        for (id in ids) {
+            val key = "$type:$id"
+            if (at == null) edit.remove(key) else edit.putLong(key, at)
         }
-        boundaries.forEachIndexed { index, at ->
-            val triggerAtMillis = at.atZone(zone).toInstant().toEpochMilli()
-            runCatching {
-                scheduleSlot(alarmManager, triggerAtMillis, pendingIntent(app, index, PendingIntent.FLAG_UPDATE_CURRENT))
-            }.onFailure { error ->
-                ReminderLogger.warn(
-                    "widget.boundary_refresh.schedule.failure",
-                    mapOf("index" to index, "triggerAtMillis" to triggerAtMillis),
-                    error,
-                )
+        edit.apply()
+        schedule(context)
+    }
+
+    @Synchronized
+    fun remove(context: Context, ids: IntArray) {
+        val prefs = deadlines(context)
+        val edit = prefs.edit()
+        for (key in prefs.all.keys) {
+            if (key.substringAfter(':').toIntOrNull()?.let { it in ids } == true) edit.remove(key)
+        }
+        edit.apply()
+        schedule(context)
+    }
+
+    @Synchronized
+    fun initialize(context: Context) {
+        if (initialized) return
+        val app = context.applicationContext
+        val prefs = app.getSharedPreferences("widget_guard", Context.MODE_PRIVATE)
+        if (!prefs.getBoolean("legacy_boundaries_removed", false)) {
+            val legacy = Intent(app, WidgetAlarmGuardReceiver::class.java)
+                .setAction(WidgetAlarmGuardScheduler.ACTION_GUARD_TICK).setPackage(app.packageName)
+            for (index in 0 until 6) {
+                val operation = PendingIntent.getBroadcast(app, REQUEST_CODE + index, legacy,
+                    PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE) ?: continue
+                app.getSystemService(AlarmManager::class.java)?.cancel(operation)
+                operation.cancel()
+            }
+            prefs.edit().putBoolean("legacy_boundaries_removed", true).apply()
+        }
+        schedule(context)
+        initialized = true
+    }
+
+    @Synchronized
+    fun due(context: Context, now: Long): Map<String, IntArray> {
+        val prefs = deadlines(context)
+        val overdue = prefs.all.filterValues { it is Long && it <= now }
+        if (overdue.isEmpty()) return emptyMap()
+        val manager = AppWidgetManager.getInstance(context)
+        val edit = prefs.edit()
+        val groups = mutableMapOf<String, MutableList<Int>>()
+        val entries = WidgetCatalog.entries(context).associateBy { it.id }
+        for (key in overdue.keys) {
+            val type = key.substringBefore(':')
+            val id = key.substringAfter(':').toIntOrNull()
+            val entry = entries[type]
+            val provider = id?.let { manager.getAppWidgetInfo(it)?.provider }
+            if (id == null || entry == null || provider == null ||
+                provider != entry.provider && provider !in entry.vendorProviders) {
+                edit.remove(key)
+            } else {
+                groups.getOrPut(type) { mutableListOf() }.add(id)
+                edit.putLong(key, now + 60_000L)
             }
         }
+        edit.apply()
+        if (groups.isEmpty()) schedule(context)
+        return groups.mapValues { it.value.toIntArray() }
     }
 
-    private fun cancelSlot(context: Context, alarmManager: AlarmManager, index: Int) {
-        val operation = pendingIntent(context, index, PendingIntent.FLAG_NO_CREATE) ?: return
-        runCatching {
-            alarmManager.cancel(operation)
-            operation.cancel()
-        }
-    }
+    @Synchronized
+    fun ensureScheduled(context: Context) = schedule(context)
 
-    private fun scheduleSlot(alarmManager: AlarmManager, triggerAtMillis: Long, operation: PendingIntent?) {
+    private fun schedule(context: Context) {
+        val app = context.applicationContext
+        val at = deadlines(app).all.values.filterIsInstance<Long>().minOrNull()
+        nextCheckAt = at ?: Long.MAX_VALUE
+        val useExact = at != null && canScheduleExactAlarms(app)
+        if (scheduledAt == at && exact == useExact && at != null) return
+        val manager = app.getSystemService(AlarmManager::class.java) ?: return
+        val intent = Intent(app, WidgetAlarmGuardReceiver::class.java).setAction(ACTION_BOUNDARY).setPackage(app.packageName)
+        val flags = if (at == null) PendingIntent.FLAG_NO_CREATE else PendingIntent.FLAG_UPDATE_CURRENT
+        val operation = PendingIntent.getBroadcast(app, REQUEST_CODE, intent, flags or PendingIntent.FLAG_IMMUTABLE)
+        scheduledAt = null
         if (operation == null) return
-        val exactAllowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
-            runCatching { alarmManager.canScheduleExactAlarms() }.getOrDefault(false)
-        if (exactAllowed) {
-            alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, operation)
-        } else {
-            // Use inexact refresh when exact-alarm access is unavailable.
-            alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAtMillis, operation)
+        runCatching {
+            if (at == null) {
+                manager.cancel(operation)
+                operation.cancel()
+                return
+            }
+            exact = useExact
+            if (useExact) {
+                try {
+                    manager.setExact(AlarmManager.RTC, at, operation)
+                } catch (_: SecurityException) {
+                    exact = false
+                    manager.set(AlarmManager.RTC, at, operation)
+                }
+            } else {
+                manager.set(AlarmManager.RTC, at, operation)
+            }
+            scheduledAt = at
+        }.onFailure { error ->
+            ReminderLogger.warn("widget.boundary_refresh.schedule.failure", mapOf("triggerAtMillis" to at), error)
         }
     }
-
-    private fun pendingIntent(context: Context, index: Int, flags: Int): PendingIntent? {
-        val intent = Intent(context, WidgetAlarmGuardReceiver::class.java).apply {
-            action = WidgetAlarmGuardScheduler.ACTION_GUARD_TICK
-            setPackage(context.packageName)
-        }
-        return PendingIntent.getBroadcast(
-            context,
-            REQUEST_CODE_BASE + index,
-            intent,
-            flags or PendingIntent.FLAG_IMMUTABLE,
-        )
-    }
-
-    internal const val SLOT_COUNT = 6
-    private const val REQUEST_CODE_BASE = 6420
 }

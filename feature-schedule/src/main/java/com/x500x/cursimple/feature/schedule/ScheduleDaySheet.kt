@@ -7,7 +7,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import com.x500x.cursimple.feature.plugin.ui.AppModalBottomSheet
@@ -76,17 +78,23 @@ internal fun ScheduleDaySheet(
     onApply: (ScheduleDayChoice, String) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val motionEnabled = com.x500x.cursimple.feature.plugin.ui.AppMotion.isMotionEnabled(
+        androidx.compose.ui.platform.LocalContext.current,
+    )
+    val haptics = com.x500x.cursimple.feature.plugin.ui.rememberAppHaptics()
     var choice by remember(date) { mutableStateOf(initialChoice) }
     var holidayName by remember(date) { mutableStateOf(initialHolidayName) }
 
     AppModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -138,22 +146,26 @@ internal fun ScheduleDaySheet(
                 selected = choice == ScheduleDayChoice.Default,
                 title = stringResource(R.string.schedule_day_sheet_default),
                 subtitle = stringResource(R.string.schedule_day_sheet_default_desc),
-                onClick = { choice = ScheduleDayChoice.Default },
+                onClick = { haptics.tick(); choice = ScheduleDayChoice.Default },
             )
             AppRadioRow(
                 selected = choice == ScheduleDayChoice.Workday,
                 title = stringResource(R.string.schedule_day_sheet_workday),
                 subtitle = stringResource(R.string.schedule_day_sheet_workday_desc),
-                onClick = { choice = ScheduleDayChoice.Workday },
+                onClick = { haptics.tick(); choice = ScheduleDayChoice.Workday },
             )
             AppRadioRow(
                 selected = choice == ScheduleDayChoice.Holiday,
                 title = stringResource(R.string.schedule_day_sheet_holiday),
                 subtitle = stringResource(R.string.schedule_day_sheet_holiday_desc),
-                onClick = { choice = ScheduleDayChoice.Holiday },
+                onClick = { haptics.tick(); choice = ScheduleDayChoice.Holiday },
             )
 
-            if (choice == ScheduleDayChoice.Holiday) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = choice == ScheduleDayChoice.Holiday,
+                enter = if (motionEnabled) com.x500x.cursimple.feature.plugin.ui.AppMotion.revealEnter else androidx.compose.animation.EnterTransition.None,
+                exit = if (motionEnabled) com.x500x.cursimple.feature.plugin.ui.AppMotion.revealExit else androidx.compose.animation.ExitTransition.None,
+            ) {
                 AppOutlinedTextField(
                     value = holidayName,
                     onValueChange = { holidayName = it.take(20) },
@@ -171,9 +183,9 @@ internal fun ScheduleDaySheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
             ) {
-                AppDialogSecondaryButton(onClick = onDismiss) { Text(stringResource(R.string.schedule_action_cancel)) }
+                AppDialogSecondaryButton(onClick = { haptics.click(); onDismiss() }) { Text(stringResource(R.string.schedule_action_cancel)) }
                 Spacer(Modifier.size(8.dp))
-                AppDialogPrimaryButton(onClick = { onApply(choice, holidayName.trim()) }) {
+                AppDialogPrimaryButton(onClick = { haptics.click(); onApply(choice, holidayName.trim()) }) {
                     Text(stringResource(R.string.schedule_action_save))
                 }
             }

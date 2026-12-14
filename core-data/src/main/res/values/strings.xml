@@ -6,13 +6,13 @@
     <string name="data_timing_error_node_reversed">第 %1$d 行：起始节不能大于结束节</string>
     <string name="data_timing_error_time_format">第 %1$d 行：时间格式应为 HH:mm</string>
     <string name="data_timing_error_time_reversed">第 %1$d 行：开始时间必须早于结束时间</string>
-    <string name="data_timing_error_node_overlap">节次区间重叠：第 %1$d-%2$d 节与第 %3$d-%4$d 节</string>
+    <string name="data_timing_error_node_overlap">节次区间重叠：第 %1$s 节与第 %2$s 节</string>
 
-    <string name="data_timing_template_single11_name">单节制 · 11 节</string>
+    <string name="data_timing_template_single11_name">单节制 11 节</string>
     <string name="data_timing_template_single11_summary">上午 4 节、下午 4 节、晚上 3 节，示例时间，请按本校作息调整</string>
-    <string name="data_timing_template_block5_name">大节制 · 5 大节</string>
+    <string name="data_timing_template_block5_name">大节制 5 大节</string>
     <string name="data_timing_template_block5_summary">每大节连排 2 小节，示例时间，请按本校作息调整</string>
-    <string name="data_timing_template_single8_name">单节制 · 8 节（无晚课）</string>
+    <string name="data_timing_template_single8_name">单节制 8 节（无晚课）</string>
     <string name="data_timing_template_single8_summary">上午 4 节、下午 4 节，示例时间，请按本校作息调整</string>
 
     <string name="data_timing_slot_label_period">第%1$d节</string>

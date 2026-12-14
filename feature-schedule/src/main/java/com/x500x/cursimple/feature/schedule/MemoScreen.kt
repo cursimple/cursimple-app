@@ -1,6 +1,7 @@
 package com.x500x.cursimple.feature.schedule
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 
@@ -8,6 +9,9 @@ import com.x500x.cursimple.feature.plugin.ui.AppSearchField
 import com.x500x.cursimple.feature.plugin.ui.rememberAppHaptics
 import com.x500x.cursimple.feature.plugin.ui.AppConfirmationDialog
 import com.x500x.cursimple.feature.plugin.ui.AppDialogTone
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -63,6 +67,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -72,7 +77,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -87,6 +91,7 @@ import com.x500x.cursimple.core.kernel.model.memoComparator
 import com.x500x.cursimple.core.kernel.model.memoCourseKey
 import com.x500x.cursimple.core.kernel.model.visibleScheduleCourses
 import com.x500x.cursimple.core.kernel.time.BeijingTime
+import com.x500x.cursimple.feature.plugin.ui.AppMotion
 import com.x500x.cursimple.feature.plugin.ui.AppOutlinedButton
 import com.x500x.cursimple.feature.plugin.ui.appItemMotion
 import com.x500x.cursimple.feature.plugin.ui.pressFeedback
@@ -124,7 +129,7 @@ fun buildMemoNotebooks(courses: List<CourseItem>, memos: List<MemoNote>, otherTi
             MemoNotebook(
                 key = key,
                 title = first.title.trim(),
-                subtitle = listOf(first.teacher, first.location).filter { it.isNotBlank() }.joinToString(" · "),
+                subtitle = listOf(first.teacher, first.location).filter { it.isNotBlank() }.joinToString("  "),
                 orphan = false,
             )
         }
@@ -230,6 +235,9 @@ internal fun MemoScreen(
     val haptics = rememberAppHaptics()
     var searchQuery by rememberSaveable(searchOpen) { mutableStateOf("") }
     val searching = searchOpen && searchQuery.isNotBlank()
+    if (searchOpen) {
+        BackHandler { onCloseSearch() }
+    }
     // Editable note or new draft initialized with its course association.
     var editing by remember { mutableStateOf<MemoNote?>(null) }
     var pendingDelete by remember { mutableStateOf<MemoNote?>(null) }
@@ -286,7 +294,7 @@ internal fun MemoScreen(
             }
     }
     val courseSearchText = remember(notebooks) {
-        notebooks.associate { it.key to "${it.title} · ${it.subtitle}" }
+        notebooks.associate { it.key to listOf(it.title, it.subtitle).filter(String::isNotBlank).joinToString("  ") }
     }
     val visible = remember(memos, currentMemos, searchOpen, searchQuery, courseSearchText, now) {
         searchMemoNotes(
@@ -366,6 +374,7 @@ internal fun MemoScreen(
         MemoCompletionDialog(request.label, request.wasCompleted, onConfirm = {
             pendingCompletion = null
             memos.firstOrNull { it.id == request.noteId }?.let(request::applyTo)?.let(::update)
+            if (!request.wasCompleted) haptics.confirm()
         }, onDismiss = { pendingCompletion = null })
     }
 
@@ -588,7 +597,7 @@ private fun MemoStatsRow(
         MemoStatCard(
             label = stringResource(R.string.memo_stat_today),
             value = today,
-            accent = Color(0xFFA5600A),
+            accent = MaterialTheme.colorScheme.tertiary,
             selected = selected == MemoQuickFilter.Today,
             onClick = { haptics.click(); onSelect(if (selected == MemoQuickFilter.Today) null else MemoQuickFilter.Today) },
             modifier = Modifier.weight(1f),
@@ -613,15 +622,36 @@ private fun MemoStatCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val motionEnabled = AppMotion.isMotionEnabled(LocalContext.current)
+    val press = remember { MutableInteractionSource() }
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) accent.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surface,
+        animationSpec = if (motionEnabled) {
+            tween(AppMotion.SWITCH_MILLIS, easing = AppMotion.EmphasizedDecelerate)
+        } else snap(),
+        label = "memo_stat_container",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) accent else MaterialTheme.colorScheme.outlineVariant,
+        animationSpec = if (motionEnabled) {
+            tween(AppMotion.SWITCH_MILLIS, easing = AppMotion.EmphasizedDecelerate)
+        } else snap(),
+        label = "memo_stat_border",
+    )
+    val valueColor by animateColorAsState(
+        targetValue = if (value > 0 || selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = if (motionEnabled) {
+            tween(AppMotion.SWITCH_MILLIS, easing = AppMotion.EmphasizedDecelerate)
+        } else snap(),
+        label = "memo_stat_value",
+    )
     Surface(
         onClick = onClick,
+        interactionSource = press,
         shape = RoundedCornerShape(18.dp),
-        color = if (selected) accent.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surface,
-        border = androidx.compose.foundation.BorderStroke(
-            if (selected) 1.5.dp else 1.dp,
-            if (selected) accent else MaterialTheme.colorScheme.outlineVariant,
-        ),
-        modifier = modifier,
+        color = containerColor,
+        border = androidx.compose.foundation.BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
+        modifier = modifier.pressFeedback(press),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(horizontal = 14.dp, vertical = 10.dp),
@@ -634,7 +664,7 @@ private fun MemoStatCard(
                     lineHeight = 23.sp,
                     fontWeight = FontWeight.Bold,
                 ),
-                color = if (value > 0) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = valueColor,
             )
             AppAtomicText(
                 text = label,
@@ -780,9 +810,12 @@ private fun MemoCard(
                     }
                     Text(
                         text = note.title.ifBlank { stringResource(R.string.memo_untitled) },
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            textDecoration = if (note.completed) TextDecoration.LineThrough else null,
-                        ),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (note.completed) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
                         fontWeight = FontWeight.Bold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -889,26 +922,40 @@ private fun MemoDoneToggle(done: Boolean, onClick: () -> Unit) {
     val haptics = rememberAppHaptics()
     val primary = MaterialTheme.colorScheme.primary
     val label = stringResource(if (done) R.string.memo_mark_undone else R.string.memo_mark_done)
+    val press = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
-            .size(24.dp)
+            .size(48.dp)
             .clip(CircleShape)
-            .background(if (done) primary else Color.Transparent)
-            .border(2.dp, if (done) primary else MaterialTheme.colorScheme.outline, CircleShape)
-            .toggleable(value = done, role = Role.Checkbox) {
+            .pressFeedback(press, 0.92f)
+            .toggleable(
+                value = done,
+                role = Role.Checkbox,
+                interactionSource = press,
+                indication = androidx.compose.material3.ripple(),
+            ) {
                 haptics.click()
                 onClick()
             }
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
-        if (done) {
-            Icon(
-                imageVector = Icons.Rounded.Check,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.size(16.dp),
-            )
+        Box(
+            modifier = Modifier
+                .size(24.dp)
+                .clip(CircleShape)
+                .background(if (done) primary else Color.Transparent)
+                .border(2.dp, if (done) primary else MaterialTheme.colorScheme.outline, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (done) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
         }
     }
 }

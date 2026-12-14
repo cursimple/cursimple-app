@@ -20,6 +20,9 @@ internal class GridTimeline private constructor(
     val minMinute: Int? get() = anchors.firstOrNull()?.startMinute
     val maxMinute: Int? get() = anchors.lastOrNull()?.endMinute
 
+    fun indicatorVisibleAt(minute: Float): Boolean = hasTimedAnchors &&
+        minute >= (minMinute ?: 0) - 15 && minute <= (maxMinute ?: 1440) + 15
+
     fun slotTop(slotIndex: Int): Float = slotRows[slotIndex]?.top ?: slotIndex.toFloat()
 
     fun slotBottom(slotIndex: Int): Float = slotRows[slotIndex]?.let { it.top + it.height } ?: (slotIndex + 1f)

@@ -203,7 +203,7 @@ internal fun occurrenceInfo(occurrence: ScheduledCourseOccurrence, display: Sche
     if (occurrence.hasTime) "${clockText(occurrence.start)}–${clockText(occurrence.end)}" else stringResource(R.string.schedule_today_time_missing),
     occurrence.location.takeIf { display.locationVisible && it.isNotBlank() },
     occurrence.teacher.takeIf { display.teacherVisible && it.isNotBlank() },
-).joinToString(" · ")
+).joinToString("  ")
 
 /** Empty-state messages require known day state and no active or upcoming classes. */
 @Composable

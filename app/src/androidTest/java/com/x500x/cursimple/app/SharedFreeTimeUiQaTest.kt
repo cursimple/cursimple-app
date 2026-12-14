@@ -19,8 +19,6 @@ import com.x500x.cursimple.core.data.DataStoreUserPreferencesRepository
 import com.x500x.cursimple.core.kernel.model.CourseItem
 import com.x500x.cursimple.core.kernel.model.CourseTimeSlot
 import com.x500x.cursimple.app.theme.ClassScheduleTheme
-import com.x500x.cursimple.app.ai.AiImportConfig
-import com.x500x.cursimple.app.ai.AiScheduleImportClient
 import com.x500x.cursimple.app.webdav.WebDavClient
 import com.x500x.cursimple.app.webdav.WebDavConfig
 import com.x500x.cursimple.core.data.ThemeAccent
@@ -78,10 +76,9 @@ class SharedFreeTimeUiQaTest {
                 ImportExportScreen(schedule = null, manualCourses = myCourses, termName = null, termStartDate = java.time.LocalDate.of(2026, 9, 14),
                     timingProfile = null, temporaryScheduleOverrides = emptyList(),
                     webDavConfig = WebDavConfig("", "", ""), webDavClient = WebDavClient(),
-                    aiImportConfig = AiImportConfig("", "", ""), aiImportClient = AiScheduleImportClient(),
-                    onApplyImport = { _, _, _, _ -> }, onApplyTermStartDate = {},
+                    onApplyImport = { _, _, _, _, _ -> },
                     onCreateAppBackup = { error("Not used") }, onRestoreAppBackup = {},
-                    onOpenWebDavSettings = {}, onOpenAiImportSettings = {}, onBack = {})
+                    onOpenWebDavSettings = {}, onOpenAiImport = {}, onBack = {})
             }
         }
     }

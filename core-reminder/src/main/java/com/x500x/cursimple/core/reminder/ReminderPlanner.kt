@@ -19,9 +19,11 @@ import com.x500x.cursimple.core.reminder.model.ReminderPlan
 import com.x500x.cursimple.core.reminder.model.ReminderCustomOccupancy
 import com.x500x.cursimple.core.reminder.model.ReminderRule
 import com.x500x.cursimple.core.reminder.model.ReminderScopeType
+import com.x500x.cursimple.core.reminder.model.ReminderSyncWindow
 import com.x500x.cursimple.core.reminder.model.isLegacy
 import com.x500x.cursimple.core.reminder.model.notificationLabelFor
 import com.x500x.cursimple.core.reminder.model.stableText
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -51,36 +53,50 @@ class ReminderPlanner {
                 ),
             )
         }
-        val labelRules = enabledRules.filter {
-            it.scopeType == ReminderScopeType.LabelRule && it.labelActions.isNotEmpty()
-        }
-        val labelPlans = if (labelRules.isEmpty()) {
-            emptyList()
-        } else {
-            labelEvaluator.expandAll(
-                rules = labelRules,
-                schedule = schedule,
-                timingProfile = timingProfile,
-                fromDate = fromDate,
-                temporaryScheduleOverrides = temporaryScheduleOverrides,
-                holidayCalendar = holidayCalendar,
-                dayPolicy = dayPolicy,
-            )
-        }
-        val firstCoursePlans = enabledRules
-            .filter { it.scopeType == ReminderScopeType.FirstCourseOfPeriod }
-            .flatMap { rule ->
-                expandRule(
-                    rule = rule,
-                    schedule = schedule,
-                    timingProfile = timingProfile,
-                    fromDate = fromDate,
-                    temporaryScheduleOverrides = temporaryScheduleOverrides,
-                    customOccupancies = customOccupancies,
-                    holidayCalendar = holidayCalendar,
-                    dayPolicy = dayPolicy,
-                )
-            }
+        return expandActiveRules(enabledRules, schedule, timingProfile, fromDate, LocalDate.MAX,
+            temporaryScheduleOverrides, customOccupancies, holidayCalendar, dayPolicy)
+    }
+
+    internal fun expandWindow(
+        rules: List<ReminderRule>,
+        schedule: TermSchedule,
+        timingProfile: TermTimingProfile,
+        window: ReminderSyncWindow,
+        temporaryScheduleOverrides: List<TemporaryScheduleOverride>,
+        customOccupancies: List<ReminderCustomOccupancy>,
+        holidayCalendar: HolidayCalendarSettings,
+        dayPolicy: ReminderDayPolicy,
+    ): List<ReminderPlan> {
+        val zone = BeijingTime.zone
+        val active = rules.filter { it.enabled && !it.scopeType.isLegacy() }
+        val lead = active.maxOfOrNull { it.advanceMinutes.coerceAtLeast(0) } ?: return emptyList()
+        val start = Instant.ofEpochMilli(window.startMillis).atZone(zone).toLocalDate()
+        val end = Instant.ofEpochMilli(window.endMillis).atZone(zone).toLocalDate().plusDays((lead + 1439L) / 1440L)
+        return expandActiveRules(active, schedule, timingProfile, start, end,
+            temporaryScheduleOverrides, customOccupancies, holidayCalendar, dayPolicy)
+            .filter { it.triggerAtMillis in window.startMillis..window.endMillis }
+    }
+
+    private fun expandActiveRules(
+        rules: List<ReminderRule>,
+        schedule: TermSchedule,
+        timingProfile: TermTimingProfile,
+        fromDate: LocalDate,
+        throughDate: LocalDate,
+        temporaryScheduleOverrides: List<TemporaryScheduleOverride>,
+        customOccupancies: List<ReminderCustomOccupancy>,
+        holidayCalendar: HolidayCalendarSettings,
+        dayPolicy: ReminderDayPolicy,
+    ): List<ReminderPlan> {
+        val labelRules = rules.filter { it.scopeType == ReminderScopeType.LabelRule && it.labelActions.isNotEmpty() }
+        val firstRules = rules.filter { it.scopeType == ReminderScopeType.FirstCourseOfPeriod }
+        if (labelRules.isEmpty() && firstRules.isEmpty()) return emptyList()
+        val termStart = timingProfile.termStartLocalDate() ?: return emptyList()
+        val days = reminderDays(schedule, termStart, fromDate, throughDate, temporaryScheduleOverrides, holidayCalendar, dayPolicy)
+        val zone = BeijingTime.zone
+        val labelPlans = labelEvaluator.expandAll(labelRules, days, timingProfile)
+        val firstCoursePlans = firstCourseEvaluator.expandAll(firstRules, days, timingProfile, customOccupancies)
+            .mapNotNull { buildPlan(it.rule, it.course, it.courseDate, it.slot, zone) }
         return (labelPlans + firstCoursePlans)
             .distinctBy { it.planId }
             .sortedBy { it.triggerAtMillis }
@@ -96,41 +112,10 @@ class ReminderPlanner {
         holidayCalendar: HolidayCalendarSettings = HolidayCalendarSettings.NONE,
         dayPolicy: ReminderDayPolicy = ReminderDayPolicy(),
     ): List<ReminderPlan> {
-        if (rule.scopeType == ReminderScopeType.LabelRule) {
-            return labelEvaluator.expand(
-                rule = rule,
-                schedule = schedule,
-                timingProfile = timingProfile,
-                fromDate = fromDate,
-                temporaryScheduleOverrides = temporaryScheduleOverrides,
-                holidayCalendar = holidayCalendar,
-                dayPolicy = dayPolicy,
-            )
-        }
-        if (rule.scopeType == ReminderScopeType.FirstCourseOfPeriod) {
-            val zone = BeijingTime.zone
-            return firstCourseEvaluator.expand(
-                rule = rule,
-                schedule = schedule,
-                timingProfile = timingProfile,
-                fromDate = fromDate,
-                temporaryScheduleOverrides = temporaryScheduleOverrides,
-                customOccupancies = customOccupancies,
-                holidayCalendar = holidayCalendar,
-                dayPolicy = dayPolicy,
-            )
-                .mapNotNull { target ->
-                    buildPlan(
-                        rule = rule,
-                        course = target.course,
-                        courseDate = target.courseDate,
-                        slot = target.slot,
-                        zone = zone,
-                        titlePeriod = target.period,
-                    )
-                }
-                .distinctBy { it.planId }
-                .sortedBy { it.triggerAtMillis }
+        if (!rule.scopeType.isLegacy()) {
+            if (rule.scopeType == ReminderScopeType.LabelRule && !rule.enabled) return emptyList()
+            return expandActiveRules(listOf(rule), schedule, timingProfile, fromDate, LocalDate.MAX,
+                temporaryScheduleOverrides, customOccupancies, holidayCalendar, dayPolicy)
         }
         return schedule.dailySchedules
             .flatMap { it.courses }

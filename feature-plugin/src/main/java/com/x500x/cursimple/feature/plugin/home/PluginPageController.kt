@@ -8,7 +8,6 @@ import com.x500x.cursimple.core.plugin.install.InstalledPluginRecord
 import com.x500x.cursimple.core.plugin.manifest.PluginManifest
 import com.x500x.cursimple.feature.plugin.WebLoginCredential
 import com.x500x.cursimple.feature.plugin.WebLoginCredentialStore
-import com.x500x.cursimple.feature.plugin.extension.ExtensionFailureKind
 import com.x500x.cursimple.feature.plugin.extension.ExtensionRunMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -50,6 +49,9 @@ internal class PluginPageController(
     private val onLoginBusy: (PluginPageLoginBusy?) -> Unit = {},
     /** Moves the open sign-in sheet to another allowed address. */
     private val onLoginNavigate: (String) -> Unit = {},
+    /** Opens a full-screen interactive browser preview of the plugin's academic system. */
+    private val onOpenPreview: (PluginPagePreviewRequest) -> Unit = {},
+    private val isCurrentInstall: suspend () -> Boolean = { java.io.File(record.storagePath).isDirectory },
 ) {
     /** The sign-in page the user saved from the sheet, held until the page's next run uses it. */
     private var capturedPage: String? = null
@@ -88,6 +90,20 @@ internal class PluginPageController(
         emit("loginClosed", "{}")
     }
 
+    fun onPreviewDismissed() {
+        scope.launch(Dispatchers.Main.immediate) {
+            val saved = withContext(Dispatchers.IO) { credentials.hasSavedCredentials(record.pluginId) }
+            emit("previewClosed", buildJsonObject { put("credentialsSaved", saved) }.toString())
+        }
+    }
+
+    fun onCredentialsChanged() {
+        scope.launch(Dispatchers.Main.immediate) {
+            val saved = withContext(Dispatchers.IO) { credentials.hasSavedCredentials(record.pluginId) }
+            emit("credentialsChanged", buildJsonObject { put("credentialsSaved", saved) }.toString())
+        }
+    }
+
     /**
      * The sign-in sheet started ([loading]) or finished loading a page.
      * Only the address without its query goes to the page.
@@ -112,11 +128,13 @@ internal class PluginPageController(
     private suspend fun dispatch(method: String, args: JsonObject): JsonObject = when (method) {
         "init" -> init()
         "run" -> runScript(args)
+        "refreshHome" -> refreshHome(args)
         "storageGet" -> storageGet(args)
         "storageSet" -> storageSet(args)
         "storageRemove" -> storageRemove(args)
         "clearCredentials" -> clearCredentials()
         "openLogin" -> openLogin(args)
+        "openPreview" -> openPreview(args)
         "closeLogin" -> closeLogin()
         "setLoginMessage" -> setLoginMessage(args)
         "saveLogin" -> saveLogin()
@@ -134,7 +152,10 @@ internal class PluginPageController(
             put("theme", theme())
             put("online", isOnline())
             put("credentialsSaved", saved)
+            put("previewSupported", true)
             put("lastSyncAt", PluginSyncStamp.last(context, record.pluginId))
+            put("backgroundRefresh", manifest.home?.backgroundRefresh == true)
+            put("homeRefreshing", PluginHomeRefresh.isRefreshing(record))
             manifest.home?.runUrl?.let { url ->
                 runCatching { java.net.URI(url) }.getOrNull()?.let { put("runOrigin", "${it.scheme}://${it.rawAuthority}") }
             }
@@ -169,8 +190,22 @@ internal class PluginPageController(
         val page = if (fromCapture) capturedPage ?: throw PluginPageCodeException("no_captured_page") else null
         capturedPage = null
         return withContext(Dispatchers.IO) {
-            runPluginPageScript(context, manifest, script, mode, action, language, page)
+            runPluginPageScript(context, manifest, script, mode, action, language, page).result
         }
+    }
+
+    private suspend fun refreshHome(args: JsonObject): JsonObject {
+        if (manifest.home?.backgroundRefresh != true) throw PluginPageCodeException("unknown_command")
+        if (!isOnline()) throw PluginPageCodeException("offline")
+        val action = args["action"] as? JsonObject ?: JsonObject(emptyMap())
+        if (action.toString().length > MAX_ACTION_CHARS || "pageFromLogin" in action || "pageHtml" in action || "snapshot" in action) {
+            throw PluginPageCodeException("invalid_argument")
+        }
+        return PluginHomeRefresh.start(context.applicationContext, record, manifest, script, language, action,
+            joinOnly = (args["joinOnly"] as? JsonPrimitive)?.booleanOrNull == true,
+            automatic = (args["automatic"] as? JsonPrimitive)?.booleanOrNull == true,
+            isCurrent = isCurrentInstall,
+        ).await()
     }
 
     private suspend fun storageGet(args: JsonObject): JsonObject {
@@ -207,6 +242,21 @@ internal class PluginPageController(
         return JsonObject(emptyMap())
     }
 
+    private fun openPreview(args: JsonObject): JsonObject {
+        val requested = args.stringField("url")?.trim().orEmpty()
+        val url = requested.ifBlank {
+            manifest.home?.runUrl?.takeIf { it.isNotBlank() }
+                ?: manifest.home?.loginUrl?.takeIf { it.isNotBlank() }
+                ?: manifest.startUrl.orEmpty()
+        }
+        if (url.length > 2048 || !validLoginUrl(url, manifest.allowedHosts)) {
+            throw PluginPageCodeException("invalid_url")
+        }
+        val title = args.stringField("title").orEmpty().take(40)
+        onOpenPreview(PluginPagePreviewRequest(url, title))
+        return JsonObject(emptyMap())
+    }
+
     private fun closeLogin(): JsonObject {
         onLoginDismissed()
         onCloseLogin()
@@ -236,6 +286,7 @@ internal class PluginPageController(
     private fun followRunAddress(start: String): String? {
         var url = start
         repeat(PROBE_MAX_REDIRECTS + 1) {
+            if (!validLoginUrl(url, manifest.allowedHosts)) return url.substringBefore('?').substringBefore('#')
             val code: Int
             val location: String?
             val connection = runCatching { java.net.URL(url).openConnection() as java.net.HttpURLConnection }.getOrNull() ?: return null
@@ -291,19 +342,13 @@ internal class PluginPageController(
         val offline = !isOnline()
         val (code, detail) = when (failure) {
             is PluginPageCodeException -> failure.code to failure.detail
-            is PluginPageRunException -> (if (offline) "offline" else failure.kind.code()) to failure.message.orEmpty()
+            is PluginPageRunException -> (if (offline) "offline" else pluginHomeRunError(failure)) to failure.message.orEmpty()
             else -> (if (offline) "offline" else "failed") to failure.message.orEmpty()
         }
         return buildJsonObject {
             put("code", code)
             put("detail", detail.take(300))
         }
-    }
-
-    private fun ExtensionFailureKind.code(): String = when (this) {
-        ExtensionFailureKind.Unreachable -> "unreachable"
-        ExtensionFailureKind.Timeout -> "timeout"
-        ExtensionFailureKind.Script -> "script"
     }
 
     private fun isOnline(): Boolean = runCatching {

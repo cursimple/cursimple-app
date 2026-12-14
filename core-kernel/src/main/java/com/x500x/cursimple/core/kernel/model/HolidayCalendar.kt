@@ -2,6 +2,7 @@ package com.x500x.cursimple.core.kernel.model
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import java.time.LocalDate
 
 @Serializable
@@ -9,7 +10,9 @@ data class HolidayCalendarEntry(
     @SerialName("date") val date: String,
     @SerialName("kind") val kind: HolidayEntryKind = HolidayEntryKind.Holiday,
     @SerialName("name") val name: String = "",
-)
+) {
+    @Transient internal val parsedDate: LocalDate? = runCatching { LocalDate.parse(date) }.getOrNull()
+}
 
 @Serializable
 enum class HolidayEntryKind {
@@ -33,8 +36,7 @@ data class HolidayCalendarSettings(
     }
 }
 
-fun HolidayCalendarEntry.localDate(): LocalDate? =
-    runCatching { LocalDate.parse(date) }.getOrNull()
+fun HolidayCalendarEntry.localDate(): LocalDate? = parsedDate
 
 fun HolidayCalendarSettings.userEntryOn(date: LocalDate): HolidayCalendarEntry? =
     entries.lastOrNull { it.localDate() == date }

@@ -29,14 +29,16 @@
     <string name="schedule_node_end_label">结束节</string>
     <string name="schedule_weeks_label">周次</string>
     <string name="schedule_swap_title">拖动调课</string>
-    <string name="schedule_swap_hint">长按课程块拖到另一列的某一格，松手后确认即可调课。</string>
+    <string name="schedule_swap_hint">长按左边的课程，拖到右边要上的节次。</string>
+    <string name="schedule_swap_source_date">原上课日期</string>
+    <string name="schedule_swap_destination_date">调到日期</string>
+    <string name="schedule_swap_source_detail">原上课日期 %1$s</string>
+    <string name="schedule_swap_destination_detail">调到 %1$s，%2$s</string>
+    <string name="schedule_swap_period">第 %1$s 节</string>
     <string name="schedule_swap_no_timing">还没设置节次上课时间，先去设置里配好作息。</string>
-    <string name="schedule_swap_change_day">点这里换一天</string>
     <string name="schedule_swap_confirm_title">确认调课</string>
-    <string name="schedule_swap_confirm_body">把「%1$s」调到 %2$s 第 %3$s 节？</string>
-    <string name="schedule_swap_confirm_body_slot">把「%1$s」调到 %2$s %3$s？</string>
     <string name="schedule_swap_confirm_action">调过去</string>
-    <string name="schedule_swap_confirm_holiday">注意：%1$s 这天是休息日，调过去后这门课照常上、照常响闹钟。</string>
+    <string name="schedule_swap_confirm_holiday">%1$s 是休息日，这门课仍会显示在调到日期。</string>
     <string name="schedule_week_teacher_title">各周授课教师</string>
     <string name="schedule_week_teacher_default">默认教师：%1$s</string>
     <string name="schedule_week_teacher_no_default">还没填默认教师</string>
@@ -106,7 +108,7 @@
     <string name="schedule_reminder_set_exam_title">设置考试闹钟</string>
     <string name="schedule_reminder_set_title">设置闹钟</string>
     <string name="schedule_location_tbd">地点待定</string>
-    <string name="schedule_course_reminder_subtitle">%1$s · %2$s · %3$s</string>
+    <string name="schedule_course_reminder_subtitle">%1$s %2$s %3$s</string>
     <string name="schedule_advance_minutes_label">提前分钟数</string>
     <string name="schedule_advance_minutes_error">请输入 0 到 720 分钟</string>
     <string name="schedule_reminder_save_exam">保存考试闹钟</string>
@@ -200,20 +202,23 @@
     <string name="schedule_alarm_permission_gate_recommended">建议开启，让闹钟更稳定</string>
     <string name="schedule_reminder_action_remind">响铃</string>
     <string name="schedule_reminder_action_skip">跳过</string>
-    <string name="schedule_course_detail_header">%1$s%2$s · %3$s</string>
-    <string name="schedule_course_detail_exam_prefix">"考试 · "</string>
+    <string name="schedule_course_detail_header">%1$s%2$s %3$s</string>
+    <string name="schedule_course_detail_exam_prefix">"考试 "</string>
     <string name="schedule_course_detail_same_slot">同位置 %1$d 门：</string>
     <string name="schedule_course_detail_class_time">上课时间</string>
     <string name="schedule_course_detail_weeks">上课周次</string>
     <string name="schedule_course_detail_countdown">考试倒计时</string>
-    <string name="schedule_course_detail_countdown_body">%1$d 月 %2$d 日 · %3$s</string>
+    <string name="schedule_course_detail_countdown_body">%1$d 月 %2$d 日，%3$s</string>
     <string name="schedule_course_detail_location">地点</string>
     <string name="schedule_course_detail_teacher">授课教师</string>
     <string name="schedule_course_detail_source">数据来源</string>
     <string name="schedule_course_detail_source_term">来源学期</string>
     <string name="schedule_source_manual">手动添加</string>
-    <string name="schedule_source_plugin">插件同步</string>
-    <string name="schedule_source_plugin_edited">插件同步（已手动修改）</string>
+    <string name="schedule_source_plugin">插件导入</string>
+    <string name="schedule_source_plugin_named">插件导入（%1$s）</string>
+    <string name="schedule_source_generic">通用导入</string>
+    <string name="schedule_source_generic_named">通用导入（%1$s）</string>
+    <string name="schedule_source_plugin_edited">手动修改</string>
     <string name="schedule_course_detail_temp_cancel">临时取消</string>
     <string name="schedule_course_detail_restore_cancel_short">恢复上课</string>
     <string name="schedule_action_delete">删除</string>
@@ -226,6 +231,16 @@
     <string name="schedule_note_over_limit">已超出 %1$d 字，最多 %2$d 字</string>
     <string name="schedule_action_clear">清空</string>
     <string name="schedule_note_empty">这门课还没留下小纸条，点「添加」写一句吧</string>
+    <string name="schedule_note_session_empty">这节课还没写备注，点「添加」只给这一节记一句</string>
+    <string name="schedule_note_scope_session">仅这节课</string>
+    <string name="schedule_note_scope_session_date">%1$d 月 %2$d 日 这节课</string>
+    <string name="schedule_note_scope_course">整门课</string>
+    <string name="schedule_library_filter_noted">已标注 %1$d</string>
+    <string name="schedule_library_note_badge">已标注</string>
+    <string name="schedule_library_note_badge_count">已标注 %1$d 条</string>
+    <string name="schedule_library_note_date">%1$d 月 %2$d 日</string>
+    <string name="schedule_library_note_edit_title">编辑课程备注</string>
+    <string name="schedule_library_noted_empty">还没有单独标注过的课程</string>
     <string name="schedule_exam_mute_title">全局考试闹钟</string>
     <string name="schedule_exam_mute_disabled">未开启，请到提醒页的「闹钟」里开启</string>
     <string name="schedule_exam_mute_muted">本场考试已临时取消闹钟</string>
@@ -241,6 +256,8 @@
     <string name="schedule_exam_mute_this">取消本场</string>
     <string name="schedule_status_week_unknown">周次未知</string>
     <string name="schedule_status_other_week">非本周</string>
+    <string name="schedule_import_preview_added">本次新增</string>
+    <string name="schedule_import_preview_context">其他课程</string>
     <string name="schedule_status_on_holiday">放假</string>
     <string name="schedule_status_cancelled">已停课</string>
     <string name="schedule_status_manual">手动</string>
@@ -291,7 +308,7 @@
     <plurals name="schedule_placeholder_count">
         <item quantity="other">隐藏占位课 %1$d 个</item>
     </plurals>
-    <string name="schedule_placeholder_summary">周%1$s · %2$s-%3$s · %4$s</string>
+    <string name="schedule_placeholder_summary">周%1$s %2$s-%3$s，%4$s</string>
     <string name="schedule_rule_unnamed">未命名规则</string>
     <string name="schedule_cd_delete_rule">删除规则</string>
     <string name="schedule_defaults_title">默认闹钟设置</string>
@@ -301,7 +318,7 @@
     <string name="schedule_ring_count">响铃次数</string>
     <string name="schedule_exam_card_title">考试闹钟</string>
     <plurals name="schedule_exam_summary">
-        <item quantity="other">%1$s · %2$s · 响铃 %3$d 秒 · 间隔 %4$d 秒 · %5$d 次</item>
+        <item quantity="other">%1$s，%2$s，响铃 %3$d 秒，间隔 %4$d 秒，%5$d 次</item>
     </plurals>
     <string name="schedule_exam_confirm_title">确认考试闹钟参数</string>
     <string name="schedule_exam_confirm_intro">将按默认闹钟设置，为课表里的每一场考试单独创建闹钟。</string>
@@ -314,13 +331,13 @@
     <string name="schedule_course_reminder_card_title">单课闹钟</string>
     <string name="schedule_course_reminder_card_subtitle">只对这一门课生效，共 %1$d 条</string>
     <string name="schedule_course_unnamed">未命名课程</string>
-    <string name="schedule_course_rule_summary">提前 %1$d 分钟 · %2$s</string>
+    <string name="schedule_course_rule_summary">提前 %1$d 分钟，%2$s</string>
     <string name="schedule_cd_delete_reminder">删除闹钟</string>
     <string name="schedule_legacy_card_title">失效规则</string>
     <plurals name="schedule_legacy_card_subtitle">
         <item quantity="other">旧版本留下的 %1$d 条规则不会再触发闹钟，删除后可用新规则重建</item>
     </plurals>
-    <string name="schedule_legacy_rule_summary">提前 %1$d 分钟 · 已停止触发</string>
+    <string name="schedule_legacy_rule_summary">提前 %1$d 分钟，已停止触发</string>
     <string name="schedule_cd_delete_legacy">删除失效规则</string>
     <string name="schedule_status_no_plugin_installed">请先安装并启用至少一个插件</string>
     <string name="schedule_status_sync_opening">正在打开登录取数流程...</string>
@@ -338,16 +355,30 @@
     <string name="schedule_status_move_blocked">目标位置已有课程</string>
     <string name="schedule_status_move_manual_only">只能移动手动添加的课程</string>
     <string name="schedule_status_course_moved">已移动到%1$s第%2$d节</string>
-    <string name="schedule_status_course_span_changed">已改为第 %1$d-%2$d 节</string>
+    <string name="schedule_status_course_span_changed">已改为%1$s</string>
     <string name="schedule_status_course_updated">已保存 %1$s</string>
     <string name="schedule_status_course_overridden">已转为手动课程：%1$s</string>
     <string name="schedule_library_search">搜课名、老师或地点</string>
     <string name="schedule_library_sort_weekday">按星期</string>
     <string name="schedule_library_sort_title">按名称</string>
     <string name="schedule_library_sort_source">按来源</string>
-    <string name="schedule_library_source_plugin">插件</string>
-    <string name="schedule_library_source_manual">手动</string>
-    <string name="schedule_library_source_manual_edited">已改</string>
+    <string name="schedule_library_sort">课程排序</string>
+    <string name="schedule_library_weekday">星期</string>
+    <string name="schedule_library_title">名称</string>
+    <string name="schedule_library_source">来源</string>
+    <string name="schedule_library_filtered_count">课程 %1$d/%2$d</string>
+    <string name="schedule_library_filter_weekday">按星期筛选</string>
+    <string name="schedule_library_filter_title">按名称筛选</string>
+    <string name="schedule_library_filter_source">按来源筛选</string>
+    <string name="schedule_library_filter_search">搜索课程名称</string>
+    <string name="schedule_library_filter_all">不限</string>
+    <string name="schedule_library_filter_reset">清除筛选</string>
+    <string name="schedule_library_filter_apply">查看 %1$d 条</string>
+    <string name="schedule_library_source_external">外部导入</string>
+    <string name="schedule_library_source_plugin">插件导入</string>
+    <string name="schedule_library_source_generic">通用导入</string>
+    <string name="schedule_library_source_manual">手动添加</string>
+    <string name="schedule_library_source_manual_edited">手动修改</string>
     <plurals name="schedule_library_group_count">
         <item quantity="other">%1$d 门</item>
     </plurals>
@@ -452,7 +483,7 @@
     <string name="schedule_conflict_week_segment_range">%1$d-%2$d</string>
     <string name="schedule_conflict_week_segment_separator">、</string>
     <string name="schedule_conflict_week_segments">%1$s 周</string>
-    <string name="schedule_conflict_week_segments_one">%1$s 周</string>
+    <string name="schedule_conflict_week_segments_one">第 %1$s 周</string>
     <plurals name="schedule_conflict_week_summary">
         <item quantity="other">%1$d-%2$d 周内共 %3$d 周</item>
     </plurals>
@@ -461,7 +492,7 @@
     <string name="schedule_conflict_kind_exam_vs_exam">两场考试</string>
     <string name="schedule_conflict_pair_title">%1$s × %2$s</string>
     <string name="schedule_conflict_warning">和已有课程时间重叠：%1$s。确认要这样排就直接保存。</string>
-    <string name="schedule_conflict_warning_item">%1$s（%2$s · %3$s）</string>
+    <string name="schedule_conflict_warning_item">%1$s（%2$s，%3$s）</string>
     <string name="schedule_conflict_warning_separator">；</string>
     <string name="schedule_conflict_warning_overflow">等 %1$d 门</string>
     <string name="schedule_holiday_unnamed">放假</string>
@@ -532,6 +563,10 @@
     <string name="schedule_major_period_single">第 %1$d 大节</string>
     <string name="schedule_major_period_range">第 %1$d-%2$d 大节</string>
     <string name="schedule_weeks_detail_unspecified">全部周（未指定具体周次）</string>
+    <plurals name="schedule_weeks_detail_explicit">
+        <item quantity="other">第 %1$s 周</item>
+    </plurals>
+    <string name="schedule_weeks_detail_separator">、</string>
     <plurals name="schedule_weeks_detail_consecutive">
         <item quantity="other">%1$d-%2$d 周（连续 %3$d 周）</item>
     </plurals>
@@ -577,7 +612,7 @@
     <string name="schedule_move_dialog_later">往后一节</string>
     <string name="schedule_move_dialog_overlap">这个位置已经有：%1$s。移过去两门课会并排显示。</string>
     <string name="schedule_move_dialog_confirm">移动到这里</string>
-    <string name="schedule_day_sheet_title">%1$d 月 %2$d 日 · %3$s</string>
+    <string name="schedule_day_sheet_title">%1$d 月 %2$d 日 %3$s</string>
     <string name="schedule_day_sheet_current_holiday">当前按「%1$s」放假，这一天不出课也不响闹钟</string>
     <string name="schedule_day_sheet_current_normal">当前照常上课</string>
     <string name="schedule_day_sheet_default">跟随节假日日历</string>
@@ -614,7 +649,7 @@
     <string name="schedule_import_new_term_default">新课表</string>
     <string name="schedule_makeup_workday_tag">调休</string>
     <string name="schedule_week_parity_custom">自选</string>
-    <string name="schedule_weeks_summary">%1$s · 共 %2$d 周</string>
+    <string name="schedule_weeks_summary">%1$s，共 %2$d 周</string>
     <string name="schedule_weeks_unset">还没选周次</string>
     <string name="schedule_weeks_fill_term">整个学期</string>
     <string name="free_time_title">空闲时段对比</string>
@@ -649,14 +684,14 @@
     <string name="stats_attendance">出勤</string>
     <string name="stats_attendance_none">还没有出勤记录，到课了就点一下吧</string>
     <string name="stats_attendance_rate">到课率 %1$d%%</string>
-    <string name="stats_attendance_counts">到课 %1$d · 缺勤 %2$d · 请假 %3$d</string>
+    <string name="stats_attendance_counts">到课 %1$d，缺勤 %2$d，请假 %3$d</string>
     <string name="attendance_title">出勤</string>
     <string name="attendance_this_session">%1$d 月 %2$d 日 这节课</string>
     <string name="attendance_not_yet">%1$d 月 %2$d 日 还没到，上课后再标记</string>
     <string name="attendance_present">到课</string>
     <string name="attendance_absent">缺勤</string>
     <string name="attendance_leave">请假</string>
-    <string name="attendance_totals">已到 %1$d 次 · 缺勤 %2$d 次 · 请假 %3$d 次</string>
+    <string name="attendance_totals">已到 %1$d 次，缺勤 %2$d 次，请假 %3$d 次</string>
     <string name="attendance_remaining">还能缺勤 %1$d 次</string>
     <string name="attendance_at_limit">缺勤已到上限，不能再缺了</string>
     <string name="attendance_over_limit">已超出缺勤上限 %1$d 次</string>
@@ -718,6 +753,8 @@
     <string name="schedule_status_week_active">第 %1$d 周有课</string>
     <string name="schedule_status_week_inactive">第 %1$d 周不上</string>
     <string name="schedule_moved_badge">调</string>
+    <string name="schedule_moved_description">调入课程</string>
+    <string name="schedule_course_detail_moved_weeks">从第 %1$d 周调入\n原排课 %2$s</string>
     <string name="schedule_library_add_event">添加事务</string>
     <string name="schedule_library_tab_courses">课程 %1$d</string>
     <string name="schedule_library_tab_events">事务 %1$d</string>
@@ -775,12 +812,12 @@
     </plurals>
     <string name="schedule_zoom_reset">恢复原比例</string>
     <string name="schedule_zoom_percent">%1$d%%</string>
-    <string name="schedule_zoom_percent_max">%1$d%% · 最大</string>
+    <string name="schedule_zoom_percent_max">%1$d%%（最大）</string>
     <string name="memo_notebook_other">其他</string>
     <string name="memo_notebook_all">全部</string>
     <string name="memo_notebook_orphan">这门课已不在当前课表里，笔记还留着</string>
     <string name="memo_notebook_other_desc">不属于哪门课的笔记放在这里</string>
-    <string name="memo_notebook_counts">%1$d 条笔记 · %2$d 条待办</string>
+    <string name="memo_notebook_counts">%1$d 条笔记，%2$d 条待办</string>
     <string name="memo_priority_high">高</string>
     <string name="memo_priority_medium">中</string>
     <string name="memo_priority_low">低</string>
@@ -807,9 +844,9 @@
     <string name="memo_reopen_confirm_body">要将“%1$s”恢复为未完成吗？</string>
     <string name="memo_reopen_confirm_action">恢复未完成</string>
     <string name="memo_mark_undone">标记未完成</string>
-    <string name="memo_due_overdue">已逾期 %1$s · %2$s</string>
-    <string name="memo_due_today">今天截止 · %1$s</string>
-    <string name="memo_due_soon">还剩 %1$s · %2$s</string>
+    <string name="memo_due_overdue">已逾期 %1$s，%2$s</string>
+    <string name="memo_due_today">今天截止 %1$s</string>
+    <string name="memo_due_soon">还剩 %1$s，%2$s</string>
     <string name="memo_due_later">%1$s 截止</string>
     <string name="memo_due_pattern">M月d日 HH:mm</string>
     <string name="memo_due_pattern_year">yyyy年M月d日 HH:mm</string>
@@ -845,7 +882,7 @@
     <string name="memo_editor_pin_desc">置顶的笔记总排在最前面</string>
     <string name="memo_editor_delete">删除这条笔记</string>
     <plurals name="memo_more_lines"><item quantity="other">还有 %1$d 行</item></plurals>
-    <plurals name="memo_done_header"><item quantity="other">已完成 · %1$d</item></plurals>
+    <plurals name="memo_done_header"><item quantity="other">已完成 %1$d</item></plurals>
     <plurals name="memo_days"><item quantity="other">%1$d 天</item></plurals>
     <plurals name="memo_hours"><item quantity="other">%1$d 小时</item></plurals>
     <plurals name="memo_minutes"><item quantity="other">%1$d 分钟</item></plurals>
@@ -860,7 +897,7 @@
     <string name="memo_share">分享</string>
     <string name="memo_share_title">分享笔记</string>
     <string name="memo_share_scope_all">全部笔记</string>
-    <string name="memo_share_scope_summary">%1$s · %2$s</string>
+    <string name="memo_share_scope_summary">%1$s，%2$s</string>
     <plurals name="memo_share_count"><item quantity="other">%1$d 条笔记</item></plurals>
     <string name="memo_share_empty">这里还没有可以分享的笔记哦</string>
     <string name="memo_share_format_image">图片</string>
@@ -876,8 +913,8 @@
     <string name="memo_share_launch_failed">没有找到可以接收的应用</string>
     <string name="memo_share_retry">重试</string>
     <string name="memo_share_chooser">分享到</string>
-    <string name="memo_share_doc_title">课简笔记 · %1$s</string>
-    <plurals name="memo_share_doc_subtitle"><item quantity="other">%1$s 导出 · 共 %2$d 条</item></plurals>
+    <string name="memo_share_doc_title">课简笔记 %1$s</string>
+    <plurals name="memo_share_doc_subtitle"><item quantity="other">%1$s 导出，共 %2$d 条</item></plurals>
     <string name="memo_share_priority">%1$s优先级</string>
     <string name="memo_share_completed">已完成</string>
     <string name="schedule_today_rest">今天休息</string>
@@ -885,7 +922,7 @@
     <string name="schedule_today_next">下一节课</string>
     <string name="schedule_today_empty">今天没有课程</string>
     <string name="schedule_today_finished">今天的课程已结束</string>
-    <string name="schedule_today_count">今日 %1$d 门课 · 待上 %2$d 门</string>
+    <string name="schedule_today_count">今日 %1$d 门课，待上 %2$d 门</string>
     <string name="schedule_alarm_allow_holiday">节假日也响</string>
     <string name="schedule_alarm_allow_holiday_desc">仅对这个闹钟生效。默认跟随节假日跳过设置；手动静音日期优先。</string>
     <string name="schedule_alarm_holiday_skipped">这一天是假日：此闹钟将自动跳过，不响铃不震动</string>
@@ -896,13 +933,15 @@
     <string name="schedule_today_seconds_to_start">还有 %1$d 分 %2$02d 秒上课</string>
     <string name="schedule_today_seconds_to_end">还有 %1$d 分 %2$02d 秒下课</string>
     <string name="schedule_today_minutes_to_end">还有 %1$d 分钟下课</string>
-    <string name="schedule_today_next_brief">下一节：%1$s · %2$s</string>
+    <string name="schedule_today_next_brief">下一节：%1$s %2$s</string>
     <string name="schedule_today_week_unknown">开学日期未设置，暂按星期显示，请核对周次</string>
     <string name="schedule_today_pending">待上课</string>
     <string name="schedule_today_done">已结束</string>
     <string name="schedule_today_open_course_hint">点击课程查看详情，修改时间、地点或提醒。</string>
     <string name="schedule_today_hours_to_start">还有 %1$d 小时 %2$d 分钟上课</string>
-    <string name="schedule_today_conflict_short">%1$d 处冲突</string>
+    <plurals name="schedule_today_conflict_short">
+        <item quantity="other">%1$d 处冲突</item>
+    </plurals>
     <string name="schedule_today_date_header">%1$d月%2$d日 %3$s</string>
     <string name="schedule_today_progress_desc">今天已上 %1$d 门，共 %2$d 门</string>
     <string name="schedule_system_clock_action">写入系统时钟</string>
@@ -994,7 +1033,7 @@
     <string name="memo_image_insert_failed">无法插入图片，请重新选择。</string>
     <string name="schedule_reuse_values">选择已有内容</string>
     <string name="schedule_course_session_progress">上课次数 %1$d/%2$d</string>
-    <string name="schedule_course_session_not_scheduled">本次不计 · 共 %1$d 次</string>
+    <string name="schedule_course_session_not_scheduled">本次不计，共 %1$d 次</string>
     <string name="schedule_course_session_needs_start">设置学期开始日期后显示上课次数</string>
     <string name="schedule_course_end_near_badge">剩 1 周</string>
     <string name="schedule_course_end_final_badge">最后一周</string>
@@ -1005,6 +1044,7 @@
     <string name="schedule_today_free_afternoon">下午半天无课</string>
     <string name="schedule_today_free_evening">晚间无课</string>
     <string name="schedule_today_free_nodes">第 %1$d - %2$d 节无课</string>
+    <string name="schedule_today_free_node">第 %1$d 节无课</string>
     <string name="schedule_conflict_resolve_title">撞课快捷分流</string>
     <string name="schedule_conflict_odd_even_split">单双周分流</string>
     <string name="schedule_conflict_half_term_split">前后学期分流</string>
@@ -1040,6 +1080,8 @@
     <string name="stats_early_morning_detail">早八课程</string>
     <string name="stats_evening_detail">晚间课程</string>
     <string name="schedule_course_session_label">上课次数</string>
+    <string name="schedule_course_session_second_to_last">倒数第二节</string>
+    <string name="schedule_course_session_final">最后一节</string>
     <string name="schedule_course_end_final">最后一周</string>
     <string name="schedule_course_end_near">倒数第二周</string>
     <string name="schedule_library_bin_open">回收站（%1$d）</string>
@@ -1054,7 +1096,6 @@
     <string name="schedule_library_bin_clear_body">回收站里的课程会被彻底删除，无法恢复。</string>
     <string name="schedule_library_bin_clear_confirm">清空</string>
     <string name="schedule_library_bin_detail_time">时间：%1$s</string>
-    <string name="schedule_library_bin_detail_period">第 %1$d-%2$d 节</string>
     <string name="schedule_library_bin_detail_weeks">周次：%1$s</string>
     <string name="schedule_library_bin_detail_location">地点：%1$s</string>
     <string name="schedule_library_bin_detail_teacher">老师：%1$s</string>
@@ -1064,4 +1105,23 @@
     <string name="schedule_library_bin_detail_clock">上课时间：%1$s</string>
     <string name="schedule_library_bin_tag_location">地点 %1$s</string>
     <string name="schedule_library_bin_tag_teacher">老师 %1$s</string>
+    <string name="schedule_library_source_ai">AI 识别</string>
+    <string name="schedule_banner_dismiss">关闭提示</string>
+    <string name="schedule_banner_upcoming_soon">即将上课</string>
+    <string name="schedule_banner_upcoming_minutes">%1$d 分钟后上课</string>
+    <string name="schedule_banner_upcoming_body_with_location">%1$s（%2$s %3$s）</string>
+    <string name="schedule_banner_upcoming_body_no_location">%1$s（%2$s）</string>
+    <string name="schedule_banner_makeup_title">今日调休补课</string>
+    <string name="schedule_banner_makeup_body">今天按%1$s课表上课，别跑错教室啦</string>
+    <string name="schedule_banner_holiday_title">今日放假</string>
+    <string name="schedule_banner_holiday_named_title">今日放假（%1$s）</string>
+    <string name="schedule_banner_holiday_body">今天不用上课，好好享受假期吧</string>
+    <string name="schedule_banner_festival_title">今日%1$s</string>
+    <string name="schedule_banner_solar_term_title">今日节气 %1$s</string>
+    <string name="schedule_banner_early_tomorrow_title">明天有早课</string>
+    <string name="schedule_banner_early_tomorrow_body">明天 %1$s 有「%2$s」，早点休息吧</string>
+    <string name="schedule_banner_done_today_title">今日课程已结束</string>
+    <string name="schedule_banner_done_today_body">今天 %1$d 节课都上完啦，好好放松一下</string>
+    <string name="schedule_banner_late_night_title">夜深了</string>
+    <string name="schedule_banner_late_night_body">熬夜不加学分，早点休息吧</string>
 </resources>

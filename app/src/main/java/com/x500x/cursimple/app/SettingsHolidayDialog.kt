@@ -240,7 +240,7 @@ internal fun holidayEntrySubtitle(entry: HolidayCalendarEntry): String {
         HolidayEntryKind.Workday -> stringResource(R.string.settings_holiday_kind_workday)
     }
     val note = entry.name.trim()
-    return if (note.isBlank()) kind else "$kind · $note"
+    return if (note.isBlank()) kind else "$kind，$note"
 }
 
 @Composable

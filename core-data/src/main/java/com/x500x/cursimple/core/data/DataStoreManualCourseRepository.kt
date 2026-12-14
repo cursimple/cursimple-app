@@ -27,11 +27,12 @@ private val Context.manualCoursesDataStore: DataStore<Preferences> by preference
 class DataStoreManualCourseRepository(
     context: Context,
     private val termProfileRepository: TermProfileRepository? = null,
-    private val json: Json = Json { ignoreUnknownKeys = true; encodeDefaults = true },
+    private val json: Json = compactStoreJson,
 ) : ManualCourseRepository {
 
     private val store = context.applicationContext.manualCoursesDataStore
     private val serializer = ListSerializer(CourseItem.serializer())
+    private val activeCourses = SnapshotDecoder(json, serializer)
     private val deletedSerializer = ListSerializer(DeletedCourse.serializer())
 
     private val activeCoursesJson = if (termProfileRepository != null) {
@@ -44,7 +45,7 @@ class DataStoreManualCourseRepository(
 
     override val manualCoursesFlow: Flow<List<CourseItem>> = activeCoursesJson
         .distinctUntilChanged()
-        .map { (_, raw) -> decode(raw) }
+        .map { (_, raw) -> activeCourses.decodeOrNull(raw).orEmpty() }
         .flowOn(Dispatchers.Default)
 
     override suspend fun addCourse(course: CourseItem) = addCourses(listOf(course))
@@ -56,6 +57,24 @@ class DataStoreManualCourseRepository(
             val current = decode(prefs, termId)
             prefs[coursesKey(termId)] = json.encodeToString(serializer, current + courses)
         }
+    }
+
+    suspend fun appendDistinctCoursesFor(
+        termId: String,
+        courses: List<CourseItem>,
+        expectedCurrent: List<CourseItem>? = null,
+    ): Int {
+        var added = 0
+        store.edit { prefs ->
+            val current = decode(prefs, termId)
+            check(expectedCurrent == null || current == expectedCurrent)
+            val fresh = newRecognizedCourses(current, courses)
+            if (fresh.isNotEmpty()) {
+                prefs[coursesKey(termId)] = json.encodeToString(serializer, current + fresh)
+                added = fresh.size
+            }
+        }
+        return added
     }
 
     /** Catalog reads never activate a term or change its saved courses. */
@@ -70,19 +89,39 @@ class DataStoreManualCourseRepository(
 
     override suspend fun updateCourse(course: CourseItem) {
         val termId = termProfileRepository?.activeTermId().orEmpty()
+        editCourseFor(termId, course.id) { course }
+    }
+
+    suspend fun editCourseFor(
+        termId: String,
+        courseId: String,
+        fallback: CourseItem? = null,
+        change: (CourseItem) -> CourseItem?,
+    ): CourseItem? {
+        var updated: CourseItem? = null
         store.edit { prefs ->
             val current = decode(prefs, termId)
-            if (current.none { it.id == course.id }) return@edit
-            val next = current.map { if (it.id == course.id) course else it }
+            val stored = current.firstOrNull { it.id == courseId }
+            val before = stored ?: fallback ?: return@edit
+            val after = change(before) ?: return@edit
+            val next = if (stored == null) current + after else current.map { if (it.id == courseId) after else it }
             prefs[coursesKey(termId)] = json.encodeToString(serializer, next)
+            updated = after
         }
+        return updated
     }
 
     override suspend fun removeCourse(courseId: String) {
         val termId = termProfileRepository?.activeTermId().orEmpty()
+        removeCourseFor(termId, courseId)
+    }
+
+    suspend fun removeCourseFor(termId: String, courseId: String, visibleOnly: Boolean = false): Boolean {
+        var deleted = false
         store.edit { prefs ->
             val current = decode(prefs, termId)
             val removed = current.filter { it.id == courseId }
+            if (removed.isEmpty() || (visibleOnly && removed.any { it.hidden || it.reminderOnly })) return@edit
             prefs[coursesKey(termId)] = json.encodeToString(
                 serializer,
                 current.filterNot { it.id == courseId },
@@ -93,7 +132,9 @@ class DataStoreManualCourseRepository(
                 deletedSerializer,
                 decodeDeleted(prefs) + removed.map { DeletedCourse(it, System.currentTimeMillis(), termId) },
             )
+            deleted = true
         }
+        return deleted
     }
 
     override val deletedCoursesFlow: Flow<List<DeletedCourse>> = store.data
@@ -103,19 +144,38 @@ class DataStoreManualCourseRepository(
         .flowOn(Dispatchers.Default)
 
     override suspend fun restoreCourse(courseId: String) {
+        restoreCourseFor(null, courseId)
+    }
+
+    suspend fun restoreCourseFor(termId: String?, courseId: String): Boolean {
+        var restoredCourse = false
         store.edit { prefs ->
             val deleted = decodeDeleted(prefs)
-            val restored = deleted.firstOrNull { it.course.id == courseId } ?: return@edit
+            val restored = deleted.firstOrNull { it.course.id == courseId && (termId == null || it.termId == termId) }
+                ?: return@edit
             prefs[KEY_DELETED_COURSES] = json.encodeToString(
                 deletedSerializer,
-                deleted.filterNot { it.course.id == courseId },
+                deleted.filterNot { it.course.id == courseId && (termId == null || it.termId == termId) },
             )
             val key = coursesKey(restored.termId)
             val current = decode(prefs, restored.termId)
             if (current.none { it.id == restored.course.id }) {
                 prefs[key] = json.encodeToString(serializer, current + restored.course)
             }
+            restoredCourse = true
         }
+        return restoredCourse
+    }
+
+    suspend fun restoreHiddenCourseFor(termId: String, courseId: String): Boolean {
+        var restored = false
+        store.edit { prefs ->
+            val current = decode(prefs, termId)
+            if (current.none { it.id == courseId && it.hidden && !it.purged }) return@edit
+            prefs[coursesKey(termId)] = json.encodeToString(serializer, current.filterNot { it.id == courseId && it.hidden && !it.purged })
+            restored = true
+        }
+        return restored
     }
 
     override suspend fun clearDeletedCourses() {

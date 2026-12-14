@@ -177,7 +177,7 @@ private fun buildZoneChoices(locale: Locale, now: Instant): List<ZoneChoice> {
 }
 
 @Composable
-private fun TimeZonePickerDialog(
+internal fun TimeZonePickerDialog(
     selected: String?,
     onDismiss: () -> Unit,
     onSelect: (String?) -> Unit,
@@ -223,7 +223,7 @@ private fun TimeZonePickerDialog(
                         Box(appItemMotion()) {
                             ZoneOption(
                                 label = choice.label,
-                                detail = "${choice.offsetLabel} · ${choice.displayName}",
+                                detail = "${choice.offsetLabel} ${choice.displayName}",
                                 selected = selected == choice.id,
                                 onSelect = { onSelect(choice.id) },
                             )

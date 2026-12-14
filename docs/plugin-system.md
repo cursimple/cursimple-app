@@ -140,6 +140,14 @@ Required runtime dependencies may use `engine_chromium`, `opencv_native`, `onnx_
 
 Sync outcomes are `Success`, `Failure`, `NeedsComponents` or `AwaitingWebSession`. Web sessions carry validated start URL, permissions, entry code and limits. A missing usable start URL fails explicitly.
 
+### Background refresh for plugin home pages
+
+Set `home.backgroundRefresh` to `true` if the home entry supports both refresh phases. `init` reports this capability and whether a refresh is in flight. A home page with an existing `state` snapshot can call `refreshHome` with `{action: {sectionIds: [...]}}` to start a refresh or wait for a matching run. With `joinOnly: true`, it waits for existing work without starting a new query. With `automatic: true`, it respects the hourly refresh interval.
+
+The host first calls `sync(ctx)` on the allowed portal with `ctx.action.homeRefresh === "read"` and no saved state. It then calls `sync(ctx)` on an isolated, offline origin with `ctx.action.homeRefresh === "merge"`, the read result in `ctx.action.snapshot`, and the prior snapshot in `ctx.state.get("state")`. Verify the active account during the merge, preserve previous results on errors, and set the new serialized snapshot with `ctx.state.set("state", value)`. Return `{pause: true}` if periodic refresh should wait for the next explicit refresh. The host saves only if the prior snapshot still matches and the installation is current.
+
+The network-constrained worker refreshes opted-in, enabled plugins after an explicit run has established a snapshot. It uses an hourly minimum interval and Android controls when the worker runs. An empty read action should refresh the plugin’s default sections.
+
 ## Registries and installation
 
 Plugin and extension source lists are separate:

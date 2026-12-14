@@ -5,24 +5,32 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import com.x500x.cursimple.app.navigation.AnimatedPage
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -36,8 +44,11 @@ import androidx.compose.material.icons.rounded.EventBusy
 import androidx.compose.material.icons.rounded.EventRepeat
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Slideshow
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.Code
@@ -48,11 +59,16 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.minimumInteractiveComponentSize
 import com.x500x.cursimple.feature.plugin.ui.AppCircleIconButton
+import com.x500x.cursimple.feature.plugin.ui.AppMotion
+import com.x500x.cursimple.feature.plugin.ui.pressFeedback
+import com.x500x.cursimple.feature.plugin.ui.rememberAppHaptics
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -67,22 +83,31 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.x500x.cursimple.BuildConfig
 import com.x500x.cursimple.R
+import com.x500x.cursimple.app.guide.TipIllustration
 import com.x500x.cursimple.app.update.AppUpdateInfo
 import com.x500x.cursimple.app.update.UpdateNoticeState
 import com.x500x.cursimple.app.update.shouldShowUpdateBadge
 
 private const val GITHUB_URL = "https://github.com/cursimple/cursimple-app"
+internal const val CURSIMPLE_WEBSITE_URL = "https://cursimple.github.io/"
 private const val ISSUES_URL = "$GITHUB_URL/issues"
 private const val RELEASES_URL = "$GITHUB_URL/releases"
 private const val PLUGIN_REGISTRY_URL = "https://github.com/cursimple/cursimple-plugins"
 private const val DEV_MODE_TAP_TARGET = com.x500x.cursimple.core.kernel.HiddenToolsActivation.TAP_TARGET
 private const val DEV_MODE_TAP_RESET_MS = com.x500x.cursimple.core.kernel.HiddenToolsActivation.TAP_RESET_MS
+
+/** Subpage title and back action handed to the host app bar so only one back button shows. */
+data class AboutTopBar(
+    val title: String,
+    val onBack: () -> Unit,
+)
 
 @Composable
 fun AboutScreen(
@@ -102,31 +127,43 @@ fun AboutScreen(
     onDeferUpdateVersion: (Int) -> Unit,
     onCheckForUpdates: () -> Unit,
     modifier: Modifier = Modifier,
+    onTopBarChange: ((AboutTopBar?) -> Unit)? = null,
+    onOpenDiagnostics: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val versionName = remember(context) { resolveVersionName(context) }
-    var showUpdateHistory by rememberSaveable { mutableStateOf(false) }
+    var referencePage by rememberSaveable { mutableStateOf<AboutReference?>(null) }
     var openedUpdateCode by rememberSaveable { mutableStateOf<Int?>(null) }
     val updateBadgeVisible = shouldShowUpdateBadge(updateNotice, BuildConfig.VERSION_CODE)
     val availableUpdate = discoveredUpdate?.takeIf {
         updateBadgeVisible && it.versionCode == updateNotice.versionCode
     }
-    BackHandler(enabled = showUpdateHistory) { showUpdateHistory = false }
-    if (showUpdateHistory) {
-        UpdateHistoryPage(
-            betaUpdatesEnabled = betaUpdatesEnabled,
-            onBack = { showUpdateHistory = false },
-            modifier = modifier,
-        )
-        return
+    BackHandler(enabled = referencePage != null) { referencePage = null }
+    val hostManagedTopBar = onTopBarChange != null
+    val referenceTitle = referencePage?.let { stringResource(it.title) }
+    LaunchedEffect(hostManagedTopBar, referencePage, referenceTitle) {
+        if (!hostManagedTopBar) return@LaunchedEffect
+        onTopBarChange.invoke(referenceTitle?.let { AboutTopBar(it) { referencePage = null } })
+    }
+    DisposableEffect(hostManagedTopBar) {
+        onDispose { if (hostManagedTopBar) onTopBarChange.invoke(null) }
     }
 
     var tapCount by rememberSaveable { mutableIntStateOf(0) }
     var lastTapMs by rememberSaveable { mutableLongStateOf(0L) }
 
     LaunchedEffect(advancedToolsEnabled) {
-        if (advancedToolsEnabled) {
+        tapCount = 0
+    }
+
+    fun countVersionTap() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastTapMs > DEV_MODE_TAP_RESET_MS) tapCount = 0
+        lastTapMs = now
+        tapCount += 1
+        if (tapCount >= DEV_MODE_TAP_TARGET) {
             tapCount = 0
+            onSetAdvancedTools(true)
         }
     }
 
@@ -139,28 +176,34 @@ fun AboutScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             HeroCard(
                 versionName = versionName,
-                advancedToolsEnabled = advancedToolsEnabled,
-                onVersionTap = {
-                    if (advancedToolsEnabled) {
-                        return@HeroCard
-                    }
-                    val now = System.currentTimeMillis()
-                    if (now - lastTapMs > DEV_MODE_TAP_RESET_MS) {
-                        tapCount = 0
-                    }
-                    lastTapMs = now
-                    tapCount += 1
-                    if (tapCount >= DEV_MODE_TAP_TARGET) {
-                        onSetAdvancedTools(true)
-                        tapCount = 0
-                    }
-                },
+                onVersionTap = if (advancedToolsEnabled) null else ::countVersionTap,
             )
+
+            SettingsActionRow(
+                icon = Icons.Rounded.Language,
+                title = stringResource(R.string.about_link_website),
+                subtitle = CURSIMPLE_WEBSITE_URL.removePrefix("https://").trimEnd('/'),
+                onClick = { openUrl(context, CURSIMPLE_WEBSITE_URL) },
+            )
+
+            val motionEnabled = AppMotion.isMotionEnabled(context)
+            AnimatedVisibility(
+                visible = advancedToolsEnabled && onOpenDiagnostics != null,
+                enter = if (motionEnabled) AppMotion.revealEnter else EnterTransition.None,
+                exit = if (motionEnabled) AppMotion.revealExit else ExitTransition.None,
+            ) {
+                SettingsActionRow(
+                    icon = Icons.Rounded.VerifiedUser,
+                    title = stringResource(R.string.settings_advanced_title),
+                    subtitle = stringResource(R.string.about_diagnostics_enabled),
+                    onClick = { onOpenDiagnostics?.invoke() },
+                )
+            }
 
             SettingsCardGroup(stringResource(R.string.update_section_title)) {
                 SettingsActionRow(
@@ -177,58 +220,40 @@ fun AboutScreen(
                         else onCheckForUpdates()
                     },
                 )
-                SettingsSwitchRow(
-                    icon = Icons.Rounded.Autorenew,
-                    title = stringResource(R.string.update_auto_check_title),
-                    subtitle = stringResource(if (autoUpdateEnabled) R.string.update_auto_check_on else R.string.update_auto_check_off),
-                    checked = autoUpdateEnabled,
-                    onCheckedChange = onAutoUpdateEnabledChange,
-                )
-                SettingsSwitchRow(
-                    icon = Icons.Rounded.NotificationsActive,
-                    title = stringResource(R.string.update_popup_title),
-                    subtitle = stringResource(
-                        when {
-                            !autoUpdateEnabled -> R.string.update_popup_needs_auto_check
-                            updatePopupEnabled -> R.string.update_popup_on
-                            else -> R.string.update_popup_off
-                        },
-                    ),
-                    checked = updatePopupEnabled,
-                    onCheckedChange = onUpdatePopupEnabledChange,
-                )
-                BetaUpdatesRow(
-                    enabled = betaUpdatesEnabled,
-                    onEnabledChange = onBetaUpdatesEnabledChange,
-                )
-                SettingsSwitchRow(
-                    icon = Icons.Rounded.Slideshow,
-                    title = stringResource(R.string.settings_announcement_autoplay_title),
-                    subtitle = stringResource(R.string.settings_announcement_autoplay_subtitle),
-                    checked = announcementAutoPlayEnabled,
-                    onCheckedChange = onAnnouncementAutoPlayEnabledChange,
-                )
-                // Release history follows the selected stable or beta channel.
                 SettingsActionRow(
                     icon = Icons.Rounded.EventRepeat,
                     title = stringResource(R.string.update_history_title),
                     subtitle = stringResource(R.string.update_history_subtitle),
-                    onClick = { showUpdateHistory = true },
+                    onClick = { referencePage = AboutReference.History },
+                )
+                SettingsActionRow(
+                    icon = Icons.Rounded.Settings,
+                    title = stringResource(R.string.about_update_preferences_title),
+                    subtitle = stringResource(R.string.about_update_preferences_body),
+                    onClick = { referencePage = AboutReference.UpdatePreferences },
                 )
             }
 
-            FeatureCard()
-
-            LinkCard(
-                onOpenRepo = { openUrl(context, GITHUB_URL) },
-                onOpenIssues = { openUrl(context, ISSUES_URL) },
-                onOpenReleases = { openUrl(context, RELEASES_URL) },
-                onOpenPlugins = { openUrl(context, PLUGIN_REGISTRY_URL) },
-            )
-
-            RuntimeCard(versionName = versionName)
-
-            TechStackCard()
+            SettingsCardGroup(stringResource(R.string.about_links_title)) {
+                SettingsActionRow(
+                    icon = Icons.Rounded.Layers,
+                    title = stringResource(R.string.about_tips_title),
+                    subtitle = stringResource(R.string.about_tips_subtitle),
+                    onClick = { referencePage = AboutReference.Tips },
+                )
+                SettingsActionRow(
+                    icon = Icons.Rounded.BugReport,
+                    title = stringResource(R.string.about_link_issues),
+                    subtitle = stringResource(R.string.about_link_issues_desc),
+                    onClick = { openUrl(context, ISSUES_URL) },
+                )
+                SettingsActionRow(
+                    icon = Icons.Rounded.Info,
+                    title = stringResource(R.string.about_details_title),
+                    subtitle = stringResource(R.string.about_details_body),
+                    onClick = { referencePage = AboutReference.Details },
+                )
+            }
 
             Text(
                 text = stringResource(R.string.about_license_line),
@@ -238,6 +263,54 @@ fun AboutScreen(
                     .fillMaxWidth()
                     .padding(bottom = 8.dp),
             )
+        }
+        AnimatedPage(referencePage) { page ->
+            AboutReferencePage(page.title, onBack = { referencePage = null }, showTopBar = !hostManagedTopBar) {
+                when (page) {
+                    AboutReference.Tips -> UsageTips()
+                    AboutReference.History -> UpdateHistorySection(betaUpdatesEnabled = betaUpdatesEnabled)
+                    AboutReference.UpdatePreferences -> SettingsCard {
+                        SettingsSwitchRow(
+                            icon = Icons.Rounded.Autorenew,
+                            title = stringResource(R.string.update_auto_check_title),
+                            subtitle = stringResource(if (autoUpdateEnabled) R.string.update_auto_check_on else R.string.update_auto_check_off),
+                            checked = autoUpdateEnabled,
+                            onCheckedChange = onAutoUpdateEnabledChange,
+                        )
+                        SettingsSwitchRow(
+                            icon = Icons.Rounded.NotificationsActive,
+                            title = stringResource(R.string.update_popup_title),
+                            subtitle = stringResource(
+                                when {
+                                    !autoUpdateEnabled -> R.string.update_popup_needs_auto_check
+                                    updatePopupEnabled -> R.string.update_popup_on
+                                    else -> R.string.update_popup_off
+                                },
+                            ),
+                            checked = updatePopupEnabled,
+                            onCheckedChange = onUpdatePopupEnabledChange,
+                        )
+                        BetaUpdatesRow(enabled = betaUpdatesEnabled, onEnabledChange = onBetaUpdatesEnabledChange)
+                        SettingsSwitchRow(
+                            icon = Icons.Rounded.Slideshow,
+                            title = stringResource(R.string.settings_announcement_autoplay_title),
+                            subtitle = stringResource(R.string.settings_announcement_autoplay_subtitle),
+                            checked = announcementAutoPlayEnabled,
+                            onCheckedChange = onAnnouncementAutoPlayEnabledChange,
+                        )
+                    }
+                    AboutReference.Details -> {
+                        LinkCard(
+                            onOpenRepo = { openUrl(context, GITHUB_URL) },
+                            onOpenReleases = { openUrl(context, RELEASES_URL) },
+                            onOpenPlugins = { openUrl(context, PLUGIN_REGISTRY_URL) },
+                        )
+                        RuntimeCard(versionName = versionName)
+                        FeatureCard()
+                        TechStackCard()
+                    }
+                }
+            }
         }
     }
     availableUpdate?.takeIf { it.versionCode == openedUpdateCode }?.let { info ->
@@ -255,41 +328,73 @@ fun AboutScreen(
     }
 }
 
+private enum class AboutReference(@param:androidx.annotation.StringRes val title: Int) {
+    Tips(R.string.about_tips_title),
+    History(R.string.update_history_title),
+    UpdatePreferences(R.string.about_update_preferences_title),
+    Details(R.string.about_details_title),
+}
+
 @Composable
-private fun UpdateHistoryPage(
-    betaUpdatesEnabled: Boolean,
+private fun AboutReferencePage(
+    @androidx.annotation.StringRes title: Int,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    showTopBar: Boolean = true,
+    content: @Composable () -> Unit,
 ) {
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
     ) {
-        Row(
-            modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            AppCircleIconButton(onClick = onBack) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = stringResource(R.string.settings_back),
+        if (showTopBar) {
+            Row(
+                modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AppCircleIconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = stringResource(R.string.settings_back),
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
                 )
             }
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = stringResource(R.string.update_history_title),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
         }
         Column(
             modifier = Modifier
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
-                .padding(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 24.dp),
+                .padding(start = 18.dp, end = 18.dp, top = if (showTopBar) 4.dp else 12.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            UpdateHistorySection(betaUpdatesEnabled = betaUpdatesEnabled)
+            content()
+        }
+    }
+}
+
+@Composable
+private fun UsageTips() {
+    val tips = listOf(
+        R.string.about_tip_week to R.string.about_tip_week_body,
+        R.string.about_tip_export to R.string.about_tip_export_body,
+        R.string.about_tip_components to R.string.about_tip_components_body,
+        R.string.about_tip_ai to R.string.about_tip_ai_body,
+        R.string.about_tip_courses to R.string.about_tip_courses_body,
+        R.string.about_tip_widget to R.string.about_tip_widget_body,
+        R.string.about_tip_backup to R.string.about_tip_backup_body,
+    )
+    tips.forEach { (title, body) ->
+        AboutCard {
+            Text(stringResource(title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            TipIllustration(title)
+            Text(stringResource(body), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -329,11 +434,11 @@ private fun CardTitle(icon: ImageVector, text: String) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HeroCard(
     versionName: String,
-    advancedToolsEnabled: Boolean,
-    onVersionTap: () -> Unit,
+    onVersionTap: (() -> Unit)?,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -350,7 +455,7 @@ private fun HeroCard(
                     modifier = Modifier
                         .size(56.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(Color(0xFFFFFFFF)),
+                        .background(MaterialTheme.colorScheme.surface),
                     contentAlignment = Alignment.Center,
                 ) {
                     Image(
@@ -381,52 +486,42 @@ private fun HeroCard(
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
             )
 
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .clickable(onClick = onVersionTap),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            FlowRow(
+                itemVerticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                HeroChip(text = "v$versionName")
+                HeroChip(text = "v$versionName", modifier = Modifier.testTag("about-version"), onClick = onVersionTap)
                 HeroChip(text = stringResource(releaseChannelLabel()))
-                if (advancedToolsEnabled) {
-                    HeroChip(text = stringResource(R.string.about_advanced_badge))
-                }
-            }
-
-            if (advancedToolsEnabled) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Rounded.VerifiedUser,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(R.string.about_dev_mode_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
-                }
             }
         }
     }
 }
 
 @Composable
-private fun HeroChip(text: String) {
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = MaterialTheme.colorScheme.surface,
-    ) {
-        Text(
-            text = text,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
+private fun HeroChip(text: String, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
+    val shape = RoundedCornerShape(50)
+    val colors = MaterialTheme.colorScheme
+    val pillModifier = modifier.minimumInteractiveComponentSize()
+    val content: @Composable () -> Unit = {
+        Box(Modifier.heightIn(min = 34.dp).padding(horizontal = 12.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
+            Text(text = text, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+        }
+    }
+    if (onClick != null) {
+        val haptics = rememberAppHaptics()
+        val interaction = remember { MutableInteractionSource() }
+        Surface(
+            onClick = { haptics.click(); onClick() },
+            modifier = pillModifier.pressFeedback(interaction),
+            interactionSource = interaction,
+            shape = shape,
+            color = colors.surface,
+            border = BorderStroke(1.dp, colors.outlineVariant),
+            content = content,
         )
+    } else {
+        Surface(modifier = pillModifier, shape = shape, color = colors.surface, content = content)
     }
 }
 
@@ -495,7 +590,6 @@ private fun FeatureCard() {
 @Composable
 private fun LinkCard(
     onOpenRepo: () -> Unit,
-    onOpenIssues: () -> Unit,
     onOpenReleases: () -> Unit,
     onOpenPlugins: () -> Unit,
 ) {
@@ -511,12 +605,6 @@ private fun LinkCard(
             title = stringResource(R.string.about_link_repo),
             subtitle = GITHUB_URL.removePrefix("https://"),
             onClick = onOpenRepo,
-        )
-        LinkRow(
-            icon = Icons.Rounded.BugReport,
-            title = stringResource(R.string.about_link_issues),
-            subtitle = stringResource(R.string.about_link_issues_desc),
-            onClick = onOpenIssues,
         )
         LinkRow(
             icon = Icons.Rounded.History,
@@ -541,7 +629,7 @@ private fun RuntimeCard(versionName: String) {
         stringResource(R.string.about_runtime_channel) to stringResource(releaseChannelLabel()),
         stringResource(R.string.about_runtime_android) to "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
         stringResource(R.string.about_runtime_abi) to (Build.SUPPORTED_ABIS?.firstOrNull().orEmpty().ifBlank { "-" }),
-        stringResource(R.string.about_runtime_sdk) to "minSdk 24 · targetSdk 36",
+        stringResource(R.string.about_runtime_sdk) to "minSdk 24 / targetSdk 36",
     )
     AboutCard {
         CardTitle(Icons.Rounded.VerifiedUser, stringResource(R.string.about_runtime_title))
@@ -606,11 +694,17 @@ private fun LinkRow(
     subtitle: String,
     onClick: () -> Unit,
 ) {
+    val haptics = rememberAppHaptics()
+    val press = remember { MutableInteractionSource() }
     Surface(
+        onClick = {
+            haptics.click()
+            onClick()
+        },
+        interactionSource = press,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick),
+            .pressFeedback(press),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
         shape = RoundedCornerShape(14.dp),

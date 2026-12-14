@@ -214,6 +214,79 @@ class CourseLibraryTest {
     }
 
     @Test
+    fun `source filtering and sorting use the same origin as the course badge`() {
+        val entries = buildCourseLibrary(
+            listOf(course("sync"), course("changed")),
+            listOf(
+                course("manual"),
+                course("ai", dayOfWeek = 2).copy(aiRecognized = true),
+                course("manual2", dayOfWeek = 3),
+                course("changed").copy(aiRecognized = true),
+            ),
+            ScheduleImportOrigin.Plugin,
+        )
+        assertEquals(
+            listOf(
+                CourseDetailSourceKind.PluginImport,
+                CourseDetailSourceKind.Manual,
+                CourseDetailSourceKind.AiRecognized,
+                CourseDetailSourceKind.Manual,
+                CourseDetailSourceKind.ManualEdited,
+            ),
+            entries.map { it.sourceKind },
+        )
+        val sorted = sortCourseLibrary(entries, CourseSortMode.BySource)
+        assertEquals(4, sorted.map { it.sourceKind }.zipWithNext().count { it.first != it.second } + 1)
+        val filters = CourseLibraryFilters(sources = setOf(CourseDetailSourceKind.AiRecognized, CourseDetailSourceKind.ManualEdited))
+        assertEquals(listOf("ai", "changed"), entries.filter(filters::matches).map { it.course.id })
+        assertEquals(
+            CourseDetailSourceKind.ExternalImport,
+            buildCourseLibrary(listOf(course("ext")), emptyList(), ScheduleImportOrigin.External).single().sourceKind,
+        )
+        assertEquals(
+            CourseDetailSourceKind.GenericImport,
+            buildCourseLibrary(listOf(course("import")), emptyList()).single().sourceKind,
+        )
+    }
+
+    @Test
+    fun `combined filters select individual entries before same name cards are folded`() {
+        val entries = buildCourseLibrary(
+            emptyList(),
+            listOf(
+                course("manual", "高数"),
+                course("mon", "高数").copy(aiRecognized = true),
+                course("wed", "高数", dayOfWeek = 3).copy(aiRecognized = true),
+                course("sun", "高数", dayOfWeek = 7).copy(aiRecognized = true),
+                course("english", "英语").copy(aiRecognized = true),
+            ),
+        )
+        val filters = CourseLibraryFilters(
+            weekdays = setOf(1, 7),
+            titles = setOf("高数"),
+            sources = setOf(CourseDetailSourceKind.AiRecognized),
+        )
+        val group = groupCourseLibrary(entries.filter(filters::matches)).single()
+        assertEquals(listOf("mon", "sun"), group.entries.map { it.course.id })
+        assertEquals(listOf(1, 7), group.variants.map { it.time.dayOfWeek })
+        assertEquals(entries, entries.filter(CourseLibraryFilters()::matches))
+        assertFalse(filters.copy(weekdays = setOf(4)).let { entries.any(it::matches) })
+    }
+
+    @Test
+    fun `name choices include distinct week titles and match exactly`() {
+        val physics = course("lab", " 物理 ").copy(
+            weeks = listOf(1, 2, 3),
+            weekTitles = mapOf(2 to "实验", 3 to "实验", 4 to "停开"),
+        )
+        val entries = buildCourseLibrary(emptyList(), listOf(physics, course("other", "实验课")))
+        assertEquals(setOf("物理", "实验"), entries.first().titles)
+        val filters = CourseLibraryFilters(titles = setOf("实验"))
+        assertEquals(listOf(physics), entries.filter(filters::matches).map { it.course })
+        assertEquals(entries, entries.filter(filters.copy(titles = setOf("物理", "实验课"))::matches))
+    }
+
+    @Test
     fun `grouping follows the timetable column order`() {
         val entries = buildCourseLibrary(
             emptyList(),

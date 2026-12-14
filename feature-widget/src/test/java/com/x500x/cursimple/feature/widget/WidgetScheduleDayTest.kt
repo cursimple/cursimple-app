@@ -16,6 +16,17 @@ import org.junit.Test
 import java.time.LocalDate
 
 class WidgetScheduleDayTest {
+    @Test fun dailyIndexDeduplicatesExactCopiesButKeepsSameIdAndWeekFields() {
+        val start = LocalDate.of(2026, 9, 7)
+        val first = CourseItem("lab", "Class", weekTitles = mapOf(2 to "Seminar"), time = CourseTimeSlot(1, 1, 2))
+        val second = first.copy(time = CourseTimeSlot(1, 3, 4))
+        val index = WidgetCourseIndex(listOf(second, first, second.copy(), first.copy()))
+        fun read(offset: Long) = resolveWidgetScheduleDay(start.plusWeeks(offset), start, emptyList(), HolidayCalendarSettings.NONE, index).courses
+        assertEquals(listOf(first, second), read(0))
+        assertEquals(listOf("Seminar", "Seminar"), read(1).map { it.title })
+        assertEquals(listOf(first, second), read(2))
+    }
+
     private val termStart = LocalDate.of(2026, 9, 7)
 
     private val nationalDay = LocalDate.of(2026, 10, 1)

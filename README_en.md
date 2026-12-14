@@ -18,12 +18,24 @@ CurSimple is a free, ad-free, open-source Android app. Import your school timeta
 
 ## Download and install
 
-The current public stable release is **v1.0.1** and requires Android 7.0 or later. Most phones use `CurSimple-arm64-v8a.apk`. If you are unsure, choose `CurSimple-universal.apk`. The release also includes `armeabi-v7a`, `x86`, and `x86_64` builds. Newer APKs with the same package name and signing certificate generally install over the existing app. Export a backup before changing signing sources or downgrading.
+The current stable release is **v1.0.2** and requires Android 7.0 or later. Most phones use `CurSimple-arm64-v8a.apk`. If you are unsure, choose `CurSimple-universal.apk`. The release also includes `armeabi-v7a`, `x86`, and `x86_64` builds. Newer APKs with the same signing certificate can install over the existing app. Export a backup before changing signing sources or downgrading. See the [release notes and screenshots](docs/release-notes/v1.0.2.en.md).
+
+### AI Import and timetable assistant
+
+Open AI Import from Import / Export Courses. Enter the URL and API key for a compatible service, and CurSimple fetches the models available to that key. Send a picture, a supported document, or a message. Review the draft or compare a full timetable with existing classes to find gaps and possible duplicates before saving. Built-in tools can read your timetable when asked. Sensitive permissions still require your confirmation in system settings.
+
+### HarmonyOS home-screen widgets
+
+The native Next class and Today widgets for HarmonyOS NEXT are currently available as [source code](feature-widget/harmony/) only. A store release is on hold. Even if CurSimple runs in an Android compatibility environment, its APK cannot add either native widget. The HarmonyOS atomic service needs a separate build and signing in DevEco Studio. It still needs testing on a HarmonyOS device.
+
+The widgets use a local JSON file exported from CurSimple and imported by hand. Export and import again after timetable changes.
+
+On phones that support Android widgets, pinch the home screen and open Cards → All cards. Look for CurSimple under Plugins or Widgets at the bottom.
 
 ## Getting started
 
 1. Set the term start date and class periods, then check the teaching week.
-2. Open “Import from your university,” find your school, and follow the plugin’s sign-in and sync steps. If there is no school plugin, try generic portal import, a share code, manual entry, or AI image recognition.
+2. Open “Import from your university,” find your school, and follow the plugin’s sign-in and sync steps. If there is no school plugin, try generic portal import, a share code, manual entry, or AI Import.
 3. Review notification and exact alarm permissions in Settings. Home-screen widgets, notification presentation, and background refresh depend on device and launcher settings.
 
 ## Features
@@ -35,7 +47,7 @@ The current public stable release is **v1.0.1** and requires Android 7.0 or late
 | Notes | Organize notes by course or keep standalone notes. Add images, checklists, priorities, pins, and full-text search. Share one or more notes as a CurSimple file, QR code, text code, image, Word document, Markdown, or plain text. |
 | Reminders and alarms | Manage class notifications, per-class reminders, manual alarms, and period rules separately. Choose lead time, ringtone, vibration, and holiday exceptions. Verify exported alarms in your system Clock app. |
 | Home-screen widgets | See the daily agenda, next class, alarms, or a weekly and monthly calendar. Check off note tasks from the home screen and add widgets provided by enabled components. |
-| Backup and sharing | Export local ZIP backups, use WebDAV, share a timetable by QR code, or export `.ics`. Preview changes before restoring. Standard backups exclude account passwords and tokens. AI recognition requires your own service settings. |
+| Backup and sharing | Export local ZIP backups, use WebDAV, share a timetable as an image or QR code, or export `.ics`. Preview changes before restoring. Standard backups exclude account passwords and tokens. |
 | Appearance and language | Pinch to zoom and customize colors, cards, grid lines, and backgrounds. Choose Simplified Chinese, Traditional Chinese, or English, and set the app’s time zone. |
 
 ### Academic imports and backups
@@ -90,13 +102,6 @@ Plugins and components maintain separate market sources. You can add a registry 
 <summary>Missing notifications or alarms</summary>
 
 In Settings → Permissions, check notifications, notification channels, and exact alarms. Review battery restrictions, background permissions, and Do Not Disturb. Reopen the app after force-stopping it.
-
-</details>
-
-<details>
-<summary>Adding widgets on HarmonyOS</summary>
-
-On devices that support Android widgets, pinch the home screen and open Cards → All cards. Look for CurSimple under Plugins or Widgets at the bottom. Native HarmonyOS NEXT requires a compatible native app.
 
 </details>
 

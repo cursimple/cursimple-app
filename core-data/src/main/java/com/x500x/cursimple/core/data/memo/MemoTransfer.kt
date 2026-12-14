@@ -6,6 +6,7 @@ import com.x500x.cursimple.core.kernel.model.MemoImageRef
 import com.x500x.cursimple.core.kernel.model.MemoDocumentRef
 import com.x500x.cursimple.core.kernel.model.memoCourseKey
 import com.x500x.cursimple.core.data.AppBackupStores
+import com.x500x.cursimple.core.data.compactStoreJson
 import com.x500x.cursimple.core.data.PreferencesStoreSnapshot
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.EncodeDefault
@@ -36,7 +37,7 @@ fun memoNotesInBackup(snapshot: PreferencesStoreSnapshot?): List<MemoNote> {
     if (snapshot == null) return emptyList()
     require(snapshot.storeName == AppBackupStores.MEMOS)
     val content = snapshot.entries.firstOrNull { it.name == "memo_notes_json" }?.stringValue ?: return emptyList()
-    return Json { ignoreUnknownKeys = true }.decodeFromString(ListSerializer(MemoNote.serializer()), content)
+    return compactStoreJson.decodeFromString(ListSerializer(MemoNote.serializer()), content)
 }
 
 object MemoTransferCodec {

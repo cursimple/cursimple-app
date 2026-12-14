@@ -47,6 +47,10 @@ private const val WORD_STRICT_NS = "http://purl.oclc.org/ooxml/wordprocessingml/
 private const val MAX_XML_BYTES = 8 * 1024 * 1024
 private const val MAX_TEXT_CHARS = 300_000
 
+/** Extract plain text from a legacy binary Word (.doc) stream for in-app preview or AI import. */
+fun extractLegacyWordDocText(source: InputStream): String =
+    WordExtractor(source).use { word -> word.text.orEmpty() }
+
 private sealed interface MemoDocumentBlock {
     data class Text(val value: String, val heading: Boolean = false) : MemoDocumentBlock
     data class Picture(val entry: String) : MemoDocumentBlock
@@ -61,27 +65,24 @@ internal fun MemoDocumentPreview(
     onDismiss: () -> Unit,
     onOpenExternal: () -> Boolean,
 ) {
-    var retry by remember { mutableIntStateOf(0) }
-    val result by produceState<Result<MemoDocumentContent>?>(null, file, name, retry) {
-        value = null
-        value = try {
-            Result.success(withContext(Dispatchers.IO) {
-                when (name.substringAfterLast('.').lowercase()) {
-                    "docx" -> readDocx(file)
-                    "doc" -> file.inputStream().use { source ->
-                        WordExtractor(source).use { word -> textPreview(word.text) }
-                    }
-                    else -> readPlainText(file)
-                }
-            })
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            Result.failure(IllegalArgumentException("attachment_preview_failed"))
-        }
-    }
     MemoAttachmentPreview(name, onDismiss) {
-        val current = result
+        var retry by remember(file, name) { mutableIntStateOf(0) }
+        val current by produceState<Result<MemoDocumentContent>?>(null, file, name, retry) {
+            value = null
+            value = try {
+                Result.success(withContext(Dispatchers.IO) {
+                    when (name.substringAfterLast('.').lowercase()) {
+                        "docx" -> readDocx(file)
+                        "doc" -> textPreview(file.inputStream().use(::extractLegacyWordDocText))
+                        else -> readPlainText(file)
+                    }
+                })
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Result.failure(failure)
+            }
+        }
         val document = current?.getOrNull()
         when {
             current == null -> CircularProgressIndicator()

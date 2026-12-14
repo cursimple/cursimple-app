@@ -5,14 +5,13 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import com.x500x.cursimple.R
 import com.x500x.cursimple.app.ClassScheduleApplication
 import com.x500x.cursimple.core.data.DataStoreUserPreferencesRepository
 import com.x500x.cursimple.core.data.reminderDayPolicy
 import com.x500x.cursimple.core.reminder.alarmDaySuppression
 import com.x500x.cursimple.core.data.reminder.DataStoreReminderRepository
-import com.x500x.cursimple.core.kernel.time.BeijingTime
+import com.x500x.cursimple.core.kernel.time.resolveAppTimeZone
 import com.x500x.cursimple.core.reminder.dispatch.AppAlarmClockRegistrationVerifier
 import com.x500x.cursimple.core.reminder.logging.ReminderLogger
 import com.x500x.cursimple.core.reminder.model.ReminderAlarmBackend
@@ -25,6 +24,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.Instant
+import java.time.ZoneId
 
 /**
  * Schedule only the next pre-alarm notice and inspect missing registrations before it rings.
@@ -40,19 +40,20 @@ object AlarmPreNoticeScheduler {
     /** Cancel when disabled or empty; otherwise schedule from current alarms and settings. */
     suspend fun reschedule(context: Context) = lock.withLock {
         val app = context.applicationContext
-        cancel(app)
         val preferences = DataStoreUserPreferencesRepository(app).preferencesFlow.first()
         val settings = preferences.alarmPreNotice
-        if (!settings.enabled) return@withLock
+        if (!settings.enabled) return@withLock cancel(app)
+        val zone = resolveAppTimeZone(preferences.appTimeZoneId)
         val leadMillis = settings.advanceMinutes * 60_000L
         val now = System.currentTimeMillis()
         val next = DataStoreReminderRepository(app).systemAlarmRecordsFlow.first()
             .filter { it.enabled && it.triggerAtMillis - leadMillis > now }
-            .filter { alarmDaySuppression(it.triggerAtMillis, it.allowOnHoliday, BeijingTime.zone, preferences.reminderDayPolicy(), preferences.holidayCalendar, preferences.temporaryScheduleOverrides) == null }
+            .filter { alarmDaySuppression(it.triggerAtMillis, it.allowOnHoliday, zone, preferences.reminderDayPolicy(), preferences.holidayCalendar, preferences.temporaryScheduleOverrides) == null }
             .minByOrNull { it.triggerAtMillis }
-            ?: return@withLock
+            ?: return@withLock cancel(app)
         val intent = Intent(app, AlarmPreNoticeReceiver::class.java).apply {
             action = ACTION_PRE_NOTICE
+            addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
             setPackage(app.packageName)
             putExtra(EXTRA_ALARM_KEY, next.alarmKey)
             putExtra(EXTRA_TRIGGER_AT, next.triggerAtMillis)
@@ -64,14 +65,8 @@ object AlarmPreNoticeScheduler {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val fireAt = next.triggerAtMillis - leadMillis
-        val alarmManager = app.getSystemService(AlarmManager::class.java) ?: return@withLock
-        runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
-                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, fireAt, operation)
-            } else {
-                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, fireAt, operation)
-            }
-        }.onFailure { ReminderLogger.warn("alarm_pre_notice.schedule.failure", emptyMap(), it) }
+        ClassNoticeScheduler.setAlarm(app, fireAt, operation)
+        Unit
     }
 
     fun cancel(context: Context) {
@@ -134,24 +129,26 @@ class AlarmPreNoticeReceiver : BroadcastReceiver() {
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
             try {
-                AlarmRegistrationRepair.repairIfMissing(app, reason = "pre_notice")
                 val record = DataStoreReminderRepository(app).systemAlarmRecordsFlow.first()
                     .firstOrNull { it.alarmKey == alarmKey && it.enabled }
                 if (record != null && record.triggerAtMillis == AlarmPreNoticeScheduler.triggerAtOf(intent)) {
                     val preferences = DataStoreUserPreferencesRepository(app).preferencesFlow.first()
-                    if (preferences.alarmPreNotice.enabled && alarmDaySuppression(
-                        record.triggerAtMillis, record.allowOnHoliday, BeijingTime.zone, preferences.reminderDayPolicy(),
+                    val zone = resolveAppTimeZone(preferences.appTimeZoneId)
+                    val minutes = classNoticeMinutesUntil(record.triggerAtMillis, System.currentTimeMillis())
+                    if (preferences.alarmPreNotice.enabled && minutes in 1..preferences.alarmPreNotice.advanceMinutes && alarmDaySuppression(
+                        record.triggerAtMillis, record.allowOnHoliday, zone, preferences.reminderDayPolicy(),
                         preferences.holidayCalendar, preferences.temporaryScheduleOverrides,
                     ) == null) {
                         ClassNoticeNotifier.notify(
                             app,
-                            record.toPreviewContent(app),
+                            record.toPreviewContent(app, zone, minutes),
                             preferences.classNotice,
                             ClassNoticeGateway.theme(app),
                         )
                     }
                 }
                 AlarmPreNoticeScheduler.reschedule(app)
+                AlarmRegistrationRepair.repairIfMissing(app, reason = "pre_notice")
                 ClassNoticeOverlay.awaitShown()
             } catch (error: Throwable) {
                 ReminderLogger.warn("alarm_pre_notice.deliver.failure", emptyMap(), error)
@@ -162,14 +159,13 @@ class AlarmPreNoticeReceiver : BroadcastReceiver() {
     }
 }
 
-private fun SystemAlarmRecord.toPreviewContent(context: Context): ClassNoticeNotifier.Content {
-    val clock = Instant.ofEpochMilli(triggerAtMillis).atZone(BeijingTime.zone).toLocalTime()
+private fun SystemAlarmRecord.toPreviewContent(context: Context, zone: ZoneId, minutes: Int): ClassNoticeNotifier.Content {
+    val clock = Instant.ofEpochMilli(triggerAtMillis).atZone(zone).toLocalTime()
     val clockText = "%02d:%02d".format(clock.hour, clock.minute)
     val title = listOf(displayTitle, alarmLabel, message)
         .firstOrNull { !it.isNullOrBlank() }
         ?: context.getString(R.string.alarm_pre_notice_default_title)
     val detail = listOf(displayMessage, message).firstOrNull { !it.isNullOrBlank() && it != title }.orEmpty()
-    val minutes = ((triggerAtMillis - System.currentTimeMillis() + 30_000L) / 60_000L).toInt().coerceAtLeast(1)
     return ClassNoticeNotifier.Content(
         courseTitle = title,
         location = detail,

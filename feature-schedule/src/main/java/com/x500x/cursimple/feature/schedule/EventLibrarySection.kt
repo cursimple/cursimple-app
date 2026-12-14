@@ -418,7 +418,7 @@ private fun EventLibraryRow(
                         if (event.isRecurring) repeatText(event) else null,
                         event.location.takeIf { it.isNotBlank() },
                         if (past) stringResource(R.string.schedule_event_past) else null,
-                    ).joinToString(" · ")
+                    ).joinToString("  ")
                     if (extra.isNotEmpty()) {
                         Text(
                             text = extra,

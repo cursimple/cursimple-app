@@ -2,6 +2,8 @@
 
 package com.x500x.cursimple.app
 
+import android.content.Context
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -124,11 +126,7 @@ fun LocalBackupSettingsSection(
         busy = true
         scope.launch {
             runCatching {
-                val bytes = withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                        ?: error("backup_file_open_failed")
-                }
-                prepareLocalBackupImport(bytes, onCreateAppBackup)
+                prepareLocalBackupImport(context, uri, onCreateAppBackup)
             }.onSuccess { preview ->
                 showBackupDialog = false
                 pendingBackup = preview
@@ -296,10 +294,14 @@ fun LocalBackupSettingsSection(
 internal data class LocalBackupImportPreview(val payload: AppBackupPayload, val diff: LocalBackupDiffResult)
 
 internal suspend fun prepareLocalBackupImport(
-    bytes: ByteArray,
+    context: Context,
+    uri: Uri,
     onCreateAppBackup: suspend () -> AppBackupPayload,
 ): LocalBackupImportPreview {
-    val decoded = withContext(Dispatchers.Default) { LocalBackupArchive.decode(bytes) }
+    val decoded = withContext(Dispatchers.IO) {
+        context.contentResolver.openInputStream(uri)?.use(LocalBackupArchive::decode)
+            ?: error("backup_file_open_failed")
+    }
     val current = withContext(Dispatchers.IO) { onCreateAppBackup() }
     return withContext(Dispatchers.Default) {
         LocalBackupImportPreview(decoded.payload, LocalBackupDiff.compare(current, decoded.payload))
@@ -325,7 +327,7 @@ internal fun LocalBackupExportConfirmationDialog(
                 Text(stringResource(R.string.ie_local_backup_export_confirm_body))
                 summaries.forEach { summary ->
                     Text(
-                        text = "• ${localBackupStoreLabel(summary.storeName)} · " +
+                        text = "• ${localBackupStoreLabel(summary.storeName)}：" +
                             stringResource(R.string.ie_local_backup_export_entries, summary.entryCount),
                         style = MaterialTheme.typography.bodyMedium,
                     )

@@ -50,12 +50,12 @@ private data class BuiltInHoliday(
     val name: String,
     val nameRes: Int,
 ) {
-    fun toEntry(): HolidayCalendarEntry = HolidayCalendarEntry(date, kind, name)
+    val entry = HolidayCalendarEntry(date, kind, name)
 }
 
 private val BUILT_IN_HOLIDAY_INDEX: Map<LocalDate, BuiltInHoliday> by lazy {
     BUILT_IN_HOLIDAY_ENTRIES
-        .mapNotNull { entry -> runCatching { LocalDate.parse(entry.date) }.getOrNull()?.let { it to entry } }
+        .mapNotNull { holiday -> holiday.entry.localDate()?.let { it to holiday } }
         .toMap()
 }
 
@@ -63,7 +63,7 @@ val builtInHolidayYears: List<Int> by lazy {
     BUILT_IN_HOLIDAY_INDEX.keys.map { it.year }.distinct().sorted()
 }
 
-fun builtInHolidayEntryOn(date: LocalDate): HolidayCalendarEntry? = BUILT_IN_HOLIDAY_INDEX[date]?.toEntry()
+fun builtInHolidayEntryOn(date: LocalDate): HolidayCalendarEntry? = BUILT_IN_HOLIDAY_INDEX[date]?.entry
 
 fun builtInHolidayNameResOn(date: LocalDate): Int? = BUILT_IN_HOLIDAY_INDEX[date]?.nameRes
 
@@ -72,4 +72,4 @@ fun builtInHolidayEntriesOfYear(year: Int): List<HolidayCalendarEntry> =
         .filterKeys { it.year == year }
         .toSortedMap()
         .values
-        .map { it.toEntry() }
+        .map { it.entry }

@@ -29,14 +29,16 @@
     <string name="schedule_node_end_label">End period</string>
     <string name="schedule_weeks_label">Weeks</string>
     <string name="schedule_swap_title">Drag to reschedule</string>
-    <string name="schedule_swap_hint">Long-press a class and drag it onto a slot in the other column, then confirm.</string>
+    <string name="schedule_swap_hint">Touch and hold a class on the left, then drag it to its new period on the right.</string>
+    <string name="schedule_swap_source_date">Original class date</string>
+    <string name="schedule_swap_destination_date">Destination date</string>
+    <string name="schedule_swap_source_detail">Original class date %1$s</string>
+    <string name="schedule_swap_destination_detail">Move to %1$s, %2$s</string>
+    <string name="schedule_swap_period">Period %1$s</string>
     <string name="schedule_swap_no_timing">No period times set yet — configure them in settings first.</string>
-    <string name="schedule_swap_change_day">Tap to change day</string>
     <string name="schedule_swap_confirm_title">Confirm move</string>
-    <string name="schedule_swap_confirm_body">Move “%1$s” to %2$s, period %3$s?</string>
-    <string name="schedule_swap_confirm_body_slot">Move “%1$s” to %2$s, %3$s?</string>
     <string name="schedule_swap_confirm_action">Move it</string>
-    <string name="schedule_swap_confirm_holiday">Heads up: this day is a rest day (%1$s). The class will still run and its alarms will still ring.</string>
+    <string name="schedule_swap_confirm_holiday">%1$s is a rest day. This class will appear on the destination date.</string>
     <string name="schedule_week_teacher_title">Per-week teacher</string>
     <string name="schedule_week_teacher_default">Default teacher: %1$s</string>
     <string name="schedule_week_teacher_no_default">No default teacher yet</string>
@@ -106,7 +108,7 @@
     <string name="schedule_reminder_set_exam_title">Set exam alarm</string>
     <string name="schedule_reminder_set_title">Set alarm</string>
     <string name="schedule_location_tbd">Location TBD</string>
-    <string name="schedule_course_reminder_subtitle">%1$s · %2$s · %3$s</string>
+    <string name="schedule_course_reminder_subtitle">%1$s, %2$s, %3$s</string>
     <string name="schedule_advance_minutes_label">Minutes before</string>
     <string name="schedule_advance_minutes_error">Enter a value from 0 to 720 minutes</string>
     <string name="schedule_reminder_save_exam">Save exam alarm</string>
@@ -205,20 +207,23 @@
     <string name="schedule_alarm_permission_gate_recommended">Recommended for reliable alarms</string>
     <string name="schedule_reminder_action_remind">Ring</string>
     <string name="schedule_reminder_action_skip">Skip</string>
-    <string name="schedule_course_detail_header">%1$s%2$s · %3$s</string>
-    <string name="schedule_course_detail_exam_prefix">"Exam · "</string>
+    <string name="schedule_course_detail_header">%1$s%2$s %3$s</string>
+    <string name="schedule_course_detail_exam_prefix">"Exam "</string>
     <string name="schedule_course_detail_same_slot">%1$d at this slot:</string>
     <string name="schedule_course_detail_class_time">Class time</string>
     <string name="schedule_course_detail_weeks">Weeks</string>
     <string name="schedule_course_detail_countdown">Exam countdown</string>
-    <string name="schedule_course_detail_countdown_body">%1$d/%2$d · %3$s</string>
+    <string name="schedule_course_detail_countdown_body">%1$d/%2$d, %3$s</string>
     <string name="schedule_course_detail_location">Location</string>
     <string name="schedule_course_detail_teacher">Teacher</string>
     <string name="schedule_course_detail_source">Source</string>
     <string name="schedule_course_detail_source_term">Source term</string>
     <string name="schedule_source_manual">Added manually</string>
-    <string name="schedule_source_plugin">Synced by plugin</string>
-    <string name="schedule_source_plugin_edited">Synced by plugin (edited)</string>
+    <string name="schedule_source_plugin">Plugin import</string>
+    <string name="schedule_source_plugin_named">Plugin import (%1$s)</string>
+    <string name="schedule_source_generic">General import</string>
+    <string name="schedule_source_generic_named">General import (%1$s)</string>
+    <string name="schedule_source_plugin_edited">Edited manually</string>
     <string name="schedule_course_detail_temp_cancel">Cancel once</string>
     <string name="schedule_course_detail_restore_cancel_short">Undo</string>
     <string name="schedule_action_delete">Delete</string>
@@ -231,6 +236,16 @@
     <string name="schedule_note_over_limit">%1$d over the limit, max %2$d characters</string>
     <string name="schedule_action_clear">Clear</string>
     <string name="schedule_note_empty">No notes for this class yet, tap \"Add\" to jot one down</string>
+    <string name="schedule_note_session_empty">No note for this session yet, tap \"Add\" to jot one down</string>
+    <string name="schedule_note_scope_session">This class only</string>
+    <string name="schedule_note_scope_session_date">%1$d/%2$d only</string>
+    <string name="schedule_note_scope_course">All classes</string>
+    <string name="schedule_library_filter_noted">Noted %1$d</string>
+    <string name="schedule_library_note_badge">Noted</string>
+    <string name="schedule_library_note_badge_count">%1$d notes</string>
+    <string name="schedule_library_note_date">%1$d/%2$d</string>
+    <string name="schedule_library_note_edit_title">Edit course note</string>
+    <string name="schedule_library_noted_empty">No annotated courses yet</string>
     <string name="schedule_exam_mute_title">Global exam alarms</string>
     <string name="schedule_exam_mute_disabled">Off, enable it under Alarms on the Reminders page</string>
     <string name="schedule_exam_mute_muted">Alarm cancelled for this exam</string>
@@ -246,6 +261,8 @@
     <string name="schedule_exam_mute_this">Cancel this one</string>
     <string name="schedule_status_week_unknown">Week unknown</string>
     <string name="schedule_status_other_week">Other wk</string>
+    <string name="schedule_import_preview_added">New in this import</string>
+    <string name="schedule_import_preview_context">Other course</string>
     <string name="schedule_status_on_holiday">Holiday</string>
     <string name="schedule_status_cancelled">Cancelled</string>
     <string name="schedule_status_manual">Manual</string>
@@ -300,7 +317,7 @@
         <item quantity="one">%1$d hidden placeholder</item>
         <item quantity="other">%1$d hidden placeholders</item>
     </plurals>
-    <string name="schedule_placeholder_summary">Days %1$s · %2$s-%3$s · %4$s</string>
+    <string name="schedule_placeholder_summary">Days %1$s, %2$s-%3$s, %4$s</string>
     <string name="schedule_rule_unnamed">Unnamed rule</string>
     <string name="schedule_cd_delete_rule">Delete rule</string>
     <string name="schedule_defaults_title">Default alarm settings</string>
@@ -310,8 +327,8 @@
     <string name="schedule_ring_count">Ring count</string>
     <string name="schedule_exam_card_title">Exam alarms</string>
     <plurals name="schedule_exam_summary">
-        <item quantity="one">%1$s · %2$s · ring %3$ds · interval %4$ds · %5$d time</item>
-        <item quantity="other">%1$s · %2$s · ring %3$ds · interval %4$ds · %5$d times</item>
+        <item quantity="one">%1$s, %2$s, ring %3$ds, interval %4$ds, %5$d time</item>
+        <item quantity="other">%1$s, %2$s, ring %3$ds, interval %4$ds, %5$d times</item>
     </plurals>
     <string name="schedule_exam_confirm_title">Confirm exam alarm settings</string>
     <string name="schedule_exam_confirm_intro">An alarm will be created for every exam using the default alarm settings.</string>
@@ -324,14 +341,14 @@
     <string name="schedule_course_reminder_card_title">Single-course alarms</string>
     <string name="schedule_course_reminder_card_subtitle">Applies to one course only, %1$d total</string>
     <string name="schedule_course_unnamed">Unnamed course</string>
-    <string name="schedule_course_rule_summary">%1$d min before · %2$s</string>
+    <string name="schedule_course_rule_summary">%1$d min before, %2$s</string>
     <string name="schedule_cd_delete_reminder">Delete alarm</string>
     <string name="schedule_legacy_card_title">Inactive rules</string>
     <plurals name="schedule_legacy_card_subtitle">
         <item quantity="one">%1$d rule left by an older version no longer fires; delete it and rebuild with a new rule</item>
         <item quantity="other">%1$d rules left by older versions no longer fire; delete them and rebuild with new rules</item>
     </plurals>
-    <string name="schedule_legacy_rule_summary">%1$d min before · no longer firing</string>
+    <string name="schedule_legacy_rule_summary">%1$d min before, no longer firing</string>
     <string name="schedule_cd_delete_legacy">Delete inactive rule</string>
     <string name="schedule_status_no_plugin_installed">Install and enable at least one plugin first</string>
     <string name="schedule_status_sync_opening">Opening the sign-in and fetch flow...</string>
@@ -349,16 +366,30 @@
     <string name="schedule_status_move_blocked">There is already a course at that position</string>
     <string name="schedule_status_move_manual_only">Only manual courses can be moved</string>
     <string name="schedule_status_course_moved">Moved to %1$s, period %2$d</string>
-    <string name="schedule_status_course_span_changed">Now periods %1$d-%2$d</string>
+    <string name="schedule_status_course_span_changed">Changed to %1$s</string>
     <string name="schedule_status_course_updated">Saved %1$s</string>
     <string name="schedule_status_course_overridden">Turned into a manual course: %1$s</string>
     <string name="schedule_library_search">Search name, teacher or place</string>
     <string name="schedule_library_sort_weekday">By weekday</string>
     <string name="schedule_library_sort_title">By name</string>
     <string name="schedule_library_sort_source">By source</string>
-    <string name="schedule_library_source_plugin">Plugin</string>
-    <string name="schedule_library_source_manual">Manual</string>
-    <string name="schedule_library_source_manual_edited">Edited</string>
+    <string name="schedule_library_sort">Sort courses</string>
+    <string name="schedule_library_weekday">Day</string>
+    <string name="schedule_library_title">Name</string>
+    <string name="schedule_library_source">Source</string>
+    <string name="schedule_library_filtered_count">Courses %1$d/%2$d</string>
+    <string name="schedule_library_filter_weekday">Filter by weekday</string>
+    <string name="schedule_library_filter_title">Filter by name</string>
+    <string name="schedule_library_filter_source">Filter by source</string>
+    <string name="schedule_library_filter_search">Search course names</string>
+    <string name="schedule_library_filter_all">All</string>
+    <string name="schedule_library_filter_reset">Clear filters</string>
+    <string name="schedule_library_filter_apply">Show results (%1$d)</string>
+    <string name="schedule_library_source_external">External import</string>
+    <string name="schedule_library_source_plugin">Plugin import</string>
+    <string name="schedule_library_source_generic">General import</string>
+    <string name="schedule_library_source_manual">Added manually</string>
+    <string name="schedule_library_source_manual_edited">Edited manually</string>
     <plurals name="schedule_library_group_count">
         <item quantity="one">%1$d course</item>
         <item quantity="other">%1$d courses</item>
@@ -482,7 +513,7 @@
     <string name="schedule_conflict_kind_exam_vs_exam">Two exams</string>
     <string name="schedule_conflict_pair_title">%1$s × %2$s</string>
     <string name="schedule_conflict_warning">Overlaps courses you already have: %1$s. Save anyway if that is what you want.</string>
-    <string name="schedule_conflict_warning_item">%1$s (%2$s · %3$s)</string>
+    <string name="schedule_conflict_warning_item">%1$s (%2$s, %3$s)</string>
     <string name="schedule_conflict_warning_separator">"; "</string>
     <string name="schedule_conflict_warning_overflow">" and %1$d in total"</string>
     <string name="schedule_holiday_unnamed">Holiday</string>
@@ -557,6 +588,11 @@
     <string name="schedule_major_period_single">Major period %1$d</string>
     <string name="schedule_major_period_range">Major periods %1$d-%2$d</string>
     <string name="schedule_weeks_detail_unspecified">All weeks (no specific weeks set)</string>
+    <plurals name="schedule_weeks_detail_explicit">
+        <item quantity="one">Week %1$s</item>
+        <item quantity="other">Weeks %1$s</item>
+    </plurals>
+    <string name="schedule_weeks_detail_separator">", "</string>
     <plurals name="schedule_weeks_detail_consecutive">
         <item quantity="one">Weeks %1$d-%2$d (%3$d consecutive week)</item>
         <item quantity="other">Weeks %1$d-%2$d (%3$d consecutive weeks)</item>
@@ -607,7 +643,7 @@
     <string name="schedule_move_dialog_overlap">Already there: %1$s. Both courses will sit side by side.</string>
     <string name="schedule_move_dialog_confirm">Move here</string>
     <!-- Double-tap a date to configure the day -->
-    <string name="schedule_day_sheet_title">%1$d/%2$d · %3$s</string>
+    <string name="schedule_day_sheet_title">%1$d/%2$d %3$s</string>
     <string name="schedule_day_sheet_current_holiday">Currently off for %1$s — no classes and no alarms</string>
     <string name="schedule_day_sheet_current_normal">Currently a normal class day</string>
     <string name="schedule_day_sheet_default">Follow the holiday calendar</string>
@@ -644,7 +680,7 @@
     <string name="schedule_import_new_term_default">New timetable</string>
     <string name="schedule_makeup_workday_tag">Make-up</string>
     <string name="schedule_week_parity_custom">Custom</string>
-    <string name="schedule_weeks_summary">%1$s · %2$d weeks in total</string>
+    <string name="schedule_weeks_summary">%1$s, %2$d weeks in total</string>
     <string name="schedule_weeks_unset">No weeks picked yet</string>
     <string name="schedule_weeks_fill_term">Whole term</string>
     <string name="free_time_title">Shared free time</string>
@@ -679,14 +715,14 @@
     <string name="stats_attendance">Attendance</string>
     <string name="stats_attendance_none">No attendance yet, tap when you make it to class</string>
     <string name="stats_attendance_rate">Attended %1$d%%</string>
-    <string name="stats_attendance_counts">%1$d attended · %2$d missed · %3$d on leave</string>
+    <string name="stats_attendance_counts">%1$d attended, %2$d missed, %3$d on leave</string>
     <string name="attendance_title">Attendance</string>
     <string name="attendance_this_session">Class on %1$d/%2$d</string>
     <string name="attendance_not_yet">%1$d/%2$d has not happened yet; mark it after class</string>
     <string name="attendance_present">Attended</string>
     <string name="attendance_absent">Missed</string>
     <string name="attendance_leave">On leave</string>
-    <string name="attendance_totals">%1$d attended · %2$d missed · %3$d on leave</string>
+    <string name="attendance_totals">%1$d attended, %2$d missed, %3$d on leave</string>
     <string name="attendance_remaining">You can still miss %1$d</string>
     <string name="attendance_at_limit">At the absence limit, no more misses</string>
     <string name="attendance_over_limit">%1$d over the absence limit</string>
@@ -748,6 +784,8 @@
     <string name="schedule_status_week_active">Week %1$d</string>
     <string name="schedule_status_week_inactive">Not in week %1$d</string>
     <string name="schedule_moved_badge">M</string>
+    <string name="schedule_moved_description">Rescheduled class</string>
+    <string name="schedule_course_detail_moved_weeks">Moved from week %1$d\nOriginal schedule: %2$s</string>
     <string name="schedule_library_add_event">Add event</string>
     <string name="schedule_library_tab_courses">Courses %1$d</string>
     <string name="schedule_library_tab_events">Events %1$d</string>
@@ -810,12 +848,12 @@
     </plurals>
     <string name="schedule_zoom_reset">Reset zoom</string>
     <string name="schedule_zoom_percent">%1$d%%</string>
-    <string name="schedule_zoom_percent_max">%1$d%% · max</string>
+    <string name="schedule_zoom_percent_max">%1$d%% (max)</string>
     <string name="memo_notebook_other">Other</string>
     <string name="memo_notebook_all">All</string>
     <string name="memo_notebook_orphan">This course is no longer on the current timetable; its notes are kept</string>
     <string name="memo_notebook_other_desc">Notes that don\'t belong to a course</string>
-    <string name="memo_notebook_counts">%1$d notes · %2$d open</string>
+    <string name="memo_notebook_counts">%1$d notes, %2$d open</string>
     <string name="memo_priority_high">High</string>
     <string name="memo_priority_medium">Medium</string>
     <string name="memo_priority_low">Low</string>
@@ -842,9 +880,9 @@
     <string name="memo_reopen_confirm_body">Mark “%1$s” as incomplete?</string>
     <string name="memo_reopen_confirm_action">Reopen</string>
     <string name="memo_mark_undone">Mark not done</string>
-    <string name="memo_due_overdue">Overdue %1$s · %2$s</string>
-    <string name="memo_due_today">Due today · %1$s</string>
-    <string name="memo_due_soon">%1$s left · %2$s</string>
+    <string name="memo_due_overdue">Overdue %1$s, %2$s</string>
+    <string name="memo_due_today">Due today, %1$s</string>
+    <string name="memo_due_soon">%1$s left, %2$s</string>
     <string name="memo_due_later">Due %1$s</string>
     <string name="memo_due_pattern">MMM d HH:mm</string>
     <string name="memo_due_pattern_year">MMM d, yyyy HH:mm</string>
@@ -880,7 +918,7 @@
     <string name="memo_editor_pin_desc">Pinned notes always stay on top</string>
     <string name="memo_editor_delete">Delete this note</string>
     <plurals name="memo_more_lines"><item quantity="one">%1$d more line</item><item quantity="other">%1$d more lines</item></plurals>
-    <plurals name="memo_done_header"><item quantity="one">Done · %1$d</item><item quantity="other">Done · %1$d</item></plurals>
+    <plurals name="memo_done_header"><item quantity="one">Done (%1$d)</item><item quantity="other">Done (%1$d)</item></plurals>
     <plurals name="memo_days"><item quantity="one">%1$d day</item><item quantity="other">%1$d days</item></plurals>
     <plurals name="memo_hours"><item quantity="one">%1$d hour</item><item quantity="other">%1$d hours</item></plurals>
     <plurals name="memo_minutes"><item quantity="one">%1$d minute</item><item quantity="other">%1$d minutes</item></plurals>
@@ -895,7 +933,7 @@
     <string name="memo_share">Share</string>
     <string name="memo_share_title">Share notes</string>
     <string name="memo_share_scope_all">All notes</string>
-    <string name="memo_share_scope_summary">%1$s · %2$s</string>
+    <string name="memo_share_scope_summary">%1$s, %2$s</string>
     <plurals name="memo_share_count"><item quantity="one">%1$d note</item><item quantity="other">%1$d notes</item></plurals>
     <string name="memo_share_empty">No notes to share here yet</string>
     <string name="memo_share_format_image">Image</string>
@@ -911,8 +949,8 @@
     <string name="memo_share_launch_failed">No app can receive this</string>
     <string name="memo_share_retry">Retry</string>
     <string name="memo_share_chooser">Share to</string>
-    <string name="memo_share_doc_title">CurSimple notes · %1$s</string>
-    <plurals name="memo_share_doc_subtitle"><item quantity="one">Exported %1$s · %2$d note</item><item quantity="other">Exported %1$s · %2$d notes</item></plurals>
+    <string name="memo_share_doc_title">CurSimple notes - %1$s</string>
+    <plurals name="memo_share_doc_subtitle"><item quantity="one">Exported %1$s, %2$d note</item><item quantity="other">Exported %1$s, %2$d notes</item></plurals>
     <string name="memo_share_priority">%1$s priority</string>
     <string name="memo_share_completed">Done</string>
     <string name="schedule_today_rest">No class today</string>
@@ -920,7 +958,7 @@
     <string name="schedule_today_next">Next class</string>
     <string name="schedule_today_empty">No classes today</string>
     <string name="schedule_today_finished">Classes finished for today</string>
-    <string name="schedule_today_count">%1$d classes today · %2$d yet to start</string>
+    <string name="schedule_today_count">%1$d classes today, %2$d yet to start</string>
     <string name="schedule_alarm_allow_holiday">Ring on holidays</string>
     <string name="schedule_alarm_allow_holiday_desc">Applies only to this alarm. Otherwise follows the holiday-skip setting; muted dates take priority.</string>
     <string name="schedule_alarm_holiday_skipped">Holiday: this alarm will be skipped without sound or vibration</string>
@@ -931,13 +969,16 @@
     <string name="schedule_today_seconds_to_start">Class starts in %1$d:%2$02d</string>
     <string name="schedule_today_seconds_to_end">Class ends in %1$d:%2$02d</string>
     <string name="schedule_today_minutes_to_end">Class ends in %1$d minutes</string>
-    <string name="schedule_today_next_brief">Next: %1$s · %2$s</string>
+    <string name="schedule_today_next_brief">Next: %1$s %2$s</string>
     <string name="schedule_today_week_unknown">Term start is not set; showing weekday matches. Please check teaching weeks</string>
     <string name="schedule_today_pending">Upcoming</string>
     <string name="schedule_today_done">Finished</string>
     <string name="schedule_today_open_course_hint">Tap a class to view details and edit its time, location or reminders.</string>
     <string name="schedule_today_hours_to_start">Starts in %1$d h %2$d min</string>
-    <string name="schedule_today_conflict_short">%1$d conflicts</string>
+    <plurals name="schedule_today_conflict_short">
+        <item quantity="one">%1$d conflict</item>
+        <item quantity="other">%1$d conflicts</item>
+    </plurals>
     <string name="schedule_today_date_header">%3$s, %1$d/%2$d</string>
     <string name="schedule_today_progress_desc">%1$d of %2$d classes done today</string>
     <string name="schedule_system_clock_action">Add to Clock</string>
@@ -1033,7 +1074,7 @@
     <string name="memo_image_insert_failed">Cannot insert the image. Please choose it again.</string>
     <string name="schedule_reuse_values">Choose saved content</string>
     <string name="schedule_course_session_progress">Sessions %1$d/%2$d</string>
-    <string name="schedule_course_session_not_scheduled">Not scheduled here · %1$d total</string>
+    <string name="schedule_course_session_not_scheduled">Not scheduled here, %1$d total</string>
     <string name="schedule_course_session_needs_start">Set the term start date to count sessions</string>
     <string name="schedule_course_end_near_badge">1 week left</string>
     <string name="schedule_course_end_final_badge">Final week</string>
@@ -1044,6 +1085,7 @@
     <string name="schedule_today_free_afternoon">Free all afternoon</string>
     <string name="schedule_today_free_evening">Free all evening</string>
     <string name="schedule_today_free_nodes">Periods %1$d - %2$d free</string>
+    <string name="schedule_today_free_node">Period %1$d free</string>
     <string name="schedule_conflict_resolve_title">Resolve Schedule Conflict</string>
     <string name="schedule_conflict_odd_even_split">Odd/Even Weeks</string>
     <string name="schedule_conflict_half_term_split">Half-Term Split</string>
@@ -1079,6 +1121,8 @@
     <string name="stats_early_morning_detail">Early classes</string>
     <string name="stats_evening_detail">Evening classes</string>
     <string name="schedule_course_session_label">Sessions</string>
+    <string name="schedule_course_session_second_to_last">2nd-to-last class</string>
+    <string name="schedule_course_session_final">Final class</string>
     <string name="schedule_course_end_final">Final week</string>
     <string name="schedule_course_end_near">2nd-to-last week</string>
     <string name="schedule_library_bin_open">Recycle bin (%1$d)</string>
@@ -1093,7 +1137,6 @@
     <string name="schedule_library_bin_clear_body">Courses in the bin are deleted for good. This cannot be undone.</string>
     <string name="schedule_library_bin_clear_confirm">Empty</string>
     <string name="schedule_library_bin_detail_time">Time: %1$s</string>
-    <string name="schedule_library_bin_detail_period">Periods %1$d-%2$d</string>
     <string name="schedule_library_bin_detail_weeks">Weeks: %1$s</string>
     <string name="schedule_library_bin_detail_location">Room: %1$s</string>
     <string name="schedule_library_bin_detail_teacher">Teacher: %1$s</string>
@@ -1103,4 +1146,23 @@
     <string name="schedule_library_bin_detail_clock">Time: %1$s</string>
     <string name="schedule_library_bin_tag_location">Room %1$s</string>
     <string name="schedule_library_bin_tag_teacher">Teacher %1$s</string>
+    <string name="schedule_library_source_ai">AI recognition</string>
+    <string name="schedule_banner_dismiss">Dismiss tip</string>
+    <string name="schedule_banner_upcoming_soon">Class starting soon</string>
+    <string name="schedule_banner_upcoming_minutes">Class in %1$d min</string>
+    <string name="schedule_banner_upcoming_body_with_location">%1$s (%2$s %3$s)</string>
+    <string name="schedule_banner_upcoming_body_no_location">%1$s (%2$s)</string>
+    <string name="schedule_banner_makeup_title">Makeup class day</string>
+    <string name="schedule_banner_makeup_body">Following %1$s\'s timetable today, check your classroom</string>
+    <string name="schedule_banner_holiday_title">Holiday today</string>
+    <string name="schedule_banner_holiday_named_title">Holiday today (%1$s)</string>
+    <string name="schedule_banner_holiday_body">No classes scheduled today, enjoy your break</string>
+    <string name="schedule_banner_festival_title">Today is %1$s</string>
+    <string name="schedule_banner_solar_term_title">Solar term: %1$s</string>
+    <string name="schedule_banner_early_tomorrow_title">Early class tomorrow</string>
+    <string name="schedule_banner_early_tomorrow_body">\"%2$s\" starts at %1$s tomorrow, get some rest</string>
+    <string name="schedule_banner_done_today_title">All classes finished</string>
+    <string name="schedule_banner_done_today_body">All %1$d classes done for today, time to unwind</string>
+    <string name="schedule_banner_late_night_title">Late night</string>
+    <string name="schedule_banner_late_night_body">Staying up late won\'t earn extra credits, get some sleep</string>
 </resources>

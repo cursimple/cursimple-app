@@ -1,5 +1,6 @@
 package com.x500x.cursimple.core.plugin.logging
 
+import com.x500x.cursimple.core.kernel.logging.DiagnosticRedaction
 import android.util.Log
 import java.io.PrintWriter
 import java.io.StringWriter
@@ -35,6 +36,7 @@ object PluginLogger {
         "ticket",
         "token",
     )
+    private val inlineSensitiveFields = sensitiveKeys.map { Regex("(?i)($it\\s*[=:]\\s*)[^&\\s]+") }
 
     private val reservedKeys = setOf("traceId", "pluginId", "sessionId")
 
@@ -128,7 +130,7 @@ object PluginLogger {
             sequence = buffer.nextSequence(),
             timestampMs = timestamp,
             level = level,
-            event = event,
+            event = DiagnosticRedaction.text(event),
             source = source,
             traceId = correlation.traceId,
             pluginId = correlation.pluginId,
@@ -246,12 +248,9 @@ object PluginLogger {
     }
 
     private fun redactInlineSensitiveValues(value: String): String {
-        var redacted = value
-        sensitiveKeys.forEach { key ->
-            redacted = redacted.replace(
-                Regex("(?i)($key\\s*[=:]\\s*)[^&\\s]+"),
-                "$1***",
-            )
+        var redacted = DiagnosticRedaction.text(value)
+        inlineSensitiveFields.forEach { field ->
+            redacted = redacted.replace(field, "$1***")
         }
         return redacted
     }

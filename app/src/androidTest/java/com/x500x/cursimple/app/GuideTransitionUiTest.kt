@@ -1,15 +1,24 @@
 package com.x500x.cursimple.app
 
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -24,6 +33,7 @@ import com.x500x.cursimple.app.guide.FirstRunGuideDialog
 import com.x500x.cursimple.app.guide.FirstRunPermissionsPage
 import com.x500x.cursimple.app.guide.GuidePreferenceActions
 import com.x500x.cursimple.app.navigation.AnimatedPage
+import com.x500x.cursimple.app.navigation.AnimatedRoutes
 import com.x500x.cursimple.app.theme.ClassScheduleTheme
 import com.x500x.cursimple.core.data.ThemeMode
 import com.x500x.cursimple.core.data.ThemeAccent
@@ -164,6 +174,83 @@ class GuideTransitionUiTest {
         assertTrue("返回应向右退出：left=$leaving", leaving > 0f)
         compose.mainClock.advanceTimeBy(1_000)
         compose.onNodeWithTag("page").assertDoesNotExist()
+    }
+
+    @Test fun routeChangesKeepTheSourceUnderTheNewPageAndRestoreTabState() {
+        var route by mutableStateOf("a")
+        val previousColor = Color(0xFF183C2B)
+        val nextColor = Color(0xFF56374A)
+        compose.setContent {
+            ClassScheduleTheme(ThemeMode.Dark, ThemeAccent.Purple) {
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).testTag("route-viewport")) {
+                    AnimatedRoutes(route, routeKey = { it }, movesForward = { from, to -> to > from }) { page ->
+                        var clicks by rememberSaveable { mutableStateOf(0) }
+                        Column(Modifier.fillMaxSize().background(if (page == "a") previousColor else nextColor).testTag("route-$page")) {
+                            Button(onClick = { clicks++ }, modifier = Modifier.testTag("route-counter-$page")) {
+                                Text("$clicks")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("route-counter-a").performClick()
+        compose.mainClock.autoAdvance = false
+        route = "b"
+        compose.mainClock.advanceTimeBy(48)
+        val entering = compose.onNodeWithTag("route-b").fetchSemanticsNode().boundsInRoot.left
+        assertTrue("Incoming route should move from the right, left=$entering", entering > 0f)
+        val frame = compose.onNodeWithTag("route-viewport").captureToImage().asAndroidBitmap()
+        assertEquals(android.graphics.Color.rgb(24, 60, 43), frame.getPixel(1, frame.height / 2))
+        ScreenshotCapture.save(frame, routeScreenshot("dark-mid-transition"))
+        compose.mainClock.advanceTimeBy(400)
+        compose.onNodeWithTag("route-a").assertDoesNotExist()
+        route = "a"
+        compose.mainClock.advanceTimeBy(400)
+        compose.onNodeWithText("1").assertIsDisplayed()
+    }
+
+    @Test fun rapidRouteInterruptionKeepsLatestRouteOnTopWithoutGhosting() {
+        var route by mutableStateOf("a")
+        val colorA = Color(0xFF183C2B)
+        val colorB = Color(0xFF56374A)
+        val colorC = Color(0xFF1B3A5C)
+        compose.setContent {
+            ClassScheduleTheme(ThemeMode.Dark) {
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).testTag("interrupt-viewport")) {
+                    AnimatedRoutes(route, routeKey = { it }, movesForward = { from, to -> to > from }) { page ->
+                        val bg = when (page) {
+                            "a" -> colorA
+                            "b" -> colorB
+                            else -> colorC
+                        }
+                        Box(Modifier.fillMaxSize().background(bg).testTag("interrupt-$page"))
+                    }
+                }
+            }
+        }
+        compose.mainClock.autoAdvance = false
+        route = "b"
+        compose.mainClock.advanceTimeBy(64)
+        // Interrupt mid-flight to a third route and then jump right back to A.
+        route = "c"
+        compose.mainClock.advanceTimeBy(110)
+        val midFrame = compose.onNodeWithTag("interrupt-viewport").captureToImage().asAndroidBitmap()
+        // Past the 90ms fade-in ramp, the center pixel must be solid C (no ghosting from B above C).
+        assertEquals(android.graphics.Color.rgb(27, 58, 92), midFrame.getPixel(midFrame.width / 2, midFrame.height / 2))
+        route = "a"
+        compose.mainClock.advanceTimeBy(110)
+        val backFrame = compose.onNodeWithTag("interrupt-viewport").captureToImage().asAndroidBitmap()
+        assertEquals(android.graphics.Color.rgb(24, 60, 43), backFrame.getPixel(backFrame.width / 2, backFrame.height / 2))
+        compose.mainClock.advanceTimeBy(400)
+        compose.onNodeWithTag("interrupt-a").assertIsDisplayed()
+        compose.onNodeWithTag("interrupt-b").assertDoesNotExist()
+        compose.onNodeWithTag("interrupt-c").assertDoesNotExist()
+    }
+
+    private fun routeScreenshot(name: String): File {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        return File(context.filesDir, "navigation-qa/$name.png")
     }
 
     private fun guideActions(

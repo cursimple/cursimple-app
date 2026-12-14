@@ -67,6 +67,10 @@ data class ExtensionRunRequest(
     val onSession: (suspend (JsonObject) -> Boolean)? = null,
     /** A portal may cross SSO intermediates before reaching the script's same-origin entry. */
     val waitForRunUrl: Boolean = false,
+    /** A blocked destination ends a read-only home refresh promptly. */
+    val failOnBlockedRedirect: Boolean = false,
+    /** Schools may redirect to their own sign-in page when a read-only session has expired. */
+    val loginRedirect: ((String) -> Boolean)? = null,
 ) {
     companion object {
         fun from(
@@ -171,13 +175,24 @@ class ExtensionRuntime(
 
                 override fun shouldOverrideUrlLoading(view: WebView?, req: WebResourceRequest?): Boolean {
                     // Block navigation beyond declared hosts while the native bridge is attached.
-                    return request.isolated || !ExtensionUrls.isAllowed(req?.url?.toString().orEmpty(), request.allowedHosts)
+                    val blocked = request.isolated || !ExtensionUrls.isAllowed(req?.url?.toString().orEmpty(), request.allowedHosts)
+                    if (blocked && req?.isForMainFrame == true && request.failOnBlockedRedirect) {
+                        done.complete(ExtensionRunResult.Failed(messages.cannotOpen(request.url, null), ExtensionFailureKind.Unreachable))
+                    }
+                    return blocked
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     if (injected || view == null) return
                     if (!request.isolated && !ExtensionUrls.isAllowed(url.orEmpty(), request.allowedHosts)) return
-                    if (!extensionEntryPageReached(request, url.orEmpty())) return
+                    if (!extensionEntryPageReached(request, url.orEmpty())) {
+                        if (url != null && request.loginRedirect?.invoke(url) == true) {
+                            done.complete(ExtensionRunResult.Completed(
+                                buildJsonObject { put("loggedIn", false) }, emptyList(), emptyMap(),
+                            ))
+                        }
+                        return
+                    }
                     injected = true
                     view.evaluateJavascript(buildExtensionScript(request, token, useBridge = request.isolated, messages = messages), null)
                     // Without a native bridge, remote pages publish their result on window; poll for it.

@@ -147,6 +147,7 @@ object ScheduleIcsImporter {
             termId = "term-ics-${System.currentTimeMillis()}",
             updatedAt = LocalDate.now().toString(),
             dailySchedules = dailySchedules,
+            sourceName = "ICS 导入",
             externalImport = true,
         )
 

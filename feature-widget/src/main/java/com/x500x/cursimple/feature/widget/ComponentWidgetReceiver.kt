@@ -23,7 +23,7 @@ import com.x500x.cursimple.core.data.AppLocale
 /** Generic desktop surface; pixels, labels and hit regions come from the owner's HTML. */
 open class ComponentWidgetReceiver : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (handleVendorWidgetUpdate(context, intent) { updateWidgets(it) }) return
+        if (handleVendorWidgetUpdate(context, intent, Companion::updateWidgets)) return
         super.onReceive(context, intent)
     }
     override fun onEnabled(context: Context) = WidgetLifecycleRefresher.onWidgetSetChanged(context, "component_widget_enabled")

@@ -77,6 +77,7 @@ fun ExtensionFeedScreen(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
     openWidgetAbout: Boolean = false,
+    onBack: () -> Unit = {},
     onRemove: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -126,7 +127,7 @@ fun ExtensionFeedScreen(
             html = uiSource,
             page = PluginExtensionUiPage.Feed,
             actions = actions,
-            onBack = {},
+            onBack = onBack,
             onOpenSettings = onOpenSettings,
             onRemove = onRemove,
             openWidgetAbout = openWidgetAbout,

@@ -9,6 +9,35 @@ import org.junit.Test
 import java.time.LocalDate
 
 class TemporaryScheduleOverrideTest {
+    @Test fun reversedCancellationRangeIncludesBothEndpointsAndHonorsExplicitTarget() {
+        val course = CourseItem("1", "课程", time = CourseTimeSlot(1, 3, 4))
+        val rule = TemporaryScheduleOverride("cancel", TemporaryScheduleOverrideType.CancelCourse,
+            startDate = "2026-10-01", endDate = "2026-09-01", cancelStartNode = 4)
+        assertTrue(rule.cancelsCourseOn(LocalDate.parse("2026-09-01"), course))
+        assertTrue(rule.cancelsCourseOn(LocalDate.parse("2026-10-01"), course))
+        assertFalse(rule.cancelsCourseOn(LocalDate.parse("2026-10-02"), course))
+        assertFalse(rule.copy(targetDate = "2026-09-14").cancelsCourseOn(LocalDate.parse("2026-09-01"), course))
+    }
+
+    @Test fun partialSwapAndIndividualMoveKeepSeparateSourceWeeks() {
+        val first = LocalDate.parse("2026-09-07")
+        val second = first.plusWeeks(1)
+        val courses = listOf(
+            CourseItem("swap", "课程", time = CourseTimeSlot(7, 1, 2), weeks = listOf(1)),
+            CourseItem("stay", "课程", time = CourseTimeSlot(1, 3, 4), weeks = listOf(2)),
+            CourseItem("move", "课程", time = CourseTimeSlot(2, 1, 2), weeks = listOf(1)),
+        )
+        val overrides = listOf(
+            TemporaryScheduleOverride("partial", targetDate = second.toString(), sourceDate = "2026-09-13",
+                makeUpStartNode = 1, makeUpEndNode = 2),
+            TemporaryScheduleOverride("move", TemporaryScheduleOverrideType.MoveCourse, second.toString(), "2026-09-08",
+                moveCourseId = "move", moveToStartNode = 5, moveToEndNode = 6),
+        )
+        val actual = scheduledCourseOccurrencesOn(second, courses, null, first, overrides, HolidayCalendarSettings.NONE)
+        assertEquals(listOf("swap" to 1, "stay" to 2, "move" to 1), actual.map { it.course.id to it.sourceWeek })
+        assertEquals(actual.map { it.course }, coursesScheduledOn(second, courses, overrides, HolidayCalendarSettings.NONE, first))
+    }
+
     @Test
     fun `explicit date override resolves source date`() {
         val target = LocalDate.of(2026, 5, 6)
@@ -304,6 +333,8 @@ class TemporaryScheduleOverrideTest {
             id = "phy",
             title = "物理实验",
             time = CourseTimeSlot(dayOfWeek = 3, startNode = 1, endNode = 2),
+            reminderStartTime = "08:00",
+            reminderEndTime = "09:35",
         )
         val move = TemporaryScheduleOverride(
             id = "mv",
@@ -322,6 +353,10 @@ class TemporaryScheduleOverrideTest {
         assertEquals(5, item.time.startNode)
         assertEquals(6, item.time.endNode)
         assertEquals(5, item.time.dayOfWeek)
+        assertEquals(null, item.reminderStartTime)
+        assertEquals(null, item.reminderEndTime)
+        val samePeriods = move.copy(moveToStartNode = 1, moveToEndNode = 2)
+        assertEquals("08:00", coursesMovedTo(to, listOf(samePeriods), { course }).single().reminderStartTime)
 
         val none = coursesMovedTo(
             to,

@@ -6,6 +6,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,7 +29,7 @@ fun AppToolbarIconButton(
 ) {
     Surface(
         onClick = onClick,
-        modifier = modifier.size(48.dp).semantics { role = Role.Button },
+        modifier = modifier.minimumInteractiveComponentSize().size(38.dp).semantics { role = Role.Button },
         shape = CircleShape,
         color = when {
             highlighted -> MaterialTheme.colorScheme.primary
@@ -42,7 +43,7 @@ fun AppToolbarIconButton(
         },
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription, modifier = Modifier.size(22.dp))
+            Icon(icon, contentDescription, modifier = Modifier.size(20.dp))
         }
     }
 }

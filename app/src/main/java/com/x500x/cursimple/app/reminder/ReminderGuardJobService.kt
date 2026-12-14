@@ -6,16 +6,11 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
-import com.x500x.cursimple.app.notice.AlarmPreNoticeScheduler
-import com.x500x.cursimple.app.notice.AlarmRegistrationRepair
-import com.x500x.cursimple.app.notice.ClassNoticeGateway
-import com.x500x.cursimple.core.data.DataStoreUserPreferencesRepository
 import com.x500x.cursimple.core.reminder.logging.ReminderLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
 
@@ -59,30 +54,24 @@ class ReminderGuardJobService : JobService() {
 
     companion object {
         private const val JOB_ID = 0x0C1E
-        private const val INTERVAL_MILLIS = 15 * 60 * 1000L
+        private const val INTERVAL_MILLIS = ReminderWatchdogAlarm.INTERVAL_MILLIS
 
         suspend fun onAppBackground(context: Context) {
             val app = context.applicationContext
-            val preferences = DataStoreUserPreferencesRepository(app).preferencesFlow.first()
-            if (!preferences.alarmKeepAliveEnabled) return
-            ReminderLogger.info("reminder.silent_guard.app_background", emptyMap())
-            runCatching { ClassNoticeGateway.reschedule(app) }
-                .onFailure { ReminderLogger.warn("reminder.silent_guard.class_notice.failure", emptyMap(), it) }
-            runCatching {
-                AlarmRegistrationRepair.repairIfMissing(app, reason = "app_background")
-                AlarmPreNoticeScheduler.reschedule(app)
-            }.onFailure { ReminderLogger.warn("reminder.silent_guard.alarm_repair.failure", emptyMap(), it) }
-            schedule(app)
-            ReminderWatchdogAlarm.ensureScheduled(app)
+            try {
+                if (ReminderGuardMaintenance.run(app, "app_background")) schedule(app)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                ReminderLogger.warn("reminder.silent_guard.alarm_repair.failure", emptyMap(), error)
+                ReminderGuardMaintenance.enqueue(app)
+            }
         }
 
         /** Schedule when enabled; avoid resubmitting an identical existing job. */
-        suspend fun applyPreference(context: Context) {
-            val preferences = runCatching {
-                DataStoreUserPreferencesRepository(context.applicationContext).preferencesFlow.first()
-            }.getOrNull() ?: return
+        fun applyPreference(context: Context, enabled: Boolean) {
             // Guard controls both class-notice and alarm maintenance.
-            if (preferences.alarmKeepAliveEnabled) {
+            if (enabled) {
                 schedule(context)
                 ReminderWatchdogAlarm.ensureScheduled(context)
             } else {

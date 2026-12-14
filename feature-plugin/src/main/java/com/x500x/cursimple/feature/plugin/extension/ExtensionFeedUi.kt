@@ -1,6 +1,9 @@
 package com.x500x.cursimple.feature.plugin.extension
 
 import android.text.format.DateFormat
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -27,11 +30,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -41,7 +46,9 @@ import androidx.compose.ui.unit.dp
 import com.x500x.cursimple.core.kernel.time.BeijingTime
 import com.x500x.cursimple.feature.plugin.R
 import com.x500x.cursimple.feature.plugin.ui.AppFilterChip
+import com.x500x.cursimple.feature.plugin.ui.AppMotion
 import com.x500x.cursimple.feature.plugin.ui.pressFeedback
+import com.x500x.cursimple.feature.plugin.ui.rememberAppHaptics
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -88,6 +95,7 @@ internal fun FeedTypeFilters(
     selectedType: String?,
     onSelect: (String?) -> Unit,
 ) {
+    val haptics = rememberAppHaptics()
     LazyRow(
         modifier = Modifier.fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = 16.dp),
@@ -97,14 +105,14 @@ internal fun FeedTypeFilters(
         item(key = "all") {
             AppFilterChip(
                 selected = selectedType == null,
-                onClick = { onSelect(null) },
+                onClick = { haptics.click(); onSelect(null) },
                 label = { Text(stringResource(R.string.plugin_log_filter_all_levels)) },
             )
         }
         items(palette.types, key = { "type-${it.id}" }) { type ->
             AppFilterChip(
                 selected = selectedType == type.id,
-                onClick = { onSelect(type.id) },
+                onClick = { haptics.click(); onSelect(type.id) },
                 label = { Text(type.label.ifBlank { type.id }) },
                 leadingIcon = { FeedTypeDot(palette.colorOfType(type.id)) },
             )
@@ -142,11 +150,17 @@ private fun FeedTypeDot(color: Color) {
 @Composable
 internal fun FeedStatus(item: ExtensionFeedItem, now: Long) {
     val overdue = !item.done && !item.isNotice() && item.dueAt?.let { it < now } == true
-    val color = when {
+    val targetColor = when {
         overdue -> MaterialTheme.colorScheme.error
         item.done -> MaterialTheme.colorScheme.onSurfaceVariant
         else -> MaterialTheme.colorScheme.primary
     }
+    val motionEnabled = AppMotion.isMotionEnabled(LocalContext.current)
+    val color by animateColorAsState(
+        targetValue = targetColor,
+        animationSpec = if (motionEnabled) tween(180, easing = AppMotion.EmphasizedDecelerate) else snap(),
+        label = "feed_status_color",
+    )
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         if (item.done || overdue) {
             Icon(
@@ -175,14 +189,34 @@ internal fun feedStatusRes(item: ExtensionFeedItem): Int = when {
 internal fun FeedListCard(item: ExtensionFeedItem, now: Long, palette: FeedPalette, onClick: () -> Unit) {
     val muted = item.historical
     val press = remember { MutableInteractionSource() }
+    val haptics = rememberAppHaptics()
+    val motionEnabled = AppMotion.isMotionEnabled(LocalContext.current)
+    val overdue = !item.done && !item.isNotice() && item.dueAt?.let { it < now } == true
+    val containerColor by animateColorAsState(
+        targetValue = if (muted) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
+        else MaterialTheme.colorScheme.surfaceContainerLow,
+        animationSpec = if (motionEnabled) tween(200, easing = AppMotion.EmphasizedDecelerate) else snap(),
+        label = "feed_card_container",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (overdue) MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
+        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+        animationSpec = if (motionEnabled) tween(200, easing = AppMotion.EmphasizedDecelerate) else snap(),
+        label = "feed_card_border",
+    )
+    val titleColor by animateColorAsState(
+        targetValue = if (item.done || muted) MaterialTheme.colorScheme.onSurfaceVariant
+        else MaterialTheme.colorScheme.onSurface,
+        animationSpec = if (motionEnabled) tween(180, easing = AppMotion.EmphasizedDecelerate) else snap(),
+        label = "feed_title_color",
+    )
     Surface(
         interactionSource = press,
-        onClick = onClick,
+        onClick = { haptics.click(); onClick() },
         modifier = Modifier.fillMaxWidth().pressFeedback(press),
         shape = RoundedCornerShape(22.dp),
-        color = if (muted) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
-        else MaterialTheme.colorScheme.surfaceContainerLow,
-        border = feedCardBorder(item, now),
+        color = containerColor,
+        border = BorderStroke(if (overdue) 1.dp else 0.5.dp, borderColor),
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             FlowRow(
@@ -205,14 +239,14 @@ internal fun FeedListCard(item: ExtensionFeedItem, now: Long, palette: FeedPalet
                 text = item.title,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = if (item.done || muted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                color = titleColor,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             val source = listOfNotNull(
                 item.course.ifBlank { null },
                 item.category.ifBlank { null }?.takeIf { it != palette.labelOf(item) },
-            ).joinToString(" · ")
+            ).joinToString("  ")
             if (source.isNotBlank()) {
                 Text(source, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
@@ -232,16 +266,6 @@ internal fun FeedListCard(item: ExtensionFeedItem, now: Long, palette: FeedPalet
         }
     }
 }
-
-@Composable
-private fun feedCardBorder(item: ExtensionFeedItem, now: Long): BorderStroke = BorderStroke(
-    width = if (!item.done && !item.isNotice() && item.dueAt?.let { it < now } == true) 1.dp else 0.5.dp,
-    color = if (!item.done && !item.isNotice() && item.dueAt?.let { it < now } == true) {
-        MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
-    } else {
-        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-    },
-)
 
 @Composable
 internal fun feedDateTime(timestamp: Long): String {

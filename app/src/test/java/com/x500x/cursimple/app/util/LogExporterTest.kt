@@ -1,5 +1,9 @@
 package com.x500x.cursimple.app.util
 
+import com.x500x.cursimple.core.kernel.logging.DiagnosticRedaction
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -10,12 +14,60 @@ import java.util.concurrent.TimeUnit
 
 class LogExporterTest {
     @Test
-    fun `logcat command exports full current process log without line limit`() {
+    fun `redaction keeps structured records readable`() {
+        val record = """{"Cookie":"session=secret; sid=private","apiKey":"abc\"123","event":"sync finished"}"""
+        val safe = Json.parseToJsonElement(DiagnosticRedaction.text(record)).jsonObject
+        assertEquals("[redacted]", safe.getValue("Cookie").jsonPrimitive.content)
+        assertEquals("[redacted]", safe.getValue("apiKey").jsonPrimitive.content)
+        assertEquals("sync finished", safe.getValue("event").jsonPrimitive.content)
+    }
+
+    @Test
+    fun `logcat command limits collection to recent lines in the current process`() {
         val command = LogExporter.logcatCommand("1234")
 
-        assertEquals(listOf("logcat", "-d", "--pid=1234", "-v", "time"), command)
-        assertFalse(command.contains("-t"))
-        assertFalse(command.contains("2000"))
+        assertEquals(listOf("logcat", "-d", "--pid=1234", "-v", "time", "-t", "3000"), command)
+    }
+
+    @Test
+    fun `export includes rotated diagnostics and removes credentials from old files`() {
+        val dir = Files.createTempDirectory("log-redaction-test").toFile()
+        try {
+            val log = AppDiagnosticsFileSink.appDiagnosticsFile(dir)
+            log.parentFile?.mkdirs()
+            log.resolveSibling("${log.name}.1").writeText("older event Authorization: Bearer synthetic-token\n")
+            log.writeText("current event https://example.org/private/path?key=synthetic-key\n")
+            val writer = StringWriter()
+            LogExporter.appendAppDiagnostics(writer, log)
+            val exported = writer.toString()
+            assertTrue(exported.indexOf("older event") < exported.indexOf("current event"))
+            assertFalse(exported.contains("synthetic-token"))
+            assertFalse(exported.contains("synthetic-key"))
+            assertFalse(exported.contains("private/path"))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `legacy logs preserve whole events across rotations and timestamp formats`() {
+        val dir = Files.createTempDirectory("log-rotation-test").toFile()
+        try {
+            val log = AppDiagnosticsFileSink.appDiagnosticsFile(dir)
+            log.parentFile?.mkdirs()
+            val older = "2026-05-05 11:02:03.456 E/App: first\nIllegalArgumentException\n\tat foo.bar\n"
+            val recent = "2026-05-05T11:02:04.123456Z W/Reminder: second\nmore context\n"
+            val last = "2026-05-05T11:02:05Z I/App: latest\n"
+            log.resolveSibling("${log.name}.1").writeText(older)
+            log.writeText(recent + last)
+            assertEquals(listOf(older, recent, last), DiagnosticJournal.legacyEntries(log))
+            val limited = DiagnosticsStorage.recent(log, last.length + recent.length)
+            assertTrue(limited.first().startsWith("# Earlier diagnostics omitted"))
+            assertEquals(listOf(recent, last), limited.drop(1))
+            assertEquals(listOf(older, recent, last), DiagnosticsStorage.recent(log, Int.MAX_VALUE))
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     @Test
@@ -81,7 +133,7 @@ class LogExporterTest {
     }
 
     @Test
-    fun `cleanupExpiredLogFiles removes logs older than three days`() {
+    fun `only cached exports expire by age even when diagnostics are older than three days`() {
         val cacheDir = Files.createTempDirectory("log-expiry-test").toFile()
         val oldLog = cacheDir.resolve("logs/old.txt")
         val recentLog = cacheDir.resolve("logs/recent.txt")
@@ -96,10 +148,10 @@ class LogExporterTest {
         oldPluginLog.setLastModified(now - TimeUnit.DAYS.toMillis(4))
         recentLog.setLastModified(now - TimeUnit.DAYS.toMillis(2))
 
-        assertTrue(LogExporter.cleanupExpiredLogFiles(cacheDir, nowMillis = now))
+        assertTrue(LogExporter.cleanupExpiredExports(cacheDir, nowMillis = now))
 
         assertFalse(oldLog.exists())
-        assertFalse(oldPluginLog.exists())
+        assertTrue(oldPluginLog.exists())
         assertTrue(recentLog.exists())
     }
 }

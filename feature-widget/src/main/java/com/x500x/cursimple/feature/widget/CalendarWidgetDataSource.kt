@@ -13,9 +13,6 @@ import com.x500x.cursimple.core.data.widget.classSlotLabelText
 import com.x500x.cursimple.core.data.widget.resolveAccent
 import com.x500x.cursimple.core.data.widget.resolveThemeMode
 import com.x500x.cursimple.core.kernel.model.allCoursesWith
-import com.x500x.cursimple.core.kernel.model.occurrencesOn
-import com.x500x.cursimple.core.kernel.model.resolveScheduleDay
-import com.x500x.cursimple.core.kernel.time.BeijingTime
 import kotlinx.coroutines.flow.first
 import java.time.LocalDate
 import java.time.YearMonth
@@ -31,6 +28,7 @@ internal data class CalendarWidgetData(
     val month: CalendarMonthData?,
     val widgetTheme: WidgetThemePreferences,
     val termId: String = "",
+    val refreshAtMillis: Long?,
 )
 
 internal object CalendarWidgetDataSource {
@@ -44,9 +42,8 @@ internal object CalendarWidgetDataSource {
         val widgetTheme = widgetPrefs.themePreferencesFlow.first()
             .resolveAccent(userPrefs.themeAccent, userPrefs.themeCustomColorArgb)
             .resolveThemeMode(userPrefs.themeMode)
-        BeijingTime.setForcedNow(userPrefs.debugForcedDateTime)
-        val zone = BeijingTime.zone
-        val now = BeijingTime.nowDateTimeIn(zone)
+        val clock = userPrefs.widgetClock()
+        val now = clock.now
         val today = now.toLocalDate()
         val termStart = resolveWidgetTermStartDate(termProfiles, timingProfile, userPrefs.termStartDate)
         val schedule = DataStoreScheduleRepository(appContext, termProfiles).scheduleFlow.first()
@@ -66,15 +63,14 @@ internal object CalendarWidgetDataSource {
                 holidayCalendar = userPrefs.holidayCalendar,
                 courseIndex = courseIndex,
             )
-            val makeUp = resolveScheduleDay(date, userPrefs.temporaryScheduleOverrides, userPrefs.holidayCalendar).isMakeUpWorkday
             val weekIndex = resolveWeekIndex(date, termStart)
             return CalendarDay(
                 date = date,
                 isToday = date == today,
                 onHoliday = resolved.onHoliday,
-                makeUpWorkday = makeUp,
+                makeUpWorkday = resolved.makeUpWorkday,
                 courses = resolved.courses,
-                eventCount = events.occurrencesOn(date).size,
+                eventCount = events.count { it.occursOn(date) },
                 weekIndex = weekIndex,
                 courseEndWarningMode = userPrefs.scheduleDisplay.courseEndWarningMode,
             )
@@ -110,6 +106,11 @@ internal object CalendarWidgetDataSource {
                     month = null,
                     widgetTheme = widgetTheme,
                     termId = termProfiles.activeTermId(),
+                    refreshAtMillis = clock.nextRefresh {
+                        if (days.any { it.isToday && !it.onHoliday }) {
+                            rows.forEach { span(looseClock(it.startTime), looseClock(it.endTime), soon = false) }
+                        }
+                    },
                 )
             }
             CalendarWidgetMode.Month -> {
@@ -124,6 +125,7 @@ internal object CalendarWidgetDataSource {
                     week = null,
                     month = CalendarMonthData(month, monthGridDates(month).map(::dayOf)),
                     widgetTheme = widgetTheme,
+                    refreshAtMillis = clock.nextRefresh {},
                 )
             }
         }

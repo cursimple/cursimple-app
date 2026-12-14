@@ -95,7 +95,12 @@
 
 
     <string name="plugin_log_title">Plugin log</string>
-    <string name="plugin_log_action_copy_all">Copy all</string>
+    <string name="plugin_log_actions">Log actions</string>
+    <string name="plugin_log_clear_title">Clear live logs?</string>
+    <string name="plugin_log_clear_confirm">This clears live entries for all plugins. Saved diagnostic logs will be kept.</string>
+    <string name="plugin_log_level">Level: %1$s</string>
+    <string name="plugin_log_source">Source: %1$s</string>
+    <string name="plugin_log_action_copy_all">Copy filtered entries</string>
     <string name="plugin_log_action_clear">Clear</string>
     <string name="plugin_log_action_scroll_top">Back to top</string>
     <string name="plugin_log_action_copy_json">Copy this entry as JSON</string>
@@ -105,10 +110,10 @@
     </plurals>
     <string name="plugin_log_copied_one">Entry copied</string>
     <string name="plugin_log_cleared">Log cleared</string>
-    <string name="plugin_log_empty">No logs yet. Use a plugin and it will quietly start recording</string>
+    <string name="plugin_log_empty">Events will appear here when a plugin runs.</string>
     <string name="plugin_log_no_match">No logs match this filter</string>
-    <string name="plugin_log_search_placeholder">Search event names, plugin IDs or field values…</string>
-    <string name="plugin_log_filter_all_levels">All</string>
+    <string name="plugin_log_search_placeholder">Event, plugin ID or field</string>
+    <string name="plugin_log_filter_all_levels">All levels</string>
     <string name="plugin_log_filter_all_sources">All sources</string>
     <string name="plugin_log_filter_trace_chip">trace=%1$s × clear</string>
     <string name="plugin_log_count">%1$d / %2$d entries</string>
@@ -116,7 +121,7 @@
     <string name="plugin_web_stage_capturing">Capturing page data</string>
     <string name="plugin_web_stage_packing">Packing session data</string>
     <string name="plugin_web_stage_writing">Writing schedule data</string>
-    <string name="plugin_web_status_uploading">Uploading schedule · %1$s (%2$d/3)</string>
+    <string name="plugin_web_status_uploading">Uploading schedule: %1$s (%2$d/3)</string>
     <string name="plugin_web_status_page_error">Page failed to load: %1$s</string>
     <string name="plugin_web_status_import_error">Timetable import failed: %1$s</string>
     <string name="plugin_web_yangtze_workbench_hint">Signed in to the gateway. Click 教务系统 (Academic Affairs) on the workbench to continue importing your timetable.</string>
@@ -260,7 +265,7 @@
     <string name="extension_login_hint">Sign in on the official page with QR, password or SMS. You’ll return to CurSimple automatically; your password never passes through CurSimple.</string>
     <string name="extension_sync_login_required">Sign-in expired. Please sign in again</string>
     <string name="extension_sync_failed">Sync failed: %1$s</string>
-    <string name="extension_settings_subtitle">Extension · v%1$s</string>
+    <string name="extension_settings_subtitle">Extension v%1$s</string>
     <string name="extension_load_failed">Couldn’t read the extension package: %1$s</string>
     <string name="extension_action_relogin">Sign in again</string>
     <string name="extension_action_login">Sign in</string>
@@ -332,8 +337,8 @@
         <item quantity="other">Synced, %d items</item>
     </plurals>
     <plurals name="extension_sync_status">
-        <item quantity="one">Last synced %1$s · %2$d item</item>
-        <item quantity="other">Last synced %1$s · %2$d items</item>
+        <item quantity="one">Last synced %1$s, %2$d item</item>
+        <item quantity="other">Last synced %1$s, %2$d items</item>
     </plurals>
     <plurals name="extension_interval_hours">
         <item quantity="one">%d hour</item>
@@ -549,7 +554,7 @@
     <string name="extension_image_close">Close image</string>
     <string name="extension_attachment_preview">Preview</string>
     <string name="extension_attachment_error">Could not load the attachment. Please retry.</string>
-    <string name="extension_pdf_gesture_hint">Pinch to zoom and move · Double-tap to reset or zoom</string>
+    <string name="extension_pdf_gesture_hint">Pinch to zoom and move, double-tap to reset or zoom</string>
     <string name="extension_pdf_zoom_level">Zoom %1$d%%</string>
     <string name="plugin_web_switch_account">Switch account</string>
     <string name="plugin_web_switch_account_message">Sign out of this plugin’s websites and clear the previous account session, then return to sign-in. Imported timetables will be kept.</string>
@@ -586,6 +591,7 @@
     <string name="plugin_web_generic_upload_failed">Import failed: no timetable was found. Open the timetable page first, then tap Upload timetable.</string>
     <string name="school_portal_general_alt">General import</string>
     <string name="school_portal_general_alt_hint">Enter this school\'s portal address to open it with general import and upload the timetable.</string>
+    <string name="school_portal_general_recommend_plugin">Plugin import above is recommended for more complete and accurate parsing, unless it runs into an issue.</string>
     <plurals name="school_portal_count_total"><item quantity="one">%1$d school in the list</item><item quantity="other">%1$d schools in the list</item></plurals>
     <plurals name="school_portal_count_match"><item quantity="one">%1$d school found</item><item quantity="other">%1$d schools found</item></plurals>
     <string name="plugin_web_generic_fail_no_table">No timetable was found. Open the page that shows the timetable table, then tap Upload timetable.</string>
@@ -594,6 +600,12 @@
     <string name="school_portal_plugin_open">Open the plugin\'s portal</string>
     <string name="school_portal_plugin_need_install">Install the plugin first, then general import uses its portal address directly.</string>
     <string name="school_portal_add_address">Enter a portal address</string>
+    <string name="school_import_more_methods">More import options</string>
+    <string name="school_import_more_subtitle">Choose another way to import your timetable</string>
+    <string name="school_import_option_ai_title">AI Import</string>
+    <string name="school_import_option_ai_subtitle">Send a timetable image, document, or message to let AI organize your classes</string>
+    <string name="school_import_option_portal_url_title">General import via portal URL</string>
+    <string name="school_import_option_portal_url_subtitle">Enter your school portal address, sign in, and upload the timetable page</string>
     <string name="school_portal_search_hint">School name, pinyin, or initials</string>
     <string name="school_portal_index_hint">Jump to a school by pinyin initial</string>
     <string name="school_portal_index_jump">Jump to %1$s</string>
@@ -605,6 +617,28 @@
     <string name="plugin_home_load_failed">Could not read this page or its cache. Saved data has been kept.</string>
     <string name="plugin_home_login">Sign in</string>
     <string name="plugin_home_close">Close</string>
+    <string name="plugin_home_preview_portal">Preview portal</string>
+    <string name="plugin_home_preview_back">Go back</string>
+    <string name="plugin_home_preview_reload">Reload</string>
+    <string name="plugin_sync_method_title">Choose sync method</string>
+    <string name="plugin_sync_method_subtitle">Sync automatically with this plugin, or open the school portal with universal web import</string>
+    <string name="plugin_sync_method_plugin_title">Plugin import</string>
+    <string name="plugin_sync_method_plugin_subtitle">Use this plugin\'s dedicated parser to sync your timetable</string>
+    <string name="plugin_sync_method_universal_title">Universal import</string>
+    <string name="plugin_sync_method_universal_subtitle">Open the academic portal in the built-in browser and import from the timetable page</string>
+    <string name="plugin_saved_passwords_title">Saved credentials</string>
+    <string name="plugin_saved_passwords_subtitle">Encrypted locally and synced across plugin home, portal preview, and schedule sync</string>
+    <string name="plugin_saved_passwords_empty">No saved credentials yet. Save a sign-in from the academic portal to view or delete it here.</string>
+    <string name="plugin_saved_password_account">Account: %1$s</string>
+    <string name="plugin_saved_password_value">Password: %1$s</string>
+    <string name="plugin_saved_password_show">Show password</string>
+    <string name="plugin_saved_password_hide">Hide password</string>
+    <string name="plugin_saved_password_delete">Delete</string>
+    <string name="plugin_saved_password_delete_title">Delete saved password?</string>
+    <string name="plugin_saved_password_delete_body">Removes saved credentials for %1$s across plugin home, portal preview, and schedule sync.</string>
+    <string name="plugin_saved_password_clear_all_title">Clear all saved passwords?</string>
+    <string name="plugin_saved_password_clear_all_body">Removes all saved credentials linked to this plugin across plugin home, portal preview, and schedule sync.</string>
+    <string name="plugin_saved_password_deleted">Saved password deleted</string>
     <string name="extension_run_entry_not_allowed">The entry address is outside the sites this component declares: %1$s</string>
     <string name="extension_run_cannot_open">Could not open %1$s: %2$s</string>
     <string name="extension_run_network_error">Network error</string>
@@ -628,4 +662,55 @@
     <string name="extension_bridge_unsupported_call">Unsupported runtime call</string>
     <string name="extension_bridge_call_failed">Runtime call failed</string>
     <string name="school_import_installed_section">Installed plugins</string>
+    <string name="plugin_batch_update_entry">Update all</string>
+    <string name="plugin_batch_update_entry_count">Update %1$d</string>
+    <string name="plugin_batch_update_title">Update all</string>
+    <string name="plugin_batch_update_subtitle_total">%1$d updates available</string>
+    <string name="plugin_batch_update_subtitle_preparing">Downloading and verifying (%1$d/%2$d)</string>
+    <string name="plugin_batch_update_subtitle_installing">Updating (%1$d/%2$d done)</string>
+    <string name="plugin_batch_update_subtitle_done">Update finished</string>
+    <string name="plugin_batch_update_select_all">Select all</string>
+    <string name="plugin_batch_update_deselect_all">Clear selection</string>
+    <string name="plugin_batch_update_search_label">Search updates</string>
+    <string name="plugin_batch_update_search_hint">Name, ID, repo, or version</string>
+    <string name="plugin_batch_update_search_empty">No pending updates match \"%1$s\"</string>
+    <string name="plugin_batch_update_filter_all">All %1$d</string>
+    <string name="plugin_batch_update_filter_plugins">Plugins %1$d</string>
+    <string name="plugin_batch_update_filter_extensions">Components %1$d</string>
+    <string name="plugin_batch_update_kind_plugin">Plugin</string>
+    <string name="plugin_batch_update_kind_extension">Component</string>
+    <string name="plugin_batch_update_safety_checking_title">Verifying update safety</string>
+    <string name="plugin_batch_update_safety_checking_body">Checking checksums, signatures, compatibility, and permission changes (%1$d/%2$d)</string>
+    <string name="plugin_batch_update_safety_safe_title">All %1$d updates verified safe</string>
+    <string name="plugin_batch_update_safety_safe_body">Checksums and compatibility passed with no newly added permissions or hosts.</string>
+    <string name="plugin_batch_update_safety_review_title">%1$d ready (%2$d changed permissions or hosts)</string>
+    <string name="plugin_batch_update_safety_review_body">Integrity checks passed. Expand marked items to review added permissions or hosts before updating.</string>
+    <string name="plugin_batch_update_safety_blocked_title">%1$d verified, %2$d skipped due to check failures</string>
+    <string name="plugin_batch_update_safety_blocked_body">Failed or blocked items will not be installed. Expand any item to inspect or retry.</string>
+    <string name="plugin_batch_update_safety_all_blocked_title">No safe updates available to install</string>
+    <string name="plugin_batch_update_safety_all_blocked_body">All packages failed verification or download. Expand items to see details or retry.</string>
+    <string name="plugin_batch_update_done_all_title">Updated %1$d items</string>
+    <string name="plugin_batch_update_done_all_body">All selected plugins and components are up to date.</string>
+    <string name="plugin_batch_update_done_partial_title">Updated %1$d, %2$d failed</string>
+    <string name="plugin_batch_update_done_partial_body">Expand failed items to inspect the error.</string>
+    <string name="plugin_batch_update_badge_checking">Verifying</string>
+    <string name="plugin_batch_update_badge_downloading">Downloading</string>
+    <string name="plugin_batch_update_badge_safe">Verified safe</string>
+    <string name="plugin_batch_update_badge_review">Permissions changed</string>
+    <string name="plugin_batch_update_badge_blocked">Blocked</string>
+    <string name="plugin_batch_update_badge_installing">Updating</string>
+    <string name="plugin_batch_update_badge_succeeded">Updated</string>
+    <string name="plugin_batch_update_badge_failed">Failed</string>
+    <string name="plugin_batch_update_new_permissions">Newly added permissions</string>
+    <string name="plugin_batch_update_new_hosts">Newly added allowed hosts</string>
+    <string name="plugin_batch_update_no_permission_changes">No new permissions or hosts added compared to the current version</string>
+    <string name="plugin_batch_update_asset_missing">No downloadable release package was found</string>
+    <string name="plugin_batch_update_retry_item">Retry</string>
+    <string name="plugin_batch_update_confirm">Update %1$d</string>
+    <string name="plugin_batch_update_confirm_empty">Select updates to install</string>
+    <string name="plugin_batch_update_confirm_preparing">Verifying (%1$d/%2$d)…</string>
+    <string name="plugin_batch_update_confirm_installing">Updating…</string>
+    <string name="plugin_batch_update_done_action">Done</string>
+    <string name="plugin_batch_update_expand">Expand details</string>
+    <string name="plugin_batch_update_collapse">Collapse details</string>
 </resources>

@@ -1,6 +1,7 @@
 package com.x500x.cursimple.app.reminder
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.work.*
 import com.x500x.cursimple.app.notice.AlarmPreNoticeScheduler
 import com.x500x.cursimple.app.notice.AlarmRegistrationRepair
@@ -16,17 +17,24 @@ import java.util.concurrent.TimeUnit
 /** One repair pipeline for alarm, job and deferred recovery entry points. */
 object ReminderGuardMaintenance {
     private val mutex = Mutex()
+    private var lastRepairElapsed: Long? = null
+
     suspend fun run(context: Context, reason: String): Boolean = mutex.withLock {
         val app = context.applicationContext
         if (!DataStoreUserPreferencesRepository(app).preferencesFlow.first().alarmKeepAliveEnabled) {
+            lastRepairElapsed = null
             ReminderWatchdogAlarm.cancel(app)
             return@withLock false
         }
-        ReminderWatchdogAlarm.scheduleNext(app)
-        ClassNoticeGateway.catchUpIfMissed(app)
-        ClassNoticeGateway.reschedule(app)
+        ReminderWatchdogAlarm.ensureScheduled(app)
+        if (canReuseGuardRepair(lastRepairElapsed, SystemClock.elapsedRealtime(), reason)) {
+            ClassNoticeGateway.catchUpIfMissed(app)
+            return@withLock true
+        }
+        ClassNoticeGateway.reschedule(app, syncVendor = false)
         AlarmRegistrationRepair.repairIfMissing(app, reason = reason)
         AlarmPreNoticeScheduler.reschedule(app)
+        lastRepairElapsed = SystemClock.elapsedRealtime()
         app.getSharedPreferences("reminder_guard_health", Context.MODE_PRIVATE).edit()
             .putLong("last_success", System.currentTimeMillis()).putString("source", reason).apply()
         true
@@ -38,6 +46,10 @@ object ReminderGuardMaintenance {
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build())
     }
 }
+
+internal fun canReuseGuardRepair(previous: Long?, now: Long, reason: String): Boolean =
+    previous != null && now - previous in 0L until 60_000L &&
+        reason in setOf("guard_job", "watchdog", "foreground_guard", "app_background")
 
 class ReminderGuardRecoveryWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = try {

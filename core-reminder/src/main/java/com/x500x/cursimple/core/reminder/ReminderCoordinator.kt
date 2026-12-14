@@ -1,10 +1,13 @@
 package com.x500x.cursimple.core.reminder
 
 import android.content.Context
+import com.x500x.cursimple.core.kernel.model.CourseItem
 import com.x500x.cursimple.core.kernel.model.HolidayCalendarSettings
 import com.x500x.cursimple.core.kernel.model.TermSchedule
 import com.x500x.cursimple.core.kernel.model.TermTimingProfile
 import com.x500x.cursimple.core.kernel.model.TemporaryScheduleOverride
+import com.x500x.cursimple.core.kernel.model.allCoursesWith
+import com.x500x.cursimple.core.kernel.model.groupCourses
 import com.x500x.cursimple.core.kernel.time.BeijingTime
 import com.x500x.cursimple.core.reminder.dispatch.AlarmDispatcher
 import com.x500x.cursimple.core.reminder.dispatch.AlarmDismisser
@@ -525,7 +528,6 @@ class ReminderCoordinator(
             dismissFailedCount = expiredAppDismissal.failedCount,
         )
         val settings = alarmSettingsProvider()
-        val zone = BeijingTime.zone
         val temporaryScheduleOverrides = temporaryScheduleOverridesProvider()
         val holidayCalendar = holidayCalendarProvider()
         val dayPolicy = dayPolicyProvider()
@@ -542,7 +544,6 @@ class ReminderCoordinator(
             profile = profile,
             window = window,
             settings = settings,
-            zone = zone,
             temporaryScheduleOverrides = temporaryScheduleOverrides,
             customOccupancies = customOccupancies,
             holidayCalendar = holidayCalendar,
@@ -575,7 +576,6 @@ class ReminderCoordinator(
             expiredRecordClearedCount = expiredRecordClearedCount,
         )
         val settings = alarmSettingsProvider()
-        val zone = BeijingTime.zone
         val window = ReminderSyncWindow(
             startMillis = nowMillis,
             endMillis = nowMillis + NEAREST_RULE_ALARM_WINDOW_MILLIS,
@@ -597,7 +597,6 @@ class ReminderCoordinator(
             profile = profile,
             window = window,
             settings = settings,
-            zone = zone,
             temporaryScheduleOverrides = temporaryScheduleOverrides,
             customOccupancies = customOccupancies,
             holidayCalendar = holidayCalendar,
@@ -623,25 +622,22 @@ class ReminderCoordinator(
         profile: TermTimingProfile,
         window: ReminderSyncWindow,
         settings: ReminderAlarmSettings,
-        zone: ZoneId,
         temporaryScheduleOverrides: List<TemporaryScheduleOverride>,
         customOccupancies: List<ReminderCustomOccupancy>,
         holidayCalendar: HolidayCalendarSettings,
         dayPolicy: ReminderDayPolicy,
-    ): List<ReminderPlan> = planner.expandRules(
+    ): List<ReminderPlan> = planner.expandWindow(
         rules = rules,
         schedule = schedule,
         timingProfile = profile,
-        fromDate = Instant.ofEpochMilli(window.startMillis).atZone(zone).toLocalDate(),
+        window = window,
         temporaryScheduleOverrides = temporaryScheduleOverrides,
         customOccupancies = customOccupancies,
         holidayCalendar = holidayCalendar,
         dayPolicy = dayPolicy,
     ).asSequence()
-        .filter { it.triggerAtMillis in window.startMillis..window.endMillis }
         .map { it.withAlarmSettings(settings) }
         .distinctBy { it.systemAlarmKey() }
-        .sortedBy { it.triggerAtMillis }
         .toList()
 
     private suspend fun dispatchPlansForWindowLocked(
@@ -1061,7 +1057,19 @@ private data class DismissStats(
     val failedCount: Int = 0,
 )
 
-private fun emptySystemAlarmSyncSummary(
+fun mergeManualCoursesForReminders(
+    schedule: TermSchedule?,
+    manualCourses: List<CourseItem>,
+): TermSchedule? {
+    if (schedule == null && manualCourses.isEmpty()) return null
+    return TermSchedule(
+        termId = schedule?.termId ?: "manual",
+        updatedAt = schedule?.updatedAt ?: OffsetDateTime.now().toString(),
+        dailySchedules = groupCourses(schedule.allCoursesWith(manualCourses)),
+    )
+}
+
+fun emptySystemAlarmSyncSummary(
     expiredRecordClearedCount: Int = 0,
     dismissedCount: Int = 0,
     dismissFailedCount: Int = 0,

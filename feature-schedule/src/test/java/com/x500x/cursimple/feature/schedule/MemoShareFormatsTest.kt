@@ -46,13 +46,13 @@ class MemoShareFormatsTest {
         pinnedLabel = "Pinned",
     )
     private val other = MemoShareEntry(title = "Shopping", body = "milk", notebook = "Other", completedLabel = "Done")
-    private val all = MemoShareDocument(title = "Notes · All", subtitle = "Exported now · 2 notes", entries = listOf(lab, other))
+    private val all = MemoShareDocument(title = "Notes - All", subtitle = "Exported now, 2 notes", entries = listOf(lab, other))
     private val single = MemoShareDocument(title = null, subtitle = null, entries = listOf(lab))
 
     @Test fun `markdown nests body headings under note titles`() {
         val md = memoShareMarkdown(all)
-        assertTrue(md.startsWith("# Notes · All\n\n> Exported now · 2 notes\n"))
-        assertTrue(md.contains("## Lab <3>\n\n*Data structures · High priority · Due Oct 9 12:00 · Pinned*\n"))
+        assertTrue(md.startsWith("# Notes - All\n\n> Exported now, 2 notes\n"))
+        assertTrue(md.contains("## Lab <3>\n\n*Data structures  High priority  Due Oct 9 12:00  Pinned*\n"))
         assertTrue(md.contains("### Steps\n- [ ] **Upload** report\n- [x] Draft\n"))
         assertTrue(md.contains("\n---\n\n## Shopping\n"))
         assertTrue(memoShareMarkdown(single).startsWith("# Lab <3>\n"))
@@ -68,7 +68,7 @@ class MemoShareFormatsTest {
         assertTrue(text.contains("1. first"))
         assertTrue(text.contains("plain code & old"))
         assertFalse(text.contains("**"))
-        assertTrue(text.contains("Other · Done"))
+        assertTrue(text.contains("Other  Done"))
     }
 
     @Test fun `docx package holds well formed parts with headings and lists`() {

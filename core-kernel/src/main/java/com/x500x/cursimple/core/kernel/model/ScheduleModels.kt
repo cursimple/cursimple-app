@@ -63,6 +63,8 @@ data class CourseItem(
     @SerialName("colorEndArgb") val colorEndArgb: Long? = null,
     /** Outline color (ARGB); null draws no outline. */
     @SerialName("borderArgb") val borderArgb: Long? = null,
+    /** Set by the host when a user saves a reviewed image-recognition result. */
+    @SerialName("aiRecognized") val aiRecognized: Boolean = false,
 )
 
 @Serializable
@@ -132,4 +134,14 @@ fun List<CourseItem>.hiddenCourses(): List<CourseItem> = filter { it.hidden && !
 /** Nullable-schedule convenience for [mergeCourseSources]. */
 fun TermSchedule?.allCoursesWith(manualCourses: List<CourseItem>): List<CourseItem> =
     mergeCourseSources(this?.dailySchedules.orEmpty().flatMap { it.courses }, manualCourses)
+
+private val coursePeriodOrder = compareBy<CourseItem> { it.time.startNode }
+    .thenBy { it.time.endNode }
+    .thenBy { it.title }
+
+fun groupCourses(courses: List<CourseItem>): List<DailySchedule> =
+    courses.groupByTo(sortedMapOf()) { it.time.dayOfWeek }.map { (day, items) ->
+        items.sortWith(coursePeriodOrder)
+        DailySchedule(day, items)
+    }
 

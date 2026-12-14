@@ -272,7 +272,7 @@ private fun BlockDetailDialog(block: PickedBlock, onDismiss: () -> Unit) {
     } else {
         stringResource(R.string.free_time_periods, block.startNode, block.endNode)
     }
-    val dayLine = "${stringResource(shortWeekdayRes(block.date.dayOfWeek))} ${block.date.monthValue}/${block.date.dayOfMonth} · $periods"
+    val dayLine = "${stringResource(shortWeekdayRes(block.date.dayOfWeek))} ${block.date.monthValue}/${block.date.dayOfMonth} $periods"
     AppAlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("shared-free-block-detail"),

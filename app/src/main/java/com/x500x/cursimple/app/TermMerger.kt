@@ -54,17 +54,24 @@ class TermMerger(
             ?: selected.maxByOrNull { it.termStartDate ?: "" }?.id
 
         val created = terms.createTerm(name = name, termStartDateIso = null)
-        val merged = mergeTerms(
-            mergedTermId = created.id,
-            sources = sources,
-            alignment = alignment,
-            anchorTermId = effectiveAnchorId,
-        )
-        terms.setTermStartDate(created.id, merged.termStartDate)
+        try {
+            val merged = mergeTerms(
+                mergedTermId = created.id,
+                sources = sources,
+                alignment = alignment,
+                anchorTermId = effectiveAnchorId,
+            )
+            terms.setTermStartDate(created.id, merged.termStartDate)
 
-        merged.schedule?.let { store.saveSchedule(created.id, it) }
-        store.saveCourses(created.id, merged.manualCourses)
-        store.saveEvents(created.id, merged.events)
+            merged.schedule?.let { store.saveSchedule(created.id, it) }
+            store.saveCourses(created.id, merged.manualCourses)
+            store.saveEvents(created.id, merged.events)
+        } catch (failure: Exception) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                runCatching { terms.deleteTerm(created.id) }.onFailure(failure::addSuppressed)
+            }
+            throw failure
+        }
 
         terms.setActiveTerm(created.id)
         return created.id

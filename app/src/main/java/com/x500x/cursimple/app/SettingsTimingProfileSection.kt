@@ -176,7 +176,7 @@ internal fun TimingProfileSettingsSection() {
 
     val activeEntry = library.active
     val activeSlotCount = activeEntry?.slotTimes?.size ?: 0
-    // Mirrors the reference subtitle: set name · slot count · whether plugin sync still owns it.
+    // Mirrors the reference subtitle: set name, slot count, and whether plugin sync still owns it.
     val editorSubtitle = listOfNotNull(
         activeEntry?.let { timingProfileDisplayName(it) },
         if (activeSlotCount > 0) {
@@ -187,7 +187,7 @@ internal fun TimingProfileSettingsSection() {
         stringResource(
             if (manuallyEdited) R.string.settings_timing_mode_manual else R.string.settings_timing_mode_auto,
         ),
-    ).joinToString(" · ")
+    ).joinToString("，")
 
     SettingsSectionHeader(stringResource(R.string.settings_timing_edit_active))
     SettingsCard {
@@ -283,7 +283,7 @@ internal fun TimingProfileSettingsSection() {
                 )
                 errors.forEach { error ->
                     Text(
-                        text = "· ${context.timingDraftErrorText(error)}",
+                        text = "• ${context.timingDraftErrorText(error)}",
                         style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 18.sp),
                         color = MaterialTheme.colorScheme.onErrorContainer,
                     )

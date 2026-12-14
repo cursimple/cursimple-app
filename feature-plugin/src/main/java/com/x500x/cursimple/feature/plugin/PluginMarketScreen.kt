@@ -1,10 +1,13 @@
 package com.x500x.cursimple.feature.plugin
 
 import com.x500x.cursimple.feature.plugin.ui.AppMotion
+import com.x500x.cursimple.feature.plugin.ui.AppMotion.sharedAxisX
+import com.x500x.cursimple.feature.plugin.ui.AppMotion.tabSlide
 import com.x500x.cursimple.feature.plugin.ui.AppConfirmationDialog
 import com.x500x.cursimple.feature.plugin.ui.AppDialogTone
 import com.x500x.cursimple.feature.plugin.ui.AppOutlinedButton
 import com.x500x.cursimple.feature.plugin.ui.appItemMotion
+import com.x500x.cursimple.feature.plugin.ui.pressFeedback
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -14,7 +17,14 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -24,6 +34,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,19 +53,29 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.rememberModalBottomSheetState
+import com.x500x.cursimple.core.plugin.school.SchoolPortalCatalog
+import com.x500x.cursimple.core.plugin.school.SchoolPortalEntry
+import com.x500x.cursimple.feature.plugin.ui.AppModalBottomSheet
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.material.icons.rounded.Sync
@@ -78,20 +99,30 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.ui.semantics.Role
@@ -106,6 +137,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.x500x.cursimple.core.plugin.install.InstalledPluginRecord
@@ -151,10 +183,18 @@ fun PluginMarketRoute(
     /** Account identity and refresh generation only; never pass access tokens. */
     accountKey: String? = null,
     onTopBarChange: (PluginTopBar?) -> Unit = {},
+    /** Called when closing component settings opened directly from another page. */
+    onCloseDirectExtensionSettings: (() -> Unit)? = null,
+    /** Opens universal web import for a school portal when the user chooses universal sync from a plugin. */
+    onOpenSchoolPortal: ((SchoolPortalEntry) -> Unit)? = null,
+    /** Notifies the host after a plugin or component is removed. */
+    onPluginRemoved: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val pluginUiState by pluginMarketViewModel.uiState.collectAsStateWithLifecycle()
-    var selectedTab by rememberSaveable { mutableStateOf(PluginPlatformTab.Plugins) }
+    var selectedTab by rememberSaveable {
+        mutableStateOf(if (openExtensionsTab || openExtensionPluginId != null) PluginPlatformTab.Extensions else PluginPlatformTab.Plugins)
+    }
 
     val pluginPackageLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
@@ -178,8 +218,8 @@ fun PluginMarketRoute(
         }
     }
 
-    // Refresh on entry and kind changes; hide versions while checking.
-    LaunchedEffect(pluginSources, componentSources, accountKey, selectedTab) {
+    // The same refresh covers both kinds.
+    LaunchedEffect(pluginSources, componentSources, accountKey) {
         pluginMarketViewModel.setSources(pluginSources, componentSources)
         pluginMarketViewModel.onAccountChanged(accountKey)
         pluginMarketViewModel.refreshOnEnter()
@@ -208,6 +248,7 @@ fun PluginMarketRoute(
                 WebLoginCredentialStore(context).clear(record.pluginId)
             }
             pluginMarketViewModel.removePlugin(installKey)
+            onPluginRemoved(installKey)
         },
         onSetPluginEnabled = onSetPluginEnabled,
         // Check for an upgrade before importing; [PluginUpgradeGate] continues sync after approval.
@@ -224,8 +265,16 @@ fun PluginMarketRoute(
         onExtensionOpenConsumed = onExtensionOpenConsumed,
         onUpdateOptions = { auto, badge, hours -> pluginMarketViewModel.setUpdateOptions(auto, badge, hours) },
         onCheckUpdates = { pluginMarketViewModel.refreshInstalledPluginVersions(force = true) },
+        onStartBatchUpdate = pluginMarketViewModel::startBatchUpdate,
+        onToggleBatchUpdateItem = pluginMarketViewModel::toggleBatchUpdateItem,
+        onSetAllBatchUpdateItemsSelected = pluginMarketViewModel::setAllBatchUpdateItemsSelected,
+        onRetryBatchUpdateItem = pluginMarketViewModel::retryBatchUpdateItem,
+        onConfirmBatchUpdate = pluginMarketViewModel::confirmBatchUpdate,
+        onDismissBatchUpdate = pluginMarketViewModel::dismissBatchUpdate,
         modifier = modifier,
         onTopBarChange = onTopBarChange,
+        onCloseDirectExtensionSettings = onCloseDirectExtensionSettings,
+        onOpenSchoolPortal = onOpenSchoolPortal,
     )
     PluginUpgradeGate(uiState = pluginUiState, viewModel = pluginMarketViewModel, onSyncPlugin = onSyncPlugin)
 }
@@ -260,19 +309,45 @@ internal fun PluginMarketScreen(
     modifier: Modifier = Modifier,
     onUpdateOptions: (Boolean, Boolean, Int) -> Unit = { _, _, _ -> },
     onCheckUpdates: () -> Unit = {},
+    onStartBatchUpdate: () -> Unit = {},
+    onToggleBatchUpdateItem: (String) -> Unit = {},
+    onSetAllBatchUpdateItemsSelected: (Boolean, Set<String>?) -> Unit = { _, _ -> },
+    onRetryBatchUpdateItem: (String) -> Unit = {},
+    onConfirmBatchUpdate: () -> Unit = {},
+    onDismissBatchUpdate: () -> Unit = {},
     onTopBarChange: (PluginTopBar?) -> Unit = {},
+    onCloseDirectExtensionSettings: (() -> Unit)? = null,
+    onOpenSchoolPortal: ((SchoolPortalEntry) -> Unit)? = null,
 ) {
+    val context = LocalContext.current
     val catalogState = rememberSaveableStateHolder()
-    var detailVisible by remember(selectedTab) { mutableStateOf(false) }
+    var detailTab by remember { mutableStateOf<PluginPlatformTab?>(null) }
+    val currentTab by rememberUpdatedState(selectedTab)
+    val currentTopBarCallback by rememberUpdatedState(onTopBarChange)
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val motionEnabled = AppMotion.isMotionEnabled(LocalContext.current)
+    DisposableEffect(Unit) { onDispose { currentTopBarCallback(null) } }
     var updateSettingsVisible by rememberSaveable { mutableStateOf(false) }
     var downloadTarget by remember { mutableStateOf<GitHubRepoSummary?>(null) }
+    var syncChoiceTarget by remember { mutableStateOf<Pair<InstalledPluginRecord, SchoolPortalEntry>?>(null) }
+    val handleSyncRequest: (String) -> Unit = { installKey ->
+        val record = uiState.installedPlugins.firstOrNull { it.installKey == installKey && !it.isExtension }
+        val portal = if (record != null && onOpenSchoolPortal != null) {
+            resolveUniversalPortalForPlugin(context, record)
+        } else null
+        if (record != null && portal != null) {
+            syncChoiceTarget = record to portal
+        } else {
+            onSyncPlugin(installKey)
+        }
+    }
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            if (!detailVisible) Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
+            if (detailTab != selectedTab) Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 PluginPlatformTabs(selected = selectedTab, onSelect = onSelectTab,
                     updateKeys = if (uiState.showUpdateBadge) uiState.availableUpdateKeys() else emptySet(),
@@ -290,11 +365,12 @@ internal fun PluginMarketScreen(
                 targetState = selectedTab,
                 transitionSpec = {
                     val forward = targetState.ordinal >= initialState.ordinal
-                    AppMotion.sharedAxisX(forward)
+                    tabSlide(forward, motionEnabled, rtl)
                 },
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds(),
                 label = "PluginPlatformTabTransition",
             ) { tab ->
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                 catalogState.SaveableStateProvider(tab.name) {
                     val extensionMode = tab == PluginPlatformTab.Extensions
                     PluginListContent(
@@ -312,21 +388,53 @@ internal fun PluginMarketScreen(
                         onInstallFromGitHub = { repo -> downloadTarget = repo; onInstallFromGitHub(repo) },
                         onRemovePlugin = onRemovePlugin,
                         onSetPluginEnabled = onSetPluginEnabled,
-                        onSyncPlugin = onSyncPlugin,
+                        onSyncPlugin = handleSyncRequest,
                         onUpgradePlugin = { record, repo -> downloadTarget = repo; onUpgradePlugin(record, repo) },
                         extensionActions = extensionActions,
                         openExtensionPluginId = openExtensionPluginId,
                         onExtensionOpenConsumed = onExtensionOpenConsumed,
-                        onDetailVisibilityChange = { detailVisible = it },
-                        onTopBarChange = onTopBarChange,
+                        active = tab == selectedTab,
+                        onDetailVisibilityChange = { visible ->
+                            if (tab == currentTab) detailTab = tab.takeIf { visible }
+                        },
+                        onTopBarChange = { if (tab == currentTab) currentTopBarCallback(it) },
+                        onCloseDirectExtensionSettings = onCloseDirectExtensionSettings,
+                        onStartBatchUpdate = onStartBatchUpdate,
                         modifier = Modifier.fillMaxSize(),
                     )
+                }
                 }
             }
         }
 
         if (updateSettingsVisible) PluginUpdateSettingsSheet(uiState, onUpdateOptions, onCheckUpdates,
             onDismiss = { updateSettingsVisible = false })
+
+        syncChoiceTarget?.let { (record, portal) ->
+            PluginSyncMethodSheet(
+                pluginName = record.name,
+                onDismiss = { syncChoiceTarget = null },
+                onPluginImport = {
+                    syncChoiceTarget = null
+                    onSyncPlugin(record.installKey)
+                },
+                onUniversalImport = {
+                    syncChoiceTarget = null
+                    onOpenSchoolPortal?.invoke(portal)
+                },
+            )
+        }
+
+        uiState.batchUpdate?.let { batchState ->
+            BatchPluginUpdateDialog(
+                state = batchState,
+                onToggleItem = onToggleBatchUpdateItem,
+                onSetAllSelected = onSetAllBatchUpdateItemsSelected,
+                onRetryItem = onRetryBatchUpdateItem,
+                onConfirm = onConfirmBatchUpdate,
+                onDismiss = onDismissBatchUpdate,
+            )
+        }
 
         uiState.installPreview?.let { preview ->
             InstallPreviewDialog(
@@ -396,22 +504,30 @@ internal fun PluginListContent(
     extensionActions: com.x500x.cursimple.feature.plugin.extension.ExtensionHostActions?,
     openExtensionPluginId: String?,
     onExtensionOpenConsumed: () -> Unit,
+    active: Boolean = true,
     modifier: Modifier = Modifier,
     onDetailVisibilityChange: (Boolean) -> Unit = {},
     onTopBarChange: (PluginTopBar?) -> Unit = {},
+    onCloseDirectExtensionSettings: (() -> Unit)? = null,
+    onStartBatchUpdate: () -> Unit = {},
 ) {
     var detailPluginKey by rememberSaveable { mutableStateOf<String?>(null) }
     // Keep host-owned installation details separate from component-owned settings.
     var settingsPluginKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var directExtensionSettings by rememberSaveable { mutableStateOf(false) }
     var homePluginKey by rememberSaveable { mutableStateOf<String?>(null) }
     var pluginHomeNavigator by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val appContext = LocalContext.current.applicationContext
     // Share the list while filtering by plugin kind.
-    val shownInstalled = uiState.installedPlugins.filter { it.isExtension == extensionMode }
-    val catalogRepos = (uiState.allMarketRepos + uiState.marketRepos + uiState.componentRepos)
-        .distinctBy { it.fullName.lowercase() }
-    val shownRepos = catalogRepos.filter { it.isExtension == extensionMode }
-    LaunchedEffect(openExtensionPluginId, uiState.installedPlugins, enabledPluginIds) {
-        if (!extensionMode) return@LaunchedEffect
+    val shownInstalled = remember(uiState.installedPlugins, extensionMode) {
+        uiState.installedPlugins.filter { it.isExtension == extensionMode }
+    }
+    val catalogRepos = remember(uiState.allMarketRepos, uiState.marketRepos, uiState.componentRepos) {
+        (uiState.allMarketRepos + uiState.marketRepos + uiState.componentRepos).distinctBy { it.fullName.lowercase() }
+    }
+    val shownRepos = remember(catalogRepos, extensionMode) { catalogRepos.filter { it.isExtension == extensionMode } }
+    LaunchedEffect(active, openExtensionPluginId, uiState.installedPlugins, enabledPluginIds) {
+        if (!active || !extensionMode) return@LaunchedEffect
         val target = openExtensionPluginId ?: return@LaunchedEffect
         val record = uiState.installedPlugins.firstOrNull { it.installKey == target && it.isExtension }
             ?: uiState.installedPlugins.filter { it.pluginId == target && it.isExtension }
@@ -419,10 +535,19 @@ internal fun PluginListContent(
                 .maxByOrNull { it.versionCode }
             ?: return@LaunchedEffect
         settingsPluginKey = installedPluginKey(record)
+        directExtensionSettings = onCloseDirectExtensionSettings != null
         onExtensionOpenConsumed()
+    }
+    fun closeSettings() {
+        val returnToCaller = directExtensionSettings
+        settingsPluginKey = null
+        directExtensionSettings = false
+        if (returnToCaller) onCloseDirectExtensionSettings?.invoke()
     }
     var detailRepoSlug by rememberSaveable { mutableStateOf<String?>(null) }
     var catalogTab by rememberSaveable { mutableStateOf(MarketCatalogTab.Installed) }
+    val installedScroll = rememberLazyListState()
+    val marketScroll = rememberLazyListState()
     var query by rememberSaveable { mutableStateOf("") }
     val filteredRepos = remember(shownRepos, query) { filterMarketRepos(shownRepos, query) }
     val filteredInstalled = remember(shownInstalled, shownRepos, query) {
@@ -438,16 +563,18 @@ internal fun PluginListContent(
         uiState.installedPlugins.firstOrNull { installedPluginKey(it) == key }
     }
     val detailRepo = detailRepoSlug?.let { slug -> catalogRepos.firstOrNull { it.fullName == slug } }
-    SideEffect { onDetailVisibilityChange(detailPlugin != null || detailRepo != null || settingsPlugin != null || homePlugin != null) }
+    SideEffect {
+        if (active) onDetailVisibilityChange(detailPlugin != null || detailRepo != null || settingsPlugin != null || homePlugin != null)
+    }
 
     // Back from settings returns one level; Back from details returns to the list.
     androidx.activity.compose.BackHandler(
-        enabled = settingsPluginKey != null || detailPluginKey != null || detailRepoSlug != null || homePluginKey != null,
+        enabled = active && (settingsPluginKey != null || detailPluginKey != null || detailRepoSlug != null || homePluginKey != null),
     ) {
         if (homePluginKey != null) {
             homePluginKey = null
         } else if (settingsPluginKey != null) {
-            settingsPluginKey = null
+            closeSettings()
         } else {
             detailPluginKey = null
             detailRepoSlug = null
@@ -475,12 +602,13 @@ internal fun PluginListContent(
         is PluginCatalogViewTarget.PluginScheduleSettings -> stringResource(R.string.plugin_timetable_settings_title)
         else -> null
     }
-    LaunchedEffect(currentTarget, pluginHomeNavigator, hostTopBarTitle) {
+    LaunchedEffect(active, currentTarget, pluginHomeNavigator, hostTopBarTitle) {
+        if (!active || currentTarget is PluginCatalogViewTarget.ExtensionSettings) return@LaunchedEffect
         val topBar = hostTopBarTitle?.let { title ->
             PluginTopBar(title) {
                 when (currentTarget) {
                     is PluginCatalogViewTarget.PluginHome -> pluginHomeNavigator?.invoke() ?: run { homePluginKey = null }
-                    is PluginCatalogViewTarget.PluginScheduleSettings -> settingsPluginKey = null
+                    is PluginCatalogViewTarget.PluginScheduleSettings -> closeSettings()
                     is PluginCatalogViewTarget.InstalledDetail -> detailPluginKey = null
                     is PluginCatalogViewTarget.RepoDetail -> detailRepoSlug = null
                     else -> Unit
@@ -490,13 +618,25 @@ internal fun PluginListContent(
         onTopBarChange(topBar)
     }
 
+    val motionEnabled = AppMotion.isMotionEnabled(LocalContext.current)
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     AnimatedContent(
         targetState = currentTarget,
         transitionSpec = {
             val forward = targetState.rank >= initialState.rank
-            AppMotion.sharedAxisX(forward)
+            sharedAxisX(forward, motionEnabled, rtl)
         },
-        modifier = modifier.fillMaxSize(),
+        contentKey = { target ->
+            when (target) {
+                is PluginCatalogViewTarget.PluginHome -> "home:${target.plugin.packageRevision}"
+                is PluginCatalogViewTarget.PluginScheduleSettings -> "schedule:${target.plugin.installKey}"
+                is PluginCatalogViewTarget.ExtensionSettings -> "settings:${target.plugin.installKey}"
+                is PluginCatalogViewTarget.InstalledDetail -> "installed:${target.plugin.installKey}"
+                is PluginCatalogViewTarget.RepoDetail -> "repo:${target.repo.fullName}"
+                PluginCatalogViewTarget.List -> "list"
+            }
+        },
+        modifier = modifier.fillMaxSize().clipToBounds(),
         label = "PluginCatalogTransition",
     ) { target ->
         when (target) {
@@ -506,6 +646,12 @@ internal fun PluginListContent(
                 modifier = Modifier.fillMaxSize(),
                 showTopBar = false,
                 onRegisterNavigator = { pluginHomeNavigator = it },
+                isCurrentInstall = {
+                    val current = com.x500x.cursimple.core.data.plugin.DataStorePluginRegistryRepository(
+                        appContext,
+                    ).getInstalledPlugins()
+                    current.any { it.packageRevision == target.plugin.packageRevision }
+                },
             )
             is PluginCatalogViewTarget.PluginScheduleSettings -> {
                 SchedulePluginSettingsScreen(target.plugin, onBack = { settingsPluginKey = null }, modifier = Modifier.fillMaxSize())
@@ -514,13 +660,15 @@ internal fun PluginListContent(
                 com.x500x.cursimple.feature.plugin.extension.ExtensionSettingsScreen(
                     record = target.plugin,
                     actions = extensionActions!!,
-                    onBack = { settingsPluginKey = null },
+                    onBack = ::closeSettings,
                     onRemove = {
                         onRemovePlugin(target.plugin.installKey)
                         settingsPluginKey = null
+                        directExtensionSettings = false
                         detailPluginKey = null
                     },
                     modifier = Modifier.fillMaxSize(),
+                    onTopBarChange = { if (active) onTopBarChange(it) },
                 )
             }
             is PluginCatalogViewTarget.InstalledDetail -> {
@@ -575,169 +723,217 @@ internal fun PluginListContent(
             }
             PluginCatalogViewTarget.List -> {
                 val context = LocalContext.current
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize().testTag("catalog-list"),
-                    contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    item(key = "controls") {
-                        MarketCatalogControls(
-                            tab = catalogTab,
-                            onSelectTab = { catalogTab = it },
-                            query = query,
-                            onQueryChange = { query = it },
-                            extensionMode = extensionMode,
-                            isLoading = uiState.isLoading,
-                            isRefreshingReleases = uiState.isRefreshingReleases,
-                            onImport = onPickLocalPlugin,
-                            onRefresh = onRefreshMarket,
-                            installedCount = shownInstalled.size,
-                            marketCount = shownRepos.size,
-                        )
+                val pagerState = rememberPagerState(
+                    initialPage = catalogTab.ordinal,
+                    pageCount = { MarketCatalogTab.entries.size },
+                )
+                LaunchedEffect(catalogTab) {
+                    val target = catalogTab.ordinal
+                    if (pagerState.currentPage != target) {
+                        if (motionEnabled) {
+                            pagerState.animateScrollToPage(
+                                page = target,
+                                animationSpec = tween(AppMotion.SWITCH_MILLIS, easing = AppMotion.EmphasizedDecelerate),
+                            )
+                        } else {
+                            pagerState.scrollToPage(target)
+                        }
                     }
-                    if (missingComponents.isNotEmpty()) {
-                        item {
-                            MissingComponentsCard(
-                                components = missingComponents,
+                }
+                LaunchedEffect(pagerState.settledPage) {
+                    val settled = MarketCatalogTab.entries[pagerState.settledPage]
+                    if (catalogTab != settled) catalogTab = settled
+                }
+                Column(
+                    modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+                ) {
+                    MarketCatalogTabBar(
+                        tab = MarketCatalogTab.entries[pagerState.currentPage],
+                        onSelectTab = { catalogTab = it },
+                        installedCount = shownInstalled.size,
+                        marketCount = shownRepos.size,
+                        indicatorOffset = pagerState.currentPage + pagerState.currentPageOffsetFraction,
+                        modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 8.dp),
+                    )
+                    HorizontalPager(
+                        state = pagerState,
+                        modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds(),
+                        key = { MarketCatalogTab.entries[it].name },
+                    ) { pageIndex ->
+                        val visibleTab = MarketCatalogTab.entries[pageIndex]
+                        val marketSelected = visibleTab == MarketCatalogTab.Market
+                        LazyColumn(
+                            state = if (marketSelected) marketScroll else installedScroll,
+                            modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).testTag("catalog-list"),
+                            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 24.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            item(key = "controls") {
+                                val hostTopBar = LocalPluginHostTopBar.current
+                                val updatableCount = remember(uiState.installedPlugins, uiState.latestReleases, uiState.allMarketRepos, uiState.marketRepos, uiState.componentRepos) {
+                                    uiState.availableUpdateKeys().size
+                                }
+                                MarketCatalogControls(
+                                    tab = visibleTab,
+                                    onSelectTab = { catalogTab = it },
+                                    query = query,
+                                    onQueryChange = { query = it },
+                                    extensionMode = extensionMode,
+                                    isLoading = uiState.isLoading,
+                                    isRefreshingReleases = uiState.isRefreshingReleases,
+                                    onImport = onPickLocalPlugin,
+                                    onRefresh = onRefreshMarket,
+                                    installedCount = shownInstalled.size,
+                                    marketCount = shownRepos.size,
+                                    updatableCount = if (hostTopBar) 0 else updatableCount,
+                                    onStartBatchUpdate = if (hostTopBar) null else onStartBatchUpdate,
+                                    showTabs = false,
+                                )
+                            }
+                        if (missingComponents.isNotEmpty()) {
+                            item {
+                                MissingComponentsCard(
+                                    components = missingComponents,
+                                )
+                            }
+                        }
+
+                        // Keep active operations and failures visible while omitting routine loaded-count messages.
+                        val busyText = when {
+                            uiState.checkingUpdateKey != null || uiState.upgradingKey != null ->
+                                uiState.status?.let { context.pluginMarketStatusText(it) }
+                            syncingPluginId != null -> syncStatusMessage?.takeIf { it.isNotBlank() }
+                            else -> null
+                        }
+                        val failureText = uiState.status?.takeIf {
+                            it is PluginMarketStatus.DownloadFailed ||
+                                it is PluginMarketStatus.InstallFailed ||
+                                it is PluginMarketStatus.ParsePackageFailed ||
+                                (it is PluginMarketStatus.MarketLoadFailed && uiState.sourceErrors.isEmpty()) ||
+                                it is PluginMarketStatus.ReleaseAssetMissing
+                        }?.let { context.pluginMarketStatusText(it) }
+                        when {
+                            busyText != null -> item(key = "busy") { SchoolImportProgressCard(text = busyText) }
+                            failureText != null -> item(key = "failure") { StatusCard(message = failureText) }
+                        }
+
+                        val sourceKind = if (extensionMode) MarketSourceKind.Component else MarketSourceKind.Plugin
+                        items(uiState.sourceErrors.filter { it.kind == sourceKind }, key = { "source-error:${it.kind}:${it.source}" }) { failure ->
+                            Box(appItemMotion()) {
+                                MarketSourceErrorCard(failure, uiState.isLoading, onRefreshMarket)
+                            }
+                        }
+
+                        item(key = "count") {
+                            Text(
+                                text = pluralStringResource(
+                                    if (marketSelected && extensionMode) R.plurals.extension_search_count
+                                    else if (marketSelected) R.plurals.plugin_market_search_count
+                                    else R.plurals.plugin_catalog_installed_count,
+                                    if (marketSelected) filteredRepos.size else filteredInstalled.size,
+                                    if (marketSelected) filteredRepos.size else filteredInstalled.size,
+                                ),
+                                modifier = Modifier.padding(horizontal = 4.dp),
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp, letterSpacing = 0.sp),
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                    }
-
-                    // Keep active operations and failures visible while omitting routine loaded-count messages.
-                    val busyText = when {
-                        uiState.checkingUpdateKey != null || uiState.upgradingKey != null ->
-                            uiState.status?.let { context.pluginMarketStatusText(it) }
-                        syncingPluginId != null -> syncStatusMessage?.takeIf { it.isNotBlank() }
-                        else -> null
-                    }
-                    val failureText = uiState.status?.takeIf {
-                        it is PluginMarketStatus.DownloadFailed ||
-                            it is PluginMarketStatus.InstallFailed ||
-                            it is PluginMarketStatus.ParsePackageFailed ||
-                            (it is PluginMarketStatus.MarketLoadFailed && uiState.sourceErrors.isEmpty()) ||
-                            it is PluginMarketStatus.ReleaseAssetMissing
-                    }?.let { context.pluginMarketStatusText(it) }
-                    when {
-                        busyText != null -> item(key = "busy") { SchoolImportProgressCard(text = busyText) }
-                        failureText != null -> item(key = "failure") { StatusCard(message = failureText) }
-                    }
-
-                    val sourceKind = if (extensionMode) MarketSourceKind.Component else MarketSourceKind.Plugin
-                    items(uiState.sourceErrors.filter { it.kind == sourceKind }, key = { "source-error:${it.kind}:${it.source}" }) { failure ->
-                        Box(appItemMotion()) {
-                            MarketSourceErrorCard(failure, uiState.isLoading, onRefreshMarket)
-                        }
-                    }
-
-                    val marketSelected = catalogTab == MarketCatalogTab.Market
-                    item(key = "count") {
-                        Text(
-                            text = pluralStringResource(
-                                if (marketSelected && extensionMode) R.plurals.extension_search_count
-                                else if (marketSelected) R.plurals.plugin_market_search_count
-                                else R.plurals.plugin_catalog_installed_count,
-                                if (marketSelected) filteredRepos.size else filteredInstalled.size,
-                                if (marketSelected) filteredRepos.size else filteredInstalled.size,
-                            ),
-                            modifier = Modifier.padding(horizontal = 4.dp),
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp, letterSpacing = 0.sp),
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    val empty = if (marketSelected) filteredRepos.isEmpty() else filteredInstalled.isEmpty()
-                    if (empty) {
-                        item(key = "empty") {
-                            Box(appItemMotion()) {
-                                // Centered in the free space below the search and tabs.
-                                Box(Modifier.fillParentMaxWidth().fillParentMaxHeight(0.6f), contentAlignment = Alignment.Center) {
-                                    EmptyStateCard(
-                                        title = when {
-                                            query.isNotBlank() -> stringResource(
-                                                if (extensionMode) R.string.extension_search_empty else R.string.plugin_market_search_empty,
-                                                query.trim(),
-                                            )
-                                            marketSelected && uiState.isLoading -> stringResource(R.string.plugin_market_loading_title)
-                                            marketSelected && extensionMode -> stringResource(R.string.extension_market_empty_title)
-                                            marketSelected -> stringResource(R.string.plugin_market_empty_title)
-                                            extensionMode -> stringResource(R.string.extension_installed_empty_title)
-                                            else -> stringResource(R.string.plugin_market_installed_empty_title)
-                                        },
-                                        subtitle = when {
-                                            query.isNotBlank() -> stringResource(R.string.plugin_catalog_search_empty_hint)
-                                            marketSelected && uiState.isLoading -> stringResource(R.string.plugin_market_loading_subtitle)
-                                            marketSelected && extensionMode -> stringResource(R.string.extension_market_empty_subtitle)
-                                            marketSelected -> stringResource(R.string.plugin_market_empty_subtitle)
-                                            extensionMode -> stringResource(R.string.extension_installed_empty_subtitle)
-                                            else -> stringResource(R.string.plugin_market_installed_empty_subtitle)
-                                        },
-                                        icon = if (marketSelected) Icons.Rounded.Search
-                                            else if (extensionMode) Icons.Rounded.Widgets
-                                            else Icons.Rounded.Extension,
-                                        isLoading = marketSelected && uiState.isLoading,
-                                        action = if (!marketSelected && query.isBlank()) {
-                                            {
-                                                Button(
-                                                    onClick = { catalogTab = MarketCatalogTab.Market },
-                                                    shape = RoundedCornerShape(19.dp),
-                                                    modifier = Modifier.padding(top = 2.dp).height(38.dp),
-                                                    contentPadding = PaddingValues(horizontal = 16.dp),
-                                                ) {
-                                                    Icon(Icons.Rounded.Storefront, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                    Spacer(Modifier.width(6.dp))
-                                                    Text(
-                                                        stringResource(R.string.plugin_catalog_browse_market),
-                                                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, lineHeight = 17.sp),
-                                                        fontWeight = FontWeight.Bold,
-                                                    )
+                        val empty = if (marketSelected) filteredRepos.isEmpty() else filteredInstalled.isEmpty()
+                        if (empty) {
+                            item(key = "empty") {
+                                Box(appItemMotion()) {
+                                    // Centered in the free space below the search and tabs.
+                                    Box(Modifier.fillParentMaxWidth().fillParentMaxHeight(0.6f), contentAlignment = Alignment.Center) {
+                                        EmptyStateCard(
+                                            title = when {
+                                                query.isNotBlank() -> stringResource(
+                                                    if (extensionMode) R.string.extension_search_empty else R.string.plugin_market_search_empty,
+                                                    query.trim(),
+                                                )
+                                                marketSelected && uiState.isLoading -> stringResource(R.string.plugin_market_loading_title)
+                                                marketSelected && extensionMode -> stringResource(R.string.extension_market_empty_title)
+                                                marketSelected -> stringResource(R.string.plugin_market_empty_title)
+                                                extensionMode -> stringResource(R.string.extension_installed_empty_title)
+                                                else -> stringResource(R.string.plugin_market_installed_empty_title)
+                                            },
+                                            subtitle = when {
+                                                query.isNotBlank() -> stringResource(R.string.plugin_catalog_search_empty_hint)
+                                                marketSelected && uiState.isLoading -> stringResource(R.string.plugin_market_loading_subtitle)
+                                                marketSelected && extensionMode -> stringResource(R.string.extension_market_empty_subtitle)
+                                                marketSelected -> stringResource(R.string.plugin_market_empty_subtitle)
+                                                extensionMode -> stringResource(R.string.extension_installed_empty_subtitle)
+                                                else -> stringResource(R.string.plugin_market_installed_empty_subtitle)
+                                            },
+                                            icon = if (marketSelected) Icons.Rounded.Search
+                                                else if (extensionMode) Icons.Rounded.Widgets
+                                                else Icons.Rounded.Extension,
+                                            isLoading = marketSelected && uiState.isLoading,
+                                            action = if (!marketSelected && query.isBlank()) {
+                                                {
+                                                    Button(
+                                                        onClick = { catalogTab = MarketCatalogTab.Market },
+                                                        shape = RoundedCornerShape(19.dp),
+                                                        modifier = Modifier.padding(top = 2.dp).height(38.dp),
+                                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                                    ) {
+                                                        Icon(Icons.Rounded.Storefront, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                        Spacer(Modifier.width(6.dp))
+                                                        Text(
+                                                            stringResource(R.string.plugin_catalog_browse_market),
+                                                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, lineHeight = 17.sp),
+                                                            fontWeight = FontWeight.Bold,
+                                                        )
+                                                    }
                                                 }
-                                            }
-                                        } else null,
+                                            } else null,
+                                        )
+                                    }
+                                }
+                            }
+                        } else if (marketSelected) {
+                            items(filteredRepos, key = { "repo:${it.fullName}" }) { repo ->
+                                Box(appItemMotion()) {
+                                    GitHubRepoCard(
+                                        repo = repo,
+                                        registryRepo = pluginRegistryRepo,
+                                        installState = resolveRepoInstallState(repo.fullName, repo.latestRelease?.tagName, uiState.installedPlugins),
+                                        isLoading = uiState.isLoading,
+                                        isRefreshingReleases = uiState.isRefreshingReleases || uiState.versionsChecking,
+                                        isProcessing = uiState.processingRepo(repo.fullName),
+                                        isCheckingInstall = uiState.processingRepo(repo.fullName) && uiState.status is PluginMarketStatus.CheckingInstallRelease,
+                                        onInstall = { onInstallFromGitHub(repo) },
+                                        onOpenDetail = { detailRepoSlug = repo.fullName },
+                                    )
+                                }
+                            }
+                        } else {
+                            items(filteredInstalled, key = { "installed:${installedPluginKey(it)}" }) { plugin ->
+                                Box(appItemMotion()) {
+                                    PluginCard(
+                                        plugin = plugin,
+                                        registrySource = plugin.registrySourceFor(shownRepos, pluginRegistryRepo),
+                                        isEnabled = isPluginInstallEnabled(plugin, enabledPluginIds, uiState.installedPlugins),
+                                        isSyncing = syncingPluginId == plugin.pluginId || syncingPluginId == plugin.installKey ||
+                                            uiState.checkingUpdateKey == plugin.installKey || uiState.upgradingKey == plugin.installKey,
+                                        isLoading = uiState.isLoading,
+                                        isProcessing = uiState.processingPlugin(plugin),
+                                        upgrade = availableUpgrade(plugin, uiState.copy(marketRepos = catalogRepos)),
+                                        onSetEnabled = { onSetPluginEnabled(plugin.installKey, it) },
+                                        onSync = { onSyncPlugin(plugin.installKey) },
+                                        onUpgrade = { latest -> onUpgradePlugin(plugin, latest) },
+                                        onInstallUpgrade = { latest -> onInstallFromGitHub(latest) },
+                                        onOpenDetail = { detailPluginKey = installedPluginKey(plugin) },
+                                        onOpenComponent = extensionActions?.let { actions -> { actions.openFeed(plugin) } },
+                                        onOpenScheduleSettings = if (!plugin.isExtension) ({ settingsPluginKey = installedPluginKey(plugin) }) else null,
+                                        onOpenHome = { homePluginKey = installedPluginKey(plugin) },
+                                        onRemove = { onRemovePlugin(plugin.installKey) },
                                     )
                                 }
                             }
                         }
-                    } else if (marketSelected) {
-                        items(filteredRepos, key = { "repo:${it.fullName}" }) { repo ->
-                            Box(appItemMotion()) {
-                                GitHubRepoCard(
-                                    repo = repo,
-                                    registryRepo = pluginRegistryRepo,
-                                    installState = resolveRepoInstallState(repo.fullName, repo.latestRelease?.tagName, uiState.installedPlugins),
-                                    isLoading = uiState.isLoading,
-                                    isRefreshingReleases = uiState.isRefreshingReleases || uiState.versionsChecking,
-                                    isProcessing = uiState.processingRepo(repo.fullName),
-                                    isCheckingInstall = uiState.processingRepo(repo.fullName) && uiState.status is PluginMarketStatus.CheckingInstallRelease,
-                                    onInstall = { onInstallFromGitHub(repo) },
-                                    onOpenDetail = { detailRepoSlug = repo.fullName },
-                                )
-                            }
-                        }
-                    } else {
-                        items(filteredInstalled, key = { "installed:${installedPluginKey(it)}" }) { plugin ->
-                            Box(appItemMotion()) {
-                                PluginCard(
-                                    plugin = plugin,
-                                    registrySource = plugin.registrySourceFor(shownRepos, pluginRegistryRepo),
-                                    isEnabled = isPluginInstallEnabled(plugin, enabledPluginIds, uiState.installedPlugins),
-                                    isSyncing = syncingPluginId == plugin.pluginId || syncingPluginId == plugin.installKey ||
-                                        uiState.checkingUpdateKey == plugin.installKey || uiState.upgradingKey == plugin.installKey,
-                                    isLoading = uiState.isLoading,
-                                    isProcessing = uiState.processingPlugin(plugin),
-                                    upgrade = availableUpgrade(plugin, uiState.copy(marketRepos = catalogRepos)),
-                                    onSetEnabled = { onSetPluginEnabled(plugin.installKey, it) },
-                                    onSync = { onSyncPlugin(plugin.installKey) },
-                                    onUpgrade = { latest -> onUpgradePlugin(plugin, latest) },
-                                    onInstallUpgrade = { latest -> onInstallFromGitHub(latest) },
-                                    onOpenDetail = { detailPluginKey = installedPluginKey(plugin) },
-                                    onOpenComponent = extensionActions?.let { actions -> { actions.openFeed(plugin) } },
-                                    onOpenScheduleSettings = if (!plugin.isExtension) ({ settingsPluginKey = installedPluginKey(plugin) }) else null,
-                                    onOpenHome = { homePluginKey = installedPluginKey(plugin) },
-                                    onRemove = { onRemovePlugin(plugin.installKey) },
-                                )
-                            }
-                        }
                     }
+                }
                 }
             }
         }
@@ -779,7 +975,10 @@ internal fun GitHubRepoCard(
     isProcessing: Boolean = false,
     isCheckingInstall: Boolean = false,
 ) {
-    MarketItemSurface(Modifier.testTag("repo:${repo.fullName}")) {
+    MarketItemSurface(
+        modifier = Modifier.testTag("repo:${repo.fullName}"),
+        onClick = onOpenDetail,
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             PluginIdentityChip(repo.isExtension)
             Spacer(Modifier.width(12.dp))
@@ -950,7 +1149,7 @@ private fun OwnerAvatar(owner: String, size: Dp) {
     ) {
         Text(
             text = initial,
-            color = Color.White,
+            color = if (color.luminance() >= 0.179f) Color.Black else Color.White,
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Center,
@@ -1110,6 +1309,17 @@ private fun PluginPlatformTabs(
     updateKeys: Set<String> = emptySet(),
     installed: List<InstalledPluginRecord> = emptyList(),
 ) {
+    val motionEnabled = AppMotion.isMotionEnabled(LocalContext.current)
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val selectedIndex = PluginPlatformTab.visibleTabs.indexOf(selected).coerceAtLeast(0)
+    val indicatorPosition by animateFloatAsState(
+        targetValue = selectedIndex.toFloat(),
+        animationSpec = if (motionEnabled) {
+            spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow)
+        } else snap(),
+        label = "platform_indicator",
+    )
+    val indicatorColor = MaterialTheme.colorScheme.secondaryContainer
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(50),
@@ -1119,7 +1329,19 @@ private fun PluginPlatformTabs(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(4.dp),
+                .padding(4.dp)
+                .drawBehind {
+                    val count = PluginPlatformTab.visibleTabs.size
+                    val gap = 4.dp.toPx()
+                    val itemWidth = (size.width - gap * (count - 1)) / count
+                    val visualPosition = if (rtl) (count - 1) - indicatorPosition else indicatorPosition
+                    drawRoundRect(
+                        color = indicatorColor,
+                        topLeft = Offset(visualPosition * (itemWidth + gap), 0f),
+                        size = Size(itemWidth, size.height),
+                        cornerRadius = CornerRadius(size.height / 2f),
+                    )
+                },
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             PluginPlatformTab.visibleTabs.forEach { tab ->
@@ -1144,27 +1366,33 @@ private fun PlatformTabChip(
     hasUpdates: Boolean = false,
 ) {
     val haptics = com.x500x.cursimple.feature.plugin.ui.rememberAppHaptics()
+    val interactions = remember { MutableInteractionSource() }
+    val motionEnabled = AppMotion.isMotionEnabled(LocalContext.current)
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = if (motionEnabled) tween(180, easing = AppMotion.EmphasizedDecelerate) else snap(),
+        label = "platform_tab_content",
+    )
     Surface(
         onClick = {
             haptics.click()
             onClick()
         },
+        interactionSource = interactions,
         modifier = modifier
-            .heightIn(min = 40.dp)
+            .heightIn(min = 48.dp)
+            .pressFeedback(interactions, 0.96f)
             .testTag("platform-${tab.name.lowercase()}")
             .semantics {
                 this.selected = selected
                 role = Role.Tab
             },
         shape = RoundedCornerShape(50),
-        color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
-        contentColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-        shadowElevation = if (selected) 1.dp else 0.dp,
+        color = Color.Transparent,
+        contentColor = contentColor,
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1265,7 +1493,10 @@ private fun PluginCard(
             onDismiss = { showRemoveConfirm = false },
         )
     }
-    MarketItemSurface(Modifier.testTag("installed:${plugin.installKey}")) {
+    MarketItemSurface(
+        modifier = Modifier.testTag("installed:${plugin.installKey}"),
+        onClick = onOpenDetail,
+    ) {
         // Separate enablement switch from primary, details and removal actions.
         Row(verticalAlignment = Alignment.CenterVertically) {
             PluginIdentityChip(plugin.isExtension, enabled = isEnabled)
@@ -1516,7 +1747,10 @@ private fun PluginDetailScreen(
                 com.x500x.cursimple.core.plugin.storage.PluginFileStore(context).loadUiSchema(plugin).timetableRows) }.getOrDefault(emptyList())
         }
     }
-    var hasSavedPasswords by remember(plugin.pluginId) { mutableStateOf(credentialStore.hasAny(plugin.pluginId)) }
+    val credentialRevision by WebLoginCredentialStore.changesFlow.collectAsStateWithLifecycle()
+    val hasSavedPasswords = remember(plugin.pluginId, credentialRevision) {
+        credentialStore.hasAny(plugin.pluginId)
+    }
     val compatibilityMessage = plugin.compatibilityMessage?.takeIf { it.isNotBlank() }
         ?: context.pluginCompatibilityText(resolvePluginCompatibility(plugin.apiVersion))
     val usage by produceState<PluginStorageUsage?>(null, plugin.packageRevision) {
@@ -1574,7 +1808,7 @@ private fun PluginDetailScreen(
                             },
                         )
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            VersionPill(plugin.version)
+                            VersionPill(displayVersion(plugin.version))
                             if (!isEnabled) MarketStatusBadge(stringResource(R.string.plugin_catalog_disabled))
                             if (upgrade != null) MarketStatusBadge(stringResource(R.string.plugin_repo_state_update), attention = true)
                             if (plugin.compatibilityStatus == PluginCompatibilityStatus.Compatible) {
@@ -1606,7 +1840,7 @@ private fun PluginDetailScreen(
                             }
                         }
                         val homeAction = if (hasHome) onOpenHome else null
-                        val settingsAction = if (declaredRows.isNotEmpty()) onOpenScheduleSettings else null
+                        val settingsAction = if (!plugin.isExtension) onOpenScheduleSettings else null
                         DetailActionPair(
                             minWidth = pairMinWidth,
                             first = homeAction?.let { open ->
@@ -1673,7 +1907,6 @@ private fun PluginDetailScreen(
                                 label = stringResource(R.string.plugin_detail_action_clear_passwords),
                                 onClick = {
                                     credentialStore.clear(plugin.pluginId)
-                                    hasSavedPasswords = false
                                     Toast.makeText(context, clearedMessage, Toast.LENGTH_SHORT).show()
                                 },
                                 modifier = Modifier.fillMaxWidth(),
@@ -1933,7 +2166,12 @@ internal fun InstallPreviewDialog(
                     technicalExpanded, { technicalExpanded = !technicalExpanded },
                     Modifier.testTag("preview-technical-toggle"),
                 )
-                if (technicalExpanded) {
+                val previewMotionEnabled = AppMotion.isMotionEnabled(context)
+                AnimatedVisibility(
+                    visible = technicalExpanded,
+                    enter = if (previewMotionEnabled) AppMotion.revealEnter else EnterTransition.None,
+                    exit = if (previewMotionEnabled) AppMotion.revealExit else ExitTransition.None,
+                ) {
                     Column(
                         modifier = Modifier.testTag("preview-technical-content"),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -2009,6 +2247,7 @@ internal fun WebSessionOverlay(
     onFinish: (WebSessionPacket) -> Unit,
     onCancel: () -> Unit,
 ) {
+    androidx.activity.compose.BackHandler(onBack = onCancel)
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -2318,6 +2557,159 @@ private fun InstallStatePill(state: PluginRepoInstallState) {
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, letterSpacing = 0.sp),
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
+            )
+        }
+    }
+}
+
+/** Resolve the portal URL for universal web import: prefer the school catalog entry, else the plugin manifest. */
+internal fun resolveUniversalPortalForPlugin(context: Context, record: InstalledPluginRecord): SchoolPortalEntry? {
+    val catalogMatch = runCatching { SchoolPortalCatalog.load(context) }.getOrDefault(emptyList())
+        .firstOrNull { it.pluginId == record.pluginId && SchoolPortalCatalog.isOpenablePortal(it.portalUrl) }
+    if (catalogMatch != null) return catalogMatch
+    val manifest = runCatching {
+        com.x500x.cursimple.core.plugin.storage.PluginFileStore(context).loadManifest(record)
+    }.getOrNull() ?: return null
+    val url = manifest.home?.loginUrl?.takeIf(SchoolPortalCatalog::isOpenablePortal)
+        ?: manifest.startUrl?.takeIf(SchoolPortalCatalog::isOpenablePortal)
+        ?: return null
+    return SchoolPortalEntry(
+        id = "plugin:${record.pluginId}",
+        name = record.name,
+        portalUrl = url,
+        pluginId = record.pluginId,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PluginSyncMethodSheet(
+    pluginName: String,
+    onDismiss: () -> Unit,
+    onPluginImport: () -> Unit,
+    onUniversalImport: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    AppModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(top = 4.dp, bottom = 28.dp)
+                .testTag("plugin-sync-method-sheet"),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = stringResource(R.string.plugin_sync_method_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "$pluginName：${stringResource(R.string.plugin_sync_method_subtitle)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column {
+                    PluginSyncMethodRow(
+                        icon = Icons.Rounded.Extension,
+                        title = stringResource(R.string.plugin_sync_method_plugin_title),
+                        subtitle = stringResource(R.string.plugin_sync_method_plugin_subtitle),
+                        onClick = onPluginImport,
+                        modifier = Modifier.testTag("plugin-sync-method-plugin"),
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 70.dp, end = 16.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                    )
+                    PluginSyncMethodRow(
+                        icon = Icons.Rounded.Language,
+                        title = stringResource(R.string.plugin_sync_method_universal_title),
+                        subtitle = stringResource(R.string.plugin_sync_method_universal_subtitle),
+                        onClick = onUniversalImport,
+                        modifier = Modifier.testTag("plugin-sync-method-universal"),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PluginSyncMethodRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val haptics = com.x500x.cursimple.feature.plugin.ui.rememberAppHaptics()
+    val press = remember { MutableInteractionSource() }
+    Surface(
+        onClick = {
+            haptics.click()
+            onClick()
+        },
+        interactionSource = press,
+        color = Color.Transparent,
+        modifier = modifier
+            .fillMaxWidth()
+            .pressFeedback(press),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
             )
         }
     }

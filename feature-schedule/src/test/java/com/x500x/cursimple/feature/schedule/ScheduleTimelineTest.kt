@@ -21,6 +21,15 @@ class ScheduleTimelineTest {
 
     private fun ev(start: String, end: String) = MinuteRange(m(start), m(end))
 
+    @Test fun clockTicksOnlyInTheVisibleIndicatorWindow() {
+        val timeline = GridTimeline.build(day, emptyList())
+        assertFalse(timeline.indicatorVisibleAt(m("07:45") - 0.1f))
+        assertTrue(timeline.indicatorVisibleAt(m("07:45").toFloat()))
+        assertTrue(timeline.indicatorVisibleAt(m("15:55").toFloat()))
+        assertFalse(timeline.indicatorVisibleAt(m("15:55") + 0.1f))
+        assertFalse(GridTimeline.build(emptyList(), emptyList()).indicatorVisibleAt(600f))
+    }
+
     @Test fun eveningNoticeOutsideCoursesGetsItsOwnRow() {
         val timeline = GridTimeline.build(day, listOf(ev("18:49", "19:19")))
         val row = timeline.rows.filterIsInstance<TimelineRow.Gap>().single()

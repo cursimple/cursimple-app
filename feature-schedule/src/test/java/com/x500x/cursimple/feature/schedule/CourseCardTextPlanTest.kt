@@ -156,4 +156,46 @@ class CourseCardTextPlanTest {
         assertTrue(result.locationComplete)
         assertTrue(result.showBadges)
     }
+
+    @Test
+    fun `地点间距不会挤掉标题自身能放下的行数`() {
+        // 3 title lines take exactly 120px; a 12px locationGap must not cut the title down to 2 lines.
+        val result = courseCardTextPlan(
+            availableHeight = 120f,
+            titleLineBottoms = bottoms(4, 40f),
+            locationLineBottoms = bottoms(1, 30f),
+            badgeHeight = 0f,
+            locationGap = 12f,
+        )
+
+        assertEquals(3, result.titleLines)
+        assertFalse(result.titleComplete)
+        assertFalse(result.showLocation)
+    }
+
+    @Test
+    fun `标题放完后再扣除地点间距计算地点行数`() {
+        // 2 title lines take 80px, leaving 40px; after a 12px gap, 28px is not enough for a 30px location line.
+        val tight = courseCardTextPlan(
+            availableHeight = 120f,
+            titleLineBottoms = bottoms(2, 40f),
+            locationLineBottoms = bottoms(1, 30f),
+            badgeHeight = 0f,
+            locationGap = 12f,
+        )
+        assertTrue(tight.titleComplete)
+        assertFalse(tight.showLocation)
+
+        // With 122px, 42 - 12 = 30px fits one location line cleanly.
+        val fits = courseCardTextPlan(
+            availableHeight = 122f,
+            titleLineBottoms = bottoms(2, 40f),
+            locationLineBottoms = bottoms(1, 30f),
+            badgeHeight = 0f,
+            locationGap = 12f,
+        )
+        assertTrue(fits.titleComplete)
+        assertTrue(fits.showLocation)
+        assertEquals(1, fits.locationLines)
+    }
 }

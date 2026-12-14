@@ -5,6 +5,8 @@ package com.x500x.cursimple.app
 import com.x500x.cursimple.feature.plugin.ui.AppAtomicText
 import com.x500x.cursimple.feature.plugin.ui.AppCircleIconButton
 import com.x500x.cursimple.feature.plugin.ui.AppOutlinedButton
+import com.x500x.cursimple.feature.plugin.ui.pressFeedback
+import com.x500x.cursimple.feature.plugin.ui.rememberAppHaptics
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -20,6 +22,7 @@ import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -99,9 +102,6 @@ import com.x500x.cursimple.app.util.ScheduleShareCodec
 import com.x500x.cursimple.feature.schedule.SharedFreeTimeDialog
 import com.x500x.cursimple.feature.schedule.SharedTimetable
 import com.x500x.cursimple.app.util.ScheduleSharePayload
-import com.x500x.cursimple.app.ai.AiImportConfig
-import com.x500x.cursimple.app.ai.aiImportErrorText
-import com.x500x.cursimple.app.ai.AiScheduleImportClient
 import com.x500x.cursimple.app.webdav.WebDavBackupFile
 import com.x500x.cursimple.app.webdav.webDavErrorText
 import com.x500x.cursimple.app.webdav.WebDavClient
@@ -148,7 +148,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ImportExportScreen(
+internal fun ImportExportScreen(
     weekStartDay: WeekStartDay = WeekStartDay.Monday,
     schedule: TermSchedule?,
     manualCourses: List<CourseItem>,
@@ -160,14 +160,11 @@ fun ImportExportScreen(
     holidayCalendar: HolidayCalendarSettings = HolidayCalendarSettings(),
     webDavConfig: WebDavConfig,
     webDavClient: WebDavClient,
-    aiImportConfig: AiImportConfig,
-    aiImportClient: AiScheduleImportClient,
-    onApplyImport: (TermSchedule?, List<CourseItem>, String?, (Result<Pair<Int, Int>>) -> Unit) -> Unit,
-    onApplyTermStartDate: (LocalDate) -> Unit,
+    onApplyImport: (TermSchedule?, List<CourseItem>, String?, LocalDate?, (Result<Pair<Int, Int>>) -> Unit) -> Unit,
     onCreateAppBackup: suspend () -> AppBackupPayload,
     onRestoreAppBackup: suspend (AppBackupPayload) -> Unit,
     onOpenWebDavSettings: () -> Unit,
-    onOpenAiImportSettings: () -> Unit,
+    onOpenAiImport: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -187,7 +184,6 @@ fun ImportExportScreen(
     var showImageDialog by rememberSaveable { mutableStateOf(false) }
     var showCalendarDialog by rememberSaveable { mutableStateOf(false) }
     var pendingRestore by remember { mutableStateOf<WebDavBackupFile?>(null) }
-    var aiBusy by remember { mutableStateOf(false) }
     var icsBusy by remember { mutableStateOf(false) }
     var qrBusy by remember { mutableStateOf(false) }
     var localBackupBusy by remember { mutableStateOf(false) }
@@ -224,7 +220,6 @@ fun ImportExportScreen(
             encodeDefaults = true
         }
     }
-    var aiCameraUri by remember { mutableStateOf<Uri?>(null) }
 
     val createLocalBackupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/zip"),
@@ -261,11 +256,7 @@ fun ImportExportScreen(
         localBackupBusy = true
         scope.launch {
             runCatching {
-                val bytes = withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                        ?: error("backup_file_open_failed")
-                }
-                prepareLocalBackupImport(bytes, onCreateAppBackup)
+                prepareLocalBackupImport(context, uri, onCreateAppBackup)
             }.onSuccess { preview ->
                 showLocalBackupSheet = false
                 pendingLocalBackup = preview
@@ -340,47 +331,6 @@ fun ImportExportScreen(
         }
     }
 
-    fun runAiImport(uri: Uri) {
-        if (aiBusy) return
-        if (!aiImportConfig.isComplete) {
-            Toast.makeText(context, context.getString(R.string.ie_ai_configure_first), Toast.LENGTH_SHORT).show()
-            onOpenAiImportSettings()
-            return
-        }
-        aiBusy = true
-        scope.launch {
-            withContext(Dispatchers.IO) {
-                runCatching { aiImportClient.importFromImage(context, uri, aiImportConfig) }
-            }.onSuccess { payload ->
-                val courseCount = payload.schedule?.dailySchedules?.sumOf { it.courses.size } ?: 0
-                val manualCount = payload.manualCourses.size
-                pendingImport = ScheduleSharePayload(
-                    termName = termName,
-                    termStartDate = termStartDate?.toString(),
-                    schedule = payload.schedule,
-                    manualCourses = payload.manualCourses,
-                )
-                Toast.makeText(
-                    context,
-                    context.resources.getQuantityString(
-                        R.plurals.ie_ai_recognized,
-                        courseCount + manualCount,
-                        courseCount + manualCount,
-                    ),
-                    Toast.LENGTH_SHORT,
-                ).show()
-            }.onFailure {
-                // The client's own wording is kept in the details; the dialog explains it and what to do.
-                val described = context.aiImportErrorText(it)
-                importFailure = com.x500x.cursimple.app.util.diagnoseImportFailure(
-                    com.x500x.cursimple.app.util.ImportSource.Ai,
-                    if (described != null) IllegalStateException(described, it) else it,
-                )
-            }
-            aiBusy = false
-        }
-    }
-
     val pickImageLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia(),
     ) { uri: Uri? ->
@@ -394,17 +344,6 @@ fun ImportExportScreen(
         }
     }
 
-    val aiImagePickerLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickVisualMedia(),
-    ) { uri: Uri? ->
-        if (uri != null) runAiImport(uri)
-    }
-
-    val aiCameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
-        val uri = aiCameraUri
-        if (saved && uri != null) runAiImport(uri)
-    }
-
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
@@ -413,18 +352,6 @@ fun ImportExportScreen(
         } else {
             Toast.makeText(context, context.getString(R.string.ie_camera_permission_denied_scan), Toast.LENGTH_SHORT).show()
         }
-    }
-
-    val aiCameraPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        if (!granted) {
-            Toast.makeText(context, context.getString(R.string.ie_camera_permission_denied_photo), Toast.LENGTH_SHORT).show()
-            return@rememberLauncherForActivityResult
-        }
-        val uri = createAiCameraUri(context)
-        aiCameraUri = uri
-        aiCameraLauncher.launch(uri)
     }
 
     val pickIcsLauncher = rememberLauncherForActivityResult(
@@ -512,25 +439,6 @@ fun ImportExportScreen(
             showScanner = true
         } else {
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-        }
-    }
-
-    fun openAiCamera() {
-        if (!aiImportConfig.isComplete) {
-            Toast.makeText(context, context.getString(R.string.ie_ai_configure_first), Toast.LENGTH_SHORT).show()
-            onOpenAiImportSettings()
-            return
-        }
-        val granted = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.CAMERA,
-        ) == PackageManager.PERMISSION_GRANTED
-        if (granted) {
-            val uri = createAiCameraUri(context)
-            aiCameraUri = uri
-            aiCameraLauncher.launch(uri)
-        } else {
-            aiCameraPermissionLauncher.launch(Manifest.permission.CAMERA)
         }
     }
 
@@ -674,6 +582,19 @@ fun ImportExportScreen(
                 .padding(top = 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                SettingsCard {
+                    ImportExportRow(
+                        icon = Icons.Rounded.Image,
+                        title = stringResource(R.string.ie_image_panel_title),
+                        subtitle = stringResource(R.string.ie_image_row_body),
+                        enabled = canExport,
+                        onClick = { showImageDialog = true },
+                    )
+                }
+                if (!canExport) FootnoteText(stringResource(R.string.ie_no_schedule_body))
+            }
+
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SettingsSectionHeader(stringResource(R.string.ie_section_import))
                 SettingsCard {
@@ -710,54 +631,13 @@ fun ImportExportScreen(
                         enabled = !importing,
                         onClick = { showTextImport = true },
                     )
-                    ImportBlock(
+                    ImportExportRow(
                         icon = Icons.Rounded.ImageSearch,
                         title = stringResource(R.string.ie_ai_panel_title),
-                        body = if (aiImportConfig.isComplete) {
-                            stringResource(R.string.ie_ai_panel_body)
-                        } else {
-                            stringResource(R.string.ie_ai_panel_unconfigured)
-                        },
-                    ) {
-                        if (!aiImportConfig.isComplete) {
-                            AppOutlinedButton(
-                                onClick = onOpenAiImportSettings,
-                                contentPadding = BlockButtonPadding,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp),
-                            ) { BlockButtonText(stringResource(R.string.ie_go_configure)) }
-                        } else {
-                            AppOutlinedButton(
-                                onClick = {
-                                    aiImagePickerLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                                    )
-                                },
-                                enabled = !aiBusy,
-                                contentPadding = BlockButtonPadding,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp),
-                            ) {
-                                BlockButtonText(
-                                    if (aiBusy) {
-                                        stringResource(R.string.ie_ai_recognizing)
-                                    } else {
-                                        stringResource(R.string.ie_ai_pick_image)
-                                    },
-                                )
-                            }
-                            AppOutlinedButton(
-                                onClick = { openAiCamera() },
-                                enabled = !aiBusy,
-                                contentPadding = BlockButtonPadding,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp),
-                            ) { BlockButtonText(stringResource(R.string.ie_ai_take_photo)) }
-                        }
-                    }
+                        subtitle = stringResource(R.string.ie_ai_panel_body),
+                        onClick = onOpenAiImport,
+                        atomicTitle = false,
+                    )
                 }
 
                 SettingsCard {
@@ -771,44 +651,34 @@ fun ImportExportScreen(
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                SettingsCardGroup(title = stringResource(R.string.ie_section_export)) {
-                    ImportExportRow(
-                        icon = Icons.Rounded.QrCode2,
-                        title = stringResource(R.string.ie_qr_export_title),
-                        subtitle = stringResource(if (qrBusy) R.string.ie_generating else R.string.ie_qr_export_body),
-                        enabled = canExport && !qrBusy,
-                        onClick = { generateQr() },
-                    )
-                    ImportExportRow(
-                        icon = Icons.AutoMirrored.Rounded.TextSnippet,
-                        title = stringResource(R.string.ie_text_share_title),
-                        subtitle = stringResource(R.string.ie_text_share_body),
-                        enabled = canExport,
-                        onClick = { showTextShare = true },
-                    )
-                    ImportExportRow(
-                        icon = Icons.Rounded.Schedule,
-                        title = stringResource(com.x500x.cursimple.feature.schedule.R.string.free_time_entry),
-                        subtitle = stringResource(R.string.ie_free_time_body),
-                        onClick = { showSharedFreeTime = true },
-                    )
-                    ImportExportRow(
-                        icon = Icons.Rounded.Image,
-                        title = stringResource(R.string.ie_image_panel_title),
-                        subtitle = stringResource(R.string.ie_image_row_body),
-                        enabled = canExport,
-                        onClick = { showImageDialog = true },
-                    )
-                    // Stays enabled without data so a previous calendar write can still be undone.
-                    ImportExportRow(
-                        icon = Icons.Rounded.EventAvailable,
-                        title = stringResource(R.string.ie_calendar_row_title),
-                        subtitle = stringResource(R.string.ie_calendar_row_body),
-                        onClick = { showCalendarDialog = true },
-                    )
-                }
-                if (!canExport) FootnoteText(stringResource(R.string.ie_no_schedule_body))
+            SettingsCardGroup(title = stringResource(R.string.ie_section_export)) {
+                ImportExportRow(
+                    icon = Icons.Rounded.QrCode2,
+                    title = stringResource(R.string.ie_qr_export_title),
+                    subtitle = stringResource(if (qrBusy) R.string.ie_generating else R.string.ie_qr_export_body),
+                    enabled = canExport && !qrBusy,
+                    onClick = { generateQr() },
+                )
+                ImportExportRow(
+                    icon = Icons.AutoMirrored.Rounded.TextSnippet,
+                    title = stringResource(R.string.ie_text_share_title),
+                    subtitle = stringResource(R.string.ie_text_share_body),
+                    enabled = canExport,
+                    onClick = { showTextShare = true },
+                )
+                ImportExportRow(
+                    icon = Icons.Rounded.Schedule,
+                    title = stringResource(com.x500x.cursimple.feature.schedule.R.string.free_time_entry),
+                    subtitle = stringResource(R.string.ie_free_time_body),
+                    onClick = { showSharedFreeTime = true },
+                )
+                // Stays enabled without data so a previous calendar write can still be undone.
+                ImportExportRow(
+                    icon = Icons.Rounded.EventAvailable,
+                    title = stringResource(R.string.ie_calendar_row_title),
+                    subtitle = stringResource(R.string.ie_calendar_row_body),
+                    onClick = { showCalendarDialog = true },
+                )
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1409,12 +1279,11 @@ fun ImportExportScreen(
                                 )
                             }
                         }
-                        onApplyImport(payload.schedule, payload.manualCourses, newTermName) { result ->
+                        onApplyImport(payload.schedule, payload.manualCourses, newTermName, importedTermStart) { result ->
                             importing = false
                             pendingImport = null
                             result
                                 .onSuccess { (imported, manual) ->
-                                    importedTermStart?.let(onApplyTermStartDate)
                                     Toast.makeText(
                                         context,
                                         context.getString(R.string.ie_import_success, imported, manual),
@@ -1521,11 +1390,22 @@ private fun ImportExportRow(
     atomicTitle: Boolean = true,
 ) {
     val alpha = if (enabled) 1f else 0.38f
+    val haptics = rememberAppHaptics()
+    val press = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .pressFeedback(press)
+            .clickable(
+                enabled = enabled,
+                role = Role.Button,
+                interactionSource = press,
+                indication = androidx.compose.material3.ripple(),
+            ) {
+                haptics.click()
+                onClick()
+            }
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1682,10 +1562,21 @@ private fun ThirdPartySheetRow(
     subtitle: String,
     onClick: () -> Unit,
 ) {
+    val haptics = rememberAppHaptics()
+    val press = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(role = Role.Button, onClick = onClick)
+            .heightIn(min = 56.dp)
+            .pressFeedback(press)
+            .clickable(
+                role = Role.Button,
+                interactionSource = press,
+                indication = androidx.compose.material3.ripple(),
+            ) {
+                haptics.click()
+                onClick()
+            }
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1758,16 +1649,6 @@ private fun decodeQrFromUri(
 }
 
 private const val QR_IMPORT_MAX_EDGE_PX = 2048
-
-private fun createAiCameraUri(context: android.content.Context): Uri {
-    val file = java.io.File(context.cacheDir, "ai-import/capture-${System.currentTimeMillis()}.jpg")
-    file.parentFile?.mkdirs()
-    return androidx.core.content.FileProvider.getUriForFile(
-        context,
-        "${context.packageName}.fileprovider",
-        file,
-    )
-}
 
 internal fun android.content.Context.shareDecodeMessage(error: Throwable): String = when {
     error is ScheduleShareDecodeException -> getString(

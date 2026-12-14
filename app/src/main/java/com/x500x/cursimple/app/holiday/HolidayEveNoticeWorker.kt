@@ -177,7 +177,7 @@ class HolidayEveMuteReceiver : BroadcastReceiver() {
                     .setReminderMuted(date, muted = true)
                 (appContext as? ClassScheduleApplication)
                     ?.appContainer
-                    ?.tryRunSharedAlarmPoll(ReminderSyncReason.WidgetRefresh)
+                    ?.runSharedAlarmIntegrityCheck(ReminderSyncReason.WidgetRefresh, includeTomorrow = false)
             } catch (_: Throwable) {
             } finally {
                 pending.finish()

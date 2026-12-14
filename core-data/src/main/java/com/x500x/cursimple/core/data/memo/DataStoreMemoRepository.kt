@@ -7,11 +7,15 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.x500x.cursimple.core.data.AppBackupStores
+import com.x500x.cursimple.core.data.SnapshotDecoder
+import com.x500x.cursimple.core.data.compactStoreJson
 import com.x500x.cursimple.core.data.PreferencesStoreSnapshot
 import com.x500x.cursimple.core.data.exportSnapshot
 import com.x500x.cursimple.core.data.restoreSnapshot
 import com.x500x.cursimple.core.kernel.model.MemoNote
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -22,13 +26,14 @@ private val Context.memoDataStore: DataStore<Preferences> by preferencesDataStor
 
 class DataStoreMemoRepository(
     context: Context,
-    private val json: Json = Json { ignoreUnknownKeys = true; encodeDefaults = true },
+    private val json: Json = compactStoreJson,
 ) : MemoRepository {
 
     private val store = context.applicationContext.memoDataStore
     private val serializer = ListSerializer(MemoNote.serializer())
+    private val notes = SnapshotDecoder(json, serializer)
 
-    override val notesFlow: Flow<List<MemoNote>> = store.data.map(::decode)
+    override val notesFlow: Flow<List<MemoNote>> = store.data.map(::decode).flowOn(Dispatchers.Default)
 
     override suspend fun upsert(note: MemoNote) {
         store.edit { prefs ->
@@ -43,9 +48,22 @@ class DataStoreMemoRepository(
     }
 
     override suspend fun remove(noteId: String) {
+        editNote(noteId) { null }
+    }
+
+    /** Transform only the current record. Null deletes it. */
+    suspend fun editNote(noteId: String, change: (MemoNote) -> MemoNote?): MemoNote? {
+        var result: MemoNote? = null
         store.edit { prefs ->
-            prefs[KEY_NOTES] = json.encodeToString(serializer, decode(prefs).filterNot { it.id == noteId })
+            val current = decode(prefs)
+            val original = current.firstOrNull { it.id == noteId } ?: return@edit
+            val updated = change(original)
+            if (updated != original) {
+                prefs[KEY_NOTES] = json.encodeToString(serializer, current.mapNotNull { if (it.id == noteId) updated else it })
+            }
+            result = updated ?: original
         }
+        return result
     }
 
     /** Read and complete in one transaction, preserving current metadata and other notes. */
@@ -95,9 +113,7 @@ class DataStoreMemoRepository(
     }
 
     private fun decode(prefs: Preferences): List<MemoNote> =
-        prefs[KEY_NOTES]
-            ?.let { runCatching { json.decodeFromString(serializer, it) }.getOrNull() }
-            .orEmpty()
+        notes.decodeOrNull(prefs[KEY_NOTES]).orEmpty()
 
     private companion object {
         val KEY_NOTES = stringPreferencesKey("memo_notes_json")

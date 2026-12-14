@@ -93,7 +93,12 @@
 
 
     <string name="plugin_log_title">外掛日誌</string>
-    <string name="plugin_log_action_copy_all">複製全部</string>
+    <string name="plugin_log_actions">日誌操作</string>
+    <string name="plugin_log_clear_title">清空即時日誌？</string>
+    <string name="plugin_log_clear_confirm">將清空所有外掛的即時記錄，已儲存的診斷日誌不受影響。</string>
+    <string name="plugin_log_level">層級：%1$s</string>
+    <string name="plugin_log_source">來源：%1$s</string>
+    <string name="plugin_log_action_copy_all">複製篩選結果</string>
     <string name="plugin_log_action_clear">清空</string>
     <string name="plugin_log_action_scroll_top">回到頂部</string>
     <string name="plugin_log_action_copy_json">複製本條 JSON</string>
@@ -102,10 +107,10 @@
     </plurals>
     <string name="plugin_log_copied_one">已複製該條日誌</string>
     <string name="plugin_log_cleared">已清空日誌</string>
-    <string name="plugin_log_empty">還沒有日誌哦，操作一下外掛，它們就會悄悄記下來</string>
-    <string name="plugin_log_no_match">這個篩選下沒有日誌呢</string>
-    <string name="plugin_log_search_placeholder">搜尋看看：事件名、外掛 ID 或欄位值…</string>
-    <string name="plugin_log_filter_all_levels">全部</string>
+    <string name="plugin_log_empty">尚無日誌，外掛執行後會在這裡顯示事件</string>
+    <string name="plugin_log_no_match">沒有符合篩選條件的日誌</string>
+    <string name="plugin_log_search_placeholder">搜尋事件、外掛 ID 或欄位</string>
+    <string name="plugin_log_filter_all_levels">全部層級</string>
     <string name="plugin_log_filter_all_sources">全部來源</string>
     <string name="plugin_log_filter_trace_chip">trace=%1$s × 取消</string>
     <string name="plugin_log_count">%1$d / %2$d 條</string>
@@ -113,7 +118,7 @@
     <string name="plugin_web_stage_capturing">採集網頁資料</string>
     <string name="plugin_web_stage_packing">整理會話資料</string>
     <string name="plugin_web_stage_writing">寫入課表資料</string>
-    <string name="plugin_web_status_uploading">上傳課表 · %1$s（%2$d/3）</string>
+    <string name="plugin_web_status_uploading">上傳課表：%1$s（%2$d/3）</string>
     <string name="plugin_web_status_page_error">頁面載入失敗：%1$s</string>
     <string name="plugin_web_status_import_error">課表匯入失敗：%1$s</string>
     <string name="plugin_web_yangtze_workbench_hint">閘道已登入，請點擊工作台上的「教务系统」（教務系統），進入教務系統後再繼續匯入課表。</string>
@@ -251,7 +256,7 @@
     <string name="extension_login_hint">用官方登入頁登入即可，掃碼、密碼、簡訊都行。登入後會自動回到課簡，帳號密碼不經過課簡。</string>
     <string name="extension_sync_login_required">登入已失效，請重新登入</string>
     <string name="extension_sync_failed">同步失敗：%1$s</string>
-    <string name="extension_settings_subtitle">擴充元件 · v%1$s</string>
+    <string name="extension_settings_subtitle">擴充元件 v%1$s</string>
     <string name="extension_load_failed">讀不到元件包：%1$s</string>
     <string name="extension_action_relogin">重新登入</string>
     <string name="extension_action_login">登入</string>
@@ -322,7 +327,7 @@
         <item quantity="other">同步完成，共 %d 項</item>
     </plurals>
     <plurals name="extension_sync_status">
-        <item quantity="other">上次同步 %1$s · %2$d 項</item>
+        <item quantity="other">上次同步 %1$s，%2$d 項</item>
     </plurals>
     <plurals name="extension_interval_hours">
         <item quantity="other">%d 小時</item>
@@ -529,7 +534,7 @@
     <string name="extension_image_close">關閉圖片</string>
     <string name="extension_attachment_preview">預覽</string>
     <string name="extension_attachment_error">附件載入失敗，請重試。</string>
-    <string name="extension_pdf_gesture_hint">雙指縮放和移動 · 點兩下還原或放大</string>
+    <string name="extension_pdf_gesture_hint">雙指縮放和移動，點兩下還原或放大</string>
     <string name="extension_pdf_zoom_level">縮放 %1$d%%</string>
     <string name="plugin_web_switch_account">切換帳號</string>
     <string name="plugin_web_switch_account_message">將登出此插件的網頁登入並清除舊帳號的工作階段，返回登入頁。已匯入的課表會保留。</string>
@@ -566,6 +571,7 @@
     <string name="plugin_web_generic_upload_failed">辨識失敗：沒有讀取到課表。請先進入課表頁面，再點擊「上傳課表」。</string>
     <string name="school_portal_general_alt">通用匯入</string>
     <string name="school_portal_general_alt_hint">輸入這所學校的教務系統網址，用通用匯入打開並上傳課表。</string>
+    <string name="school_portal_general_recommend_plugin">除非外掛匯入存在問題，否則推薦優先使用上方的外掛匯入，課表解析通常更完整準確。</string>
     <plurals name="school_portal_count_total"><item quantity="other">目前收錄 %1$d 所學校</item></plurals>
     <plurals name="school_portal_count_match"><item quantity="other">搜到 %1$d 所學校</item></plurals>
     <string name="plugin_web_generic_fail_no_table">沒有找到課表。請先進入課表頁面（有表格的那一頁），再點擊「上傳課表」。</string>
@@ -574,6 +580,12 @@
     <string name="school_portal_plugin_open">打開外掛裡的教務系統</string>
     <string name="school_portal_plugin_need_install">先安裝外掛，就能直接用外掛裡的教務系統位址通用匯入。</string>
     <string name="school_portal_add_address">輸入教務系統網址</string>
+    <string name="school_import_more_methods">更多匯入方式</string>
+    <string name="school_import_more_subtitle">選擇其他方式匯入課表</string>
+    <string name="school_import_option_ai_title">AI 匯入</string>
+    <string name="school_import_option_ai_subtitle">傳送課表圖片、文件或文字，由 AI 識別整理課程</string>
+    <string name="school_import_option_portal_url_title">輸入教務系統網址通用匯入</string>
+    <string name="school_import_option_portal_url_subtitle">手動輸入學校教務網址，登入後開啟課表頁上傳</string>
     <string name="school_portal_search_hint">校名、全拼或拼音首字母</string>
     <string name="school_portal_index_hint">依拼音首字母快速跳轉學校</string>
     <string name="school_portal_index_jump">跳到 %1$s</string>
@@ -585,6 +597,28 @@
     <string name="plugin_home_load_failed">主頁或快取讀取失敗。可以重試；原有資料不會被自動刪除。</string>
     <string name="plugin_home_login">登入</string>
     <string name="plugin_home_close">關閉</string>
+    <string name="plugin_home_preview_portal">預覽教務系統</string>
+    <string name="plugin_home_preview_back">網頁後退</string>
+    <string name="plugin_home_preview_reload">重新整理網頁</string>
+    <string name="plugin_sync_method_title">選擇同步方式</string>
+    <string name="plugin_sync_method_subtitle">可選擇目前外掛自動擷取，或使用課簡內建通用網頁匯入</string>
+    <string name="plugin_sync_method_plugin_title">外掛匯入</string>
+    <string name="plugin_sync_method_plugin_subtitle">使用目前外掛的專屬解析規則自動同步課表</string>
+    <string name="plugin_sync_method_universal_title">通用匯入</string>
+    <string name="plugin_sync_method_universal_subtitle">在應用內瀏覽器開啟教務網頁，進入課表頁後手動匯入</string>
+    <string name="plugin_saved_passwords_title">已儲存的帳號密碼</string>
+    <string name="plugin_saved_passwords_subtitle">加密儲存於本機，外掛主頁、預覽教務與同步登入多處同步生效</string>
+    <string name="plugin_saved_passwords_empty">暫未儲存帳號密碼。登入教務系統並選擇儲存後，可在此查看或刪除。</string>
+    <string name="plugin_saved_password_account">帳號：%1$s</string>
+    <string name="plugin_saved_password_value">密碼：%1$s</string>
+    <string name="plugin_saved_password_show">顯示密碼</string>
+    <string name="plugin_saved_password_hide">隱藏密碼</string>
+    <string name="plugin_saved_password_delete">刪除</string>
+    <string name="plugin_saved_password_delete_title">刪除已儲存的密碼？</string>
+    <string name="plugin_saved_password_delete_body">將刪除 %1$s 已儲存的帳號密碼，外掛主頁、預覽教務與同步登入將同步取消自動填入。</string>
+    <string name="plugin_saved_password_clear_all_title">清除全部已儲存密碼？</string>
+    <string name="plugin_saved_password_clear_all_body">將清除此外掛關聯的全部已儲存帳號密碼，外掛主頁、預覽教務與同步登入將同步生效。</string>
+    <string name="plugin_saved_password_deleted">已刪除儲存的密碼</string>
     <string name="extension_run_entry_not_allowed">入口位址不在元件宣告的網站裡：%1$s</string>
     <string name="extension_run_cannot_open">打不開 %1$s：%2$s</string>
     <string name="extension_run_network_error">網路錯誤</string>
@@ -608,4 +642,55 @@
     <string name="extension_bridge_unsupported_call">不支援的執行階段呼叫</string>
     <string name="extension_bridge_call_failed">執行階段呼叫失敗</string>
     <string name="school_import_installed_section">已安裝外掛</string>
+    <string name="plugin_batch_update_entry">一鍵更新</string>
+    <string name="plugin_batch_update_entry_count">一鍵更新 %1$d</string>
+    <string name="plugin_batch_update_title">一鍵更新</string>
+    <string name="plugin_batch_update_subtitle_total">共 %1$d 項可更新</string>
+    <string name="plugin_batch_update_subtitle_preparing">正在下載並校驗安裝包（%1$d/%2$d）</string>
+    <string name="plugin_batch_update_subtitle_installing">正在依序更新（已完成 %1$d/%2$d）</string>
+    <string name="plugin_batch_update_subtitle_done">更新已完成</string>
+    <string name="plugin_batch_update_select_all">全選</string>
+    <string name="plugin_batch_update_deselect_all">取消全選</string>
+    <string name="plugin_batch_update_search_label">搜尋待更新項目</string>
+    <string name="plugin_batch_update_search_hint">名稱、ID、倉庫或版本號</string>
+    <string name="plugin_batch_update_search_empty">沒有符合「%1$s」的待更新項</string>
+    <string name="plugin_batch_update_filter_all">全部 %1$d</string>
+    <string name="plugin_batch_update_filter_plugins">外掛 %1$d</string>
+    <string name="plugin_batch_update_filter_extensions">元件 %1$d</string>
+    <string name="plugin_batch_update_kind_plugin">外掛</string>
+    <string name="plugin_batch_update_kind_extension">元件</string>
+    <string name="plugin_batch_update_safety_checking_title">正在核對更新安全性</string>
+    <string name="plugin_batch_update_safety_checking_body">正在逐項下載並校驗檔案完整性、簽名、相容性與權限變化（%1$d/%2$d）</string>
+    <string name="plugin_batch_update_safety_safe_title">全部 %1$d 項已通過安全校驗</string>
+    <string name="plugin_batch_update_safety_safe_body">檔案完整性與相容性校驗全部通過，未發現新增權限或存取網域，可放心一鍵更新。</string>
+    <string name="plugin_batch_update_safety_review_title">%1$d 項可更新（其中 %2$d 項權限或網域有變化）</string>
+    <string name="plugin_batch_update_safety_review_body">完整性校驗已通過，建議點擊展開帶標記的項目核對新增權限或網域後再確認更新。</string>
+    <string name="plugin_batch_update_safety_blocked_title">%1$d 項校驗通過，%2$d 項校驗異常已略過</string>
+    <string name="plugin_batch_update_safety_blocked_body">未通過校驗或下載失敗的項目不會參與安裝，可展開查看原因或單獨重試。</string>
+    <string name="plugin_batch_update_safety_all_blocked_title">暫無可安全安裝的更新</string>
+    <string name="plugin_batch_update_safety_all_blocked_body">所有待更新項均未通過安全校驗或下載失敗，請展開查看詳情後重試。</string>
+    <string name="plugin_batch_update_done_all_title">已成功更新 %1$d 項</string>
+    <string name="plugin_batch_update_done_all_body">所有選中的外掛與元件均已完成更新並生效。</string>
+    <string name="plugin_batch_update_done_partial_title">已更新 %1$d 項，%2$d 項失敗</string>
+    <string name="plugin_batch_update_done_partial_body">失敗項可展開查看錯誤詳情。</string>
+    <string name="plugin_batch_update_badge_checking">校驗中</string>
+    <string name="plugin_batch_update_badge_downloading">下載中</string>
+    <string name="plugin_batch_update_badge_safe">安全通過</string>
+    <string name="plugin_batch_update_badge_review">權限變更</string>
+    <string name="plugin_batch_update_badge_blocked">校驗未通過</string>
+    <string name="plugin_batch_update_badge_installing">更新中</string>
+    <string name="plugin_batch_update_badge_succeeded">已更新</string>
+    <string name="plugin_batch_update_badge_failed">失敗</string>
+    <string name="plugin_batch_update_new_permissions">本次更新新增權限</string>
+    <string name="plugin_batch_update_new_hosts">本次更新新增允許存取的網域</string>
+    <string name="plugin_batch_update_no_permission_changes">與目前版本相比未新增權限或存取網域</string>
+    <string name="plugin_batch_update_asset_missing">找不到可下載的發布安裝包</string>
+    <string name="plugin_batch_update_retry_item">重新校驗</string>
+    <string name="plugin_batch_update_confirm">一鍵更新 %1$d 項</string>
+    <string name="plugin_batch_update_confirm_empty">請先選擇可更新項</string>
+    <string name="plugin_batch_update_confirm_preparing">正在校驗（%1$d/%2$d）…</string>
+    <string name="plugin_batch_update_confirm_installing">正在更新…</string>
+    <string name="plugin_batch_update_done_action">完成</string>
+    <string name="plugin_batch_update_expand">展開詳情</string>
+    <string name="plugin_batch_update_collapse">收合詳情</string>
 </resources>

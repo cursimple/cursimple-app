@@ -62,11 +62,11 @@ internal fun CourseWeeksSection(
             val summary = if (weeks.isNullOrEmpty()) {
                 stringResource(R.string.schedule_weeks_unset)
             } else {
-                stringResource(
-                    R.string.schedule_weeks_summary,
-                    LocalContext.current.weekRangesText(compactWeekRanges(weeks)),
-                    weeks.size,
-                )
+                val selectedWeeks = weeks.distinct()
+                val range = compactWeekRanges(selectedWeeks)
+                val label = LocalContext.current.weekRangesText(range)
+                if (selectedWeeks.size == 1 || range is WeekRangesLabel.Summary) label
+                else stringResource(R.string.schedule_weeks_summary, label, selectedWeeks.size)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {

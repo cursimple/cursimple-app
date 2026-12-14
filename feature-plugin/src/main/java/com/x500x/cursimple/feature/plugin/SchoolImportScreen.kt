@@ -1,8 +1,11 @@
 package com.x500x.cursimple.feature.plugin
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -29,17 +33,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CloudDownload
-import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.ImageSearch
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -49,6 +57,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
@@ -63,9 +73,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -82,11 +96,14 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import com.x500x.cursimple.feature.plugin.ui.AppAlertDialog
-import com.x500x.cursimple.feature.plugin.ui.AppMotion
 import com.x500x.cursimple.feature.plugin.ui.AppCircleIconButton
+import com.x500x.cursimple.feature.plugin.ui.AppModalBottomSheet
+import com.x500x.cursimple.feature.plugin.ui.AppMotion
 import com.x500x.cursimple.feature.plugin.ui.AppOutlinedButton
 import com.x500x.cursimple.feature.plugin.ui.AppOutlinedTextField
 import com.x500x.cursimple.feature.plugin.ui.appItemMotion
+import com.x500x.cursimple.feature.plugin.ui.pressFeedback
+import com.x500x.cursimple.feature.plugin.ui.rememberAppHaptics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -107,6 +124,7 @@ fun SchoolImportRoute(
     onBrowseAllPlugins: () -> Unit,
     onAddCourseManually: () -> Unit,
     onOpenSchoolPortal: (SchoolPortalEntry) -> Unit,
+    onOpenAiImport: () -> Unit = {},
     modifier: Modifier = Modifier,
     accountKey: String? = null,
 ) {
@@ -126,6 +144,7 @@ fun SchoolImportRoute(
     val schoolSections = remember(matchedSchools) { SchoolPortalCatalog.sections(matchedSchools) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    var showAddOptionsSheet by rememberSaveable { mutableStateOf(false) }
     var manualPortalSchoolName by rememberSaveable { mutableStateOf<String?>(null) }
     val sectionIndices = remember(schoolSections) {
         buildMap {
@@ -206,10 +225,13 @@ fun SchoolImportRoute(
                             modifier = Modifier.padding(end = 8.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            AppCircleIconButton(onClick = { manualPortalSchoolName = "" }) {
+                            AppCircleIconButton(
+                                onClick = { showAddOptionsSheet = true },
+                                modifier = Modifier.testTag("school-import-add-options"),
+                            ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Add,
-                                    contentDescription = stringResource(R.string.school_portal_add_address),
+                                    contentDescription = stringResource(R.string.school_import_more_methods),
                                 )
                             }
                             AppCircleIconButton(
@@ -252,7 +274,7 @@ fun SchoolImportRoute(
 
                 // Expose active checks, upgrades, login and persistence progress; avoid redundant loaded-count messages.
                 val busyText = when {
-                    uiState.checkingUpdateKey != null || uiState.upgradingKey != null ->
+                    uiState.checkingUpdateKey != null || uiState.upgradingKey != null || uiState.installingRepo != null ->
                         uiState.status?.let { context.pluginMarketStatusText(it) }
                             ?: stringResource(R.string.school_import_busy_default)
                     syncingPluginId != null ->
@@ -336,7 +358,7 @@ fun SchoolImportRoute(
                                                 (uiState.checkingUpdateKey == installed.installKey ||
                                                     uiState.upgradingKey == installed.installKey))),
                                         syncingPluginId = syncingPluginId,
-                                        onInstall = { repo?.let { pluginMarketViewModel.installFromGitHub(it) } },
+                                        onInstall = { repo?.let { pluginMarketViewModel.installThenSync(it) } },
                                         onSync = { record -> pluginMarketViewModel.syncWithUpdateCheck(record) },
                                         onUpgrade = { record, latest ->
                                             pluginMarketViewModel.upgradeThenSync(record, latest)
@@ -367,7 +389,7 @@ fun SchoolImportRoute(
                                                 (uiState.checkingUpdateKey == installed.installKey ||
                                                     uiState.upgradingKey == installed.installKey))),
                                         syncingPluginId = syncingPluginId,
-                                        onInstall = { repo?.let { pluginMarketViewModel.installFromGitHub(it) } },
+                                        onInstall = { repo?.let { pluginMarketViewModel.installThenSync(it) } },
                                         onSync = { record -> pluginMarketViewModel.syncWithUpdateCheck(record) },
                                         onUpgrade = { record, latest ->
                                             pluginMarketViewModel.upgradeThenSync(record, latest)
@@ -402,7 +424,7 @@ fun SchoolImportRoute(
                                             (uiState.checkingUpdateKey == installed.installKey ||
                                                 uiState.upgradingKey == installed.installKey)),
                                         syncingPluginId = syncingPluginId,
-                                        onInstall = { pluginMarketViewModel.installFromGitHub(repo) },
+                                        onInstall = { pluginMarketViewModel.installThenSync(repo) },
                                         onSync = { record -> pluginMarketViewModel.syncWithUpdateCheck(record) },
                                         onUpgrade = { record, latest ->
                                             pluginMarketViewModel.upgradeThenSync(record, latest)
@@ -466,6 +488,20 @@ fun SchoolImportRoute(
                 request = request,
                 onFinish = onCompleteWebSession,
                 onCancel = onCancelWebSession,
+            )
+        }
+
+        if (showAddOptionsSheet) {
+            SchoolImportOptionsSheet(
+                onDismiss = { showAddOptionsSheet = false },
+                onOpenAiImport = {
+                    showAddOptionsSheet = false
+                    onOpenAiImport()
+                },
+                onOpenManualPortal = {
+                    showAddOptionsSheet = false
+                    manualPortalSchoolName = query.trim()
+                },
             )
         }
 
@@ -611,40 +647,83 @@ private fun SchoolCatalogEntryItem(
     }
 }
 
-/** Collapsed by default; expanding shows the fixed portal address or the address field. */
+/** Collapsed by default; expanding recommends plugin import first, then shows general import. */
 @Composable
 private fun SchoolGeneralImportSection(
     school: SchoolPortalEntry,
     onOpenSchoolPortal: (SchoolPortalEntry) -> Unit,
 ) {
     var expanded by rememberSaveable(school.id) { mutableStateOf(false) }
+    val motionOn = AppMotion.isMotionEnabled(LocalContext.current)
+    val haptics = rememberAppHaptics()
+    val chevronRotation = AppMotion.chevronRotation(expanded = expanded, motionEnabled = motionOn)
     Column {
         AppOutlinedButton(
-            onClick = { expanded = !expanded },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            onClick = {
+                haptics.click()
+                expanded = !expanded
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("school-general-import-toggle-${school.id}"),
         ) {
             Text(stringResource(R.string.school_portal_action_open))
             Spacer(Modifier.size(6.dp))
             Icon(
-                imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                imageVector = Icons.Rounded.ExpandMore,
                 contentDescription = null,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier
+                    .size(20.dp)
+                    .graphicsLayer { rotationZ = chevronRotation },
             )
         }
-        val motionOn = AppMotion.isMotionEnabled(LocalContext.current)
         AnimatedVisibility(
             visible = expanded,
             enter = if (motionOn) AppMotion.revealEnter else EnterTransition.None,
             exit = if (motionOn) AppMotion.revealExit else ExitTransition.None,
         ) {
             // The 8dp gap lives inside the visible block so a collapsed section leaves no space behind.
-            Column {
-                Spacer(Modifier.height(8.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Spacer(Modifier.height(0.dp))
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("school-general-import-hint-${school.id}"),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.32f)),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Info,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.padding(top = 1.dp).size(18.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.school_portal_general_recommend_plugin),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
                 // General import always uses the fixed address from the school list, never the plugin.
                 if (!school.portalUrl.isNullOrBlank()) {
                     Button(
-                        onClick = { onOpenSchoolPortal(school) },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        onClick = {
+                            haptics.click()
+                            onOpenSchoolPortal(school)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("school-general-import-open-${school.id}"),
                     ) {
                         Text(stringResource(R.string.school_portal_action_open))
                     }
@@ -912,6 +991,137 @@ internal fun SchoolImportProgressCard(text: String) {
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
             )
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SchoolImportOptionsSheet(
+    onDismiss: () -> Unit,
+    onOpenAiImport: () -> Unit,
+    onOpenManualPortal: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    AppModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(top = 4.dp, bottom = 28.dp)
+                .testTag("school-import-options-sheet"),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = stringResource(R.string.school_import_more_methods),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = stringResource(R.string.school_import_more_subtitle),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column {
+                    SchoolImportOptionRow(
+                        icon = Icons.Rounded.ImageSearch,
+                        title = stringResource(R.string.school_import_option_ai_title),
+                        subtitle = stringResource(R.string.school_import_option_ai_subtitle),
+                        onClick = onOpenAiImport,
+                        modifier = Modifier.testTag("school-import-option-ai"),
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 70.dp, end = 16.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                    )
+                    SchoolImportOptionRow(
+                        icon = Icons.Rounded.Language,
+                        title = stringResource(R.string.school_import_option_portal_url_title),
+                        subtitle = stringResource(R.string.school_import_option_portal_url_subtitle),
+                        onClick = onOpenManualPortal,
+                        modifier = Modifier.testTag("school-import-option-portal-url"),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SchoolImportOptionRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val haptics = rememberAppHaptics()
+    val press = remember { MutableInteractionSource() }
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .pressFeedback(press)
+            .clickable(
+                role = Role.Button,
+                interactionSource = press,
+                indication = ripple(),
+            ) {
+                haptics.click()
+                onClick()
+            }
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 

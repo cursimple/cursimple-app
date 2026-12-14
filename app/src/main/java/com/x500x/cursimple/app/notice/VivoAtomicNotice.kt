@@ -59,7 +59,7 @@ internal object VivoAtomicNotice {
     ): Bundle {
         val icon = Icon.createWithResource(context, R.drawable.ic_notification).setTint(theme.primary)
         val course = content.courseTitle.take(40)
-        val detail = listOf(content.timeRange, content.location).filter(String::isNotBlank).joinToString(" · ")
+        val detail = listOf(content.timeRange, content.location).filter(String::isNotBlank).joinToString("  ")
         val seconds = ((expiresAt - System.currentTimeMillis() + 999) / 1000).coerceIn(1, 86_400).toInt()
         val base = Bundle().apply {
             putParcelable("notification.superx.baseInfos.icon", icon)

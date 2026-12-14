@@ -85,4 +85,28 @@ class CourseSessionProgressTest {
         val everyWeek = course.copy(weeks = emptyList())
         assertEquals(CourseSessionProgress(24, 24), count(everyWeek, start.plusWeeks(23), listOf(everyWeek), maxWeek = 24))
     }
+
+    @Test fun emphasisMarksSecondToLastAndFinalSessionsOnly() {
+        val friday = course.copy(id = "b", time = CourseTimeSlot(5, 5, 6))
+        val both = listOf(course, friday)
+        assertEquals(SessionProgressEmphasis.Normal, courseSessionEmphasis(count(friday, start.plusWeeks(16).plusDays(4), both)))
+        assertEquals(SessionProgressEmphasis.SecondToLastSession, courseSessionEmphasis(count(course, start.plusWeeks(17), both)))
+        assertEquals(SessionProgressEmphasis.FinalSession, courseSessionEmphasis(count(friday, start.plusWeeks(17).plusDays(4), both)))
+        assertEquals(SessionProgressEmphasis.Normal, courseSessionEmphasis(CourseSessionProgress(null, 36)))
+        assertEquals(SessionProgressEmphasis.FinalSession, courseSessionEmphasis(CourseSessionProgress(1, 1)))
+    }
+
+    @Test fun emphasisAdjustsWhenFinalSessionIsCancelled() {
+        val cancelLast = TemporaryScheduleOverride(
+            "cancel-last",
+            TemporaryScheduleOverrideType.CancelCourse,
+            targetDate = start.plusWeeks(17).toString(),
+            cancelCourseId = course.id,
+            cancelStartNode = 1,
+            cancelEndNode = 2,
+        )
+        assertEquals(SessionProgressEmphasis.Normal, courseSessionEmphasis(count(course, start.plusWeeks(14), rules = listOf(cancelLast))))
+        assertEquals(SessionProgressEmphasis.SecondToLastSession, courseSessionEmphasis(count(course, start.plusWeeks(15), rules = listOf(cancelLast))))
+        assertEquals(SessionProgressEmphasis.FinalSession, courseSessionEmphasis(count(course, start.plusWeeks(16), rules = listOf(cancelLast))))
+    }
 }

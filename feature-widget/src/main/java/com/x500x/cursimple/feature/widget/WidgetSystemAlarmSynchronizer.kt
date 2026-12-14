@@ -4,23 +4,20 @@ import android.content.Context
 import com.x500x.cursimple.core.data.DataStoreManualCourseRepository
 import com.x500x.cursimple.core.data.DataStoreScheduleRepository
 import com.x500x.cursimple.core.data.DataStoreUserPreferencesRepository
-import com.x500x.cursimple.core.data.UserPreferences
+import com.x500x.cursimple.core.data.reminderDayPolicy
+import com.x500x.cursimple.core.data.toReminderAlarmSettings
 import com.x500x.cursimple.core.data.reminder.DataStoreReminderRepository
 import com.x500x.cursimple.core.data.term.DataStoreTermProfileRepository
 import com.x500x.cursimple.core.data.widget.DataStoreWidgetPreferencesRepository
-import com.x500x.cursimple.core.kernel.model.CourseItem
-import com.x500x.cursimple.core.kernel.model.allCoursesWith
-import com.x500x.cursimple.core.kernel.model.DailySchedule
-import com.x500x.cursimple.core.kernel.model.TermSchedule
 import com.x500x.cursimple.core.reminder.ReminderCoordinator
 import com.x500x.cursimple.core.reminder.ReminderSyncWindows
+import com.x500x.cursimple.core.reminder.emptySystemAlarmSyncSummary
+import com.x500x.cursimple.core.reminder.mergeManualCoursesForReminders
 import com.x500x.cursimple.core.reminder.logging.ReminderLogger
 import com.x500x.cursimple.core.reminder.model.ReminderAlarmBackend
-import com.x500x.cursimple.core.reminder.model.ReminderAlarmSettings
 import com.x500x.cursimple.core.reminder.model.ReminderSyncReason
 import com.x500x.cursimple.core.reminder.model.SystemAlarmSyncSummary
 import kotlinx.coroutines.flow.first
-import java.time.OffsetDateTime
 
 internal object WidgetSystemAlarmSynchronizer {
     suspend fun reconcileToday(context: Context): SystemAlarmSyncSummary {
@@ -48,15 +45,10 @@ internal object WidgetSystemAlarmSynchronizer {
         val coordinator = ReminderCoordinator(
             context = appContext,
             repository = reminderRepository,
-            temporaryScheduleOverridesProvider = {
-                userPreferencesRepository.preferencesFlow.first().temporaryScheduleOverrides
-            },
-            holidayCalendarProvider = {
-                userPreferencesRepository.preferencesFlow.first().holidayCalendar
-            },
-            alarmSettingsProvider = {
-                alarmSettings
-            },
+            temporaryScheduleOverridesProvider = { preferences.temporaryScheduleOverrides },
+            holidayCalendarProvider = { preferences.holidayCalendar },
+            dayPolicyProvider = { preferences.reminderDayPolicy() },
+            alarmSettingsProvider = { alarmSettings },
         )
         if (schedule == null) {
             coordinator.clearSystemAlarmRecords()
@@ -75,47 +67,6 @@ internal object WidgetSystemAlarmSynchronizer {
         logAlarmRegistrationReadiness(summary, alarmSettings.backend)
         return summary
     }
-
-    private fun mergeManualCoursesForReminders(
-        schedule: TermSchedule?,
-        manualCourses: List<CourseItem>,
-    ): TermSchedule? {
-        if (schedule == null && manualCourses.isEmpty()) return null
-        val allCourses = schedule.allCoursesWith(manualCourses)
-        val dailySchedules = allCourses
-            .groupBy { it.time.dayOfWeek }
-            .toSortedMap()
-            .map { (day, courses) ->
-                DailySchedule(
-                    dayOfWeek = day,
-                    courses = courses.sortedWith(
-                        compareBy<CourseItem> { it.time.startNode }
-                            .thenBy { it.time.endNode }
-                            .thenBy { it.title },
-                    ),
-                )
-            }
-        return TermSchedule(
-            termId = schedule?.termId ?: "manual",
-            updatedAt = schedule?.updatedAt ?: OffsetDateTime.now().toString(),
-            dailySchedules = dailySchedules,
-        )
-    }
-
-    private fun emptySystemAlarmSyncSummary(): SystemAlarmSyncSummary = SystemAlarmSyncSummary(
-        submittedCount = 0,
-        createdCount = 0,
-        skippedExistingCount = 0,
-        skippedUnrepresentableCount = 0,
-        results = emptyList(),
-    )
-
-    private fun UserPreferences.toReminderAlarmSettings(): ReminderAlarmSettings = ReminderAlarmSettings(
-        backend = alarmBackend,
-        ringDurationSeconds = alarmRingDurationSeconds,
-        repeatIntervalSeconds = alarmRepeatIntervalSeconds,
-        repeatCount = alarmRepeatCount,
-    )
 
     private fun logAlarmRegistrationReadiness(
         summary: SystemAlarmSyncSummary,

@@ -52,6 +52,14 @@ class UpdateReleaseSelectionTest {
     }
 
     @Test
+    fun `feed eligibility respects the prerelease flag even for numeric tags`() {
+        assertFalse(isUpdateReleaseEligible("v1.0.2", prerelease = true, includePrerelease = false))
+        assertTrue(isUpdateReleaseEligible("v1.0.2", prerelease = true, includePrerelease = true))
+        assertTrue(isUpdateReleaseEligible("v1.0.1", prerelease = false, includePrerelease = false))
+        assertFalse(isUpdateReleaseEligible("v1.0.2-pre.1", prerelease = true, includePrerelease = true))
+    }
+
+    @Test
     fun `drafts are never picked`() {
         val entries = listOf(
             entry(0, "v0.8.0", draft = true, publishedAt = "2026-09-09T00:00:00Z"),

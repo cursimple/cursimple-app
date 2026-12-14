@@ -7,10 +7,14 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.x500x.cursimple.core.data.AppBackupStores
+import com.x500x.cursimple.core.data.SnapshotDecoder
+import com.x500x.cursimple.core.data.storeJson
 import com.x500x.cursimple.core.data.PreferencesStoreSnapshot
 import com.x500x.cursimple.core.data.exportSnapshot
 import com.x500x.cursimple.core.data.restoreSnapshot
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
 
@@ -27,13 +31,14 @@ private val Context.attendanceDataStore: DataStore<Preferences> by preferencesDa
 
 class DataStoreAttendanceRepository(
     context: Context,
-    private val json: Json = Json { ignoreUnknownKeys = true; encodeDefaults = true },
+    private val json: Json = storeJson,
     private val now: () -> Long = System::currentTimeMillis,
 ) : AttendanceRepository {
     private val store = context.applicationContext.attendanceDataStore
     private val key = stringPreferencesKey("attendance_json")
 
-    override val attendanceFlow: Flow<AttendanceData> = store.data.map { decode(it) }
+    private val attendance = SnapshotDecoder(json, AttendanceData.serializer())
+    override val attendanceFlow: Flow<AttendanceData> = store.data.map(::decode).flowOn(Dispatchers.Default)
 
     override suspend fun mark(courseKey: String, date: String, status: AttendanceStatus?) = update { it.withMark(courseKey, date, status, now()) }
 
@@ -53,8 +58,5 @@ class DataStoreAttendanceRepository(
         }
     }
 
-    private fun decode(prefs: Preferences): AttendanceData {
-        val raw = prefs[key] ?: return AttendanceData()
-        return runCatching { json.decodeFromString(AttendanceData.serializer(), raw) }.getOrNull() ?: AttendanceData()
-    }
+    private fun decode(prefs: Preferences): AttendanceData = attendance.decodeOrNull(prefs[key]) ?: AttendanceData()
 }

@@ -1,6 +1,5 @@
 package com.x500x.cursimple.feature.schedule
 
-import com.x500x.cursimple.feature.plugin.ui.AppOutlinedButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -12,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -21,9 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -50,6 +48,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import com.x500x.cursimple.core.data.widget.classSlotLabelText
 import com.x500x.cursimple.core.data.widget.courseSlotLabelText
 import com.x500x.cursimple.core.kernel.model.ClassSlotTime
@@ -62,6 +61,7 @@ import com.x500x.cursimple.core.kernel.model.resolveScheduleDay
 import com.x500x.cursimple.core.kernel.model.visibleScheduleCourses
 import java.time.LocalDate
 import com.x500x.cursimple.feature.plugin.ui.AppAlertDialog
+import com.x500x.cursimple.feature.plugin.ui.AppCircleIconButton
 import com.x500x.cursimple.feature.plugin.ui.AppDialogPrimaryButton
 import com.x500x.cursimple.feature.plugin.ui.AppDialogSecondaryButton
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -89,15 +89,15 @@ private data class PendingSwap(
 /** Two-day full-screen move editor with empty slots and confirmation before applying moves. */
 @Composable
 fun CourseSwapScreen(
-    leftDate: LocalDate,
-    rightDate: LocalDate,
+    sourceDate: LocalDate,
+    destinationDate: LocalDate,
     timingProfile: TermTimingProfile?,
     termStartDate: LocalDate?,
     allCourses: List<CourseItem>,
     overrides: List<TemporaryScheduleOverride>,
     holidayCalendar: HolidayCalendarSettings,
-    onPickLeftDate: () -> Unit,
-    onPickRightDate: () -> Unit,
+    onPickSourceDate: () -> Unit,
+    onPickDestinationDate: () -> Unit,
     onMove: (course: CourseItem, from: LocalDate, to: LocalDate, startNode: Int, endNode: Int) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -113,11 +113,11 @@ fun CourseSwapScreen(
         slots.mapIndexed { index, slot -> context.classSlotLabelText(slot, index + 1) }
     }
     val visible = remember(allCourses) { allCourses.visibleScheduleCourses() }
-    val leftCourses = remember(visible, leftDate, overrides, holidayCalendar, termStartDate) {
-        coursesScheduledOn(leftDate, visible, overrides, holidayCalendar, termStartDate)
+    val leftCourses = remember(visible, sourceDate, overrides, holidayCalendar, termStartDate) {
+        coursesScheduledOn(sourceDate, visible, overrides, holidayCalendar, termStartDate)
     }
-    val rightCourses = remember(visible, rightDate, overrides, holidayCalendar, termStartDate) {
-        coursesScheduledOn(rightDate, visible, overrides, holidayCalendar, termStartDate)
+    val rightCourses = remember(visible, destinationDate, overrides, holidayCalendar, termStartDate) {
+        coursesScheduledOn(destinationDate, visible, overrides, holidayCalendar, termStartDate)
     }
 
     val cellBounds = remember { mutableStateMapOf<Pair<Boolean, Int>, Rect>() }
@@ -133,16 +133,18 @@ fun CourseSwapScreen(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onBack) {
+            AppCircleIconButton(onClick = onBack) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = stringResource(R.string.schedule_action_close),
                 )
             }
+            Spacer(Modifier.width(8.dp))
             Text(
                 text = stringResource(R.string.schedule_swap_title),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onBackground,
             )
         }
 
@@ -161,33 +163,33 @@ fun CourseSwapScreen(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         )
 
-        val leftHoliday = remember(leftDate, overrides, holidayCalendar) {
-            resolveScheduleDay(leftDate, overrides, holidayCalendar).takeIf { it.isHoliday }
+        val leftHoliday = remember(sourceDate, overrides, holidayCalendar) {
+            resolveScheduleDay(sourceDate, overrides, holidayCalendar).takeIf { it.isHoliday }
         }
-        val rightHoliday = remember(rightDate, overrides, holidayCalendar) {
-            resolveScheduleDay(rightDate, overrides, holidayCalendar).takeIf { it.isHoliday }
+        val rightHoliday = remember(destinationDate, overrides, holidayCalendar) {
+            resolveScheduleDay(destinationDate, overrides, holidayCalendar).takeIf { it.isHoliday }
         }
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
             Spacer(Modifier.width(NODE_COLUMN_WIDTH))
             SwapDayHeader(
-                date = leftDate,
-                enabled = true,
+                date = sourceDate,
+                label = stringResource(R.string.schedule_swap_source_date),
                 holidayName = leftHoliday?.let {
                     it.holidayName?.takeIf { n -> n.isNotBlank() }
                         ?: stringResource(R.string.schedule_holiday_unnamed)
                 },
-                onClick = onPickLeftDate,
+                onClick = onPickSourceDate,
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(6.dp))
             SwapDayHeader(
-                date = rightDate,
-                enabled = true,
+                date = destinationDate,
+                label = stringResource(R.string.schedule_swap_destination_date),
                 holidayName = rightHoliday?.let {
                     it.holidayName?.takeIf { n -> n.isNotBlank() }
                         ?: stringResource(R.string.schedule_holiday_unnamed)
                 },
-                onClick = onPickRightDate,
+                onClick = onPickDestinationDate,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -237,7 +239,7 @@ fun CourseSwapScreen(
                     dragging = drag,
                     cellBounds = cellBounds,
                     onDragStateChange = { drag = it },
-                    onDrop = { d -> pending = resolveDrop(d, cellBounds, slots, leftDate, rightDate) },
+                    onDrop = { d -> pending = resolveDrop(d, cellBounds, slots, sourceDate, destinationDate) },
                     modifier = Modifier.weight(1f),
                 )
                 Spacer(Modifier.width(6.dp))
@@ -245,11 +247,11 @@ fun CourseSwapScreen(
                     isLeft = false,
                     slots = slots,
                     courses = rightCourses,
-                    draggable = true,
+                    draggable = false,
                     dragging = drag,
                     cellBounds = cellBounds,
                     onDragStateChange = { drag = it },
-                    onDrop = { d -> pending = resolveDrop(d, cellBounds, slots, leftDate, rightDate) },
+                    onDrop = {},
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -288,23 +290,14 @@ fun CourseSwapScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        stringResource(
-                            R.string.schedule_swap_confirm_body,
-                            swap.course.title,
-                            formatSwapDate(swap.toDate),
-                            nodeSpanText(swap.startNode, swap.endNode),
-                        ).let { numbered ->
-                            context.courseSlotLabelText(timingProfile, swap.startNode, swap.endNode)
-                                ?.let { name ->
-                                    stringResource(
-                                        R.string.schedule_swap_confirm_body_slot,
-                                        swap.course.title,
-                                        formatSwapDate(swap.toDate),
-                                        name,
-                                    )
-                                }
-                                ?: numbered
-                        },
+                        swap.course.title,
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(stringResource(R.string.schedule_swap_source_detail, formatSwapDate(swap.fromDate)))
+                    val period = context.courseSlotLabelText(timingProfile, swap.startNode, swap.endNode)
+                        ?: stringResource(R.string.schedule_swap_period, nodeSpanText(swap.startNode, swap.endNode))
+                    Text(
+                        stringResource(R.string.schedule_swap_destination_detail, formatSwapDate(swap.toDate), period),
                     )
                     targetHoliday?.let { holiday ->
                         Text(
@@ -338,13 +331,13 @@ fun CourseSwapScreen(
 @Composable
 private fun SwapDayHeader(
     date: LocalDate,
+    label: String,
     holidayName: String?,
-    enabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        modifier = modifier.clickable(enabled = enabled, onClick = onClick),
+        modifier = modifier.heightIn(min = 48.dp).clickable(onClick = onClick),
         shape = RoundedCornerShape(10.dp),
         color = if (holidayName != null) {
             MaterialTheme.colorScheme.surfaceVariant
@@ -358,23 +351,22 @@ private fun SwapDayHeader(
             MaterialTheme.colorScheme.onPrimaryContainer
         }
         Column(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = onColor,
+                textAlign = TextAlign.Center,
+            )
             Text(
                 text = formatSwapDate(date),
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = onColor,
             )
-            Text(
-                text = holidayName
-                    ?: if (enabled) stringResource(R.string.schedule_swap_change_day) else "",
-                style = MaterialTheme.typography.labelSmall,
-                color = onColor.copy(alpha = 0.75f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (holidayName != null) Text(holidayName, style = MaterialTheme.typography.labelSmall, color = onColor, textAlign = TextAlign.Center)
         }
     }
 }
@@ -419,7 +411,8 @@ private fun SwapDayColumn(
                             MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
                         },
                         shape = RoundedCornerShape(8.dp),
-                    ),
+                    )
+                    .testTag("course-swap-${if (isLeft) "source" else "destination"}-${slot.startNode}"),
             ) {
                 starting.forEach { course ->
                     SwapCourseBlock(
@@ -486,6 +479,7 @@ private fun SwapCourseBlock(
         course = course,
         modifier = Modifier
             .fillMaxSize()
+            .testTag("course-swap-course-${course.id}")
             .alpha(if (beingDragged) 0.35f else 1f)
             .onGloballyPositioned {
                 blockRoot = it.positionInRoot()
@@ -557,7 +551,9 @@ private fun targetCell(
     } ?: return null
     val rect = nearest.value
     val slack = rect.width * 0.5f
-    if (pointer.x < rect.left - slack || pointer.x > rect.right + slack) return null
+    if (pointer.x < rect.left - slack || pointer.x > rect.right + slack ||
+        pointer.y < rect.top - rect.height * 0.5f || pointer.y > rect.bottom + rect.height * 0.5f
+    ) return null
     return nearest.key.second
 }
 
@@ -572,12 +568,14 @@ private fun resolveDrop(
     val index = targetCell(drag.pointer, targetIsLeft, cellBounds) ?: return null
     val slot = slots.getOrNull(index) ?: return null
     val span = (drag.course.time.endNode - drag.course.time.startNode).coerceAtLeast(0)
+    val endNode = slot.startNode + span
+    if (slots.none { endNode in it.startNode..it.endNode }) return null
     return PendingSwap(
         course = drag.course,
         fromDate = if (drag.fromLeft) leftDate else rightDate,
         toDate = if (targetIsLeft) leftDate else rightDate,
         startNode = slot.startNode,
-        endNode = slot.startNode + span,
+        endNode = endNode,
     )
 }
 

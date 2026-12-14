@@ -113,7 +113,7 @@ object ExtensionNotifier {
             content = contentOf(
                 head = title,
                 title = context.getString(R.string.extension_notify_due_title, labelOf(item), item.title),
-                body = context.getString(R.string.extension_notify_due_text, listOf(item.course, clock).filter(String::isNotBlank).joinToString(" · "), left),
+                body = context.getString(R.string.extension_notify_due_text, listOf(item.course, clock).filter(String::isNotBlank).joinToString(" "), left),
             ),
             onTap = openFeed(context, pluginId),
         )
@@ -122,7 +122,7 @@ object ExtensionNotifier {
         val builder = base(context, CHANNEL_DUE, pluginId, bannerShown)
             .setSubText(title)
             .setContentTitle(context.getString(R.string.extension_notify_due_title, labelOf(item), item.title))
-            .setContentText(context.getString(R.string.extension_notify_due_text, listOf(item.course, clock).filter(String::isNotBlank).joinToString(" · "), left))
+            .setContentText(context.getString(R.string.extension_notify_due_text, listOf(item.course, clock).filter(String::isNotBlank).joinToString(" "), left))
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
         postNotification(NotificationManagerCompat.from(context), notificationId(pluginId, "due:${item.id}"), builder.build())
@@ -170,7 +170,7 @@ object ExtensionNotifier {
         if (items.size == 1) {
             listOf(detailLine(context, items.first()), items.first().summary)
                 .filter(String::isNotBlank)
-                .joinToString(" · ")
+                .joinToString("  ")
         } else {
             items.take(3).joinToString("、") { it.title }
         }
@@ -264,7 +264,7 @@ object ExtensionNotifier {
         val due = item.dueAt?.let {
             context.getString(R.string.extension_notify_due_at, dueClock(context, it))
         }
-        return listOfNotNull(item.course.ifBlank { null }, due, item.author.ifBlank { null }).joinToString(" · ")
+        return listOfNotNull(item.course.ifBlank { null }, due, item.author.ifBlank { null }).joinToString("  ")
     }
 
     /** Due time in the locale's own date pattern, so English keeps English-style dates. */

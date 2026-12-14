@@ -76,21 +76,21 @@ class ScheduleSharingUiQaTest {
     }
     @get:Rule val rules: RuleChain = RuleChain.outerRule(setup).around(compose)
     private fun text(res: Int) = compose.activity.getString(res)
-    private fun show(timingProfile: TermTimingProfile? = timing) {
+    private fun show(timingProfile: TermTimingProfile? = timing, manualCourses: List<CourseItem> = courses) {
         compose.activity.setContent {
             ClassScheduleTheme(themeMode = if (args.getString("qaDark") == "true") ThemeMode.Dark else ThemeMode.Light,
                 themeAccent = if (args.getString("qaBlue") == "true") ThemeAccent.Blue else ThemeAccent.Green) {
                 CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, args.getString("qaFontScale")?.toFloatOrNull() ?: 1f)) {
-                    ImportExportScreen(schedule = null, manualCourses = courses, termName = payload.termName, termStartDate = start,
+                    ImportExportScreen(schedule = null, manualCourses = manualCourses, termName = payload.termName, termStartDate = start,
                         timingProfile = timingProfile, temporaryScheduleOverrides = emptyList(),
                         webDavConfig = WebDavConfig("", "", ""), webDavClient = WebDavClient(),
-                        aiImportConfig = AiImportConfig("", "", ""), aiImportClient = AiScheduleImportClient(),
-                        onApplyImport = { schedule, manual, term, callback ->
+                        onApplyImport = { schedule, manual, term, startDate, callback ->
                             applied = ScheduleSharePayload(termName = term, schedule = schedule, manualCourses = manual)
+                            appliedStart = startDate
                             callback(Result.success(0 to manual.size))
-                        }, onApplyTermStartDate = { appliedStart = it },
+                        },
                         onCreateAppBackup = { error("Not used") }, onRestoreAppBackup = {},
-                        onOpenWebDavSettings = {}, onOpenAiImportSettings = {}, onBack = {})
+                        onOpenWebDavSettings = {}, onOpenAiImport = {}, onBack = {})
                 }
             }
         }
@@ -100,9 +100,10 @@ class ScheduleSharingUiQaTest {
         val file = File(context.filesDir, "schedule-sharing/${args.getString("qaVariant") ?: "normal"}/$name.png")
         ScreenshotCapture.save(ScreenshotCapture.take(), file)
     }
-    private fun waitTag(tag: String) {
+    private fun waitTag(tag: String, useUnmergedTree: Boolean = false) {
         try { compose.waitUntil(30_000) {
-            compose.onAllNodesWithTag(tag).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+            compose.onAllNodesWithTag(tag, useUnmergedTree = useUnmergedTree)
+                .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
         } } catch (error: Exception) {
             capture("timeout-$tag")
             compose.onRoot(useUnmergedTree = true).printToLog("ScheduleSharingQA")
@@ -186,9 +187,13 @@ class ScheduleSharingUiQaTest {
     @Test fun weekThumbnailPreviewAndShareUseSameFile() {
         Assume.assumeTrue(enabled())
         show()
-        compose.onNodeWithText(text(R.string.ie_image_panel_title)).performScrollTo()
+        val imageExport = compose.onNode(hasText(text(R.string.ie_image_panel_title)) and hasClickAction())
+        imageExport.assertIsDisplayed().assertIsEnabled()
+        val importHeader = compose.onNodeWithText(text(R.string.ie_section_import)).assertIsDisplayed()
+        Assert.assertTrue(imageExport.fetchSemanticsNode().boundsInRoot.bottom <= importHeader.fetchSemanticsNode().boundsInRoot.top)
+        capture("image-export-first")
         singleLine(R.string.ie_image_panel_title)
-        row(R.string.ie_image_panel_title)
+        imageExport.performClick()
         waitTag("schedule-image-thumbnail")
         capture("image-all-weeks")
         compose.onNodeWithText(text(R.string.ie_image_scope_single_week)).performClick()
@@ -218,15 +223,23 @@ class ScheduleSharingUiQaTest {
         compose.waitForIdle()
     }
 
+    @Test fun emptyTimetableShowsWhyImageExportIsDisabledAtTheTop() {
+        Assume.assumeTrue(enabled())
+        show(manualCourses = emptyList())
+        compose.onNodeWithText(text(R.string.ie_image_panel_title)).assertIsDisplayed().assertIsNotEnabled()
+        compose.onNodeWithText(text(R.string.ie_no_schedule_body)).assertIsDisplayed()
+        capture("image-export-empty")
+    }
+
     @Test fun previewFailureAndScannerLayoutRemainUsable() {
         Assume.assumeTrue(enabled())
         show(timingProfile = null)
         row(R.string.ie_image_panel_title)
-        waitTag("schedule-image-error")
+        waitTag("schedule-image-error", useUnmergedTree = true)
         compose.onNodeWithTag("schedule-image-share").assertIsNotEnabled()
         capture("image-preview-failure")
         compose.onNodeWithText(text(R.string.ie_retry)).performClick()
-        waitTag("schedule-image-error")
+        waitTag("schedule-image-error", useUnmergedTree = true)
         compose.onNodeWithText(text(R.string.ie_cancel)).performClick()
         instrumentation.uiAutomation.executeShellCommand("pm grant ${context.packageName} android.permission.CAMERA").close()
         row(R.string.ie_scan)

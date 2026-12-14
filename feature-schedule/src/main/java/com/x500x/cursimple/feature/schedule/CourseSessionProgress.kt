@@ -11,6 +11,20 @@ import java.time.temporal.TemporalAdjusters
 
 data class CourseSessionProgress(val current: Int?, val total: Int)
 
+internal enum class SessionProgressEmphasis { Normal, SecondToLastSession, FinalSession }
+
+/** Highlight the last two meetings of a course: enlarge the second-to-last, and enlarge + red-bold the final. */
+internal fun courseSessionEmphasis(progress: CourseSessionProgress?): SessionProgressEmphasis {
+    val current = progress?.current ?: return SessionProgressEmphasis.Normal
+    val total = progress.total
+    if (total <= 0) return SessionProgressEmphasis.Normal
+    return when (total - current) {
+        0 -> SessionProgressEmphasis.FinalSession
+        1 -> SessionProgressEmphasis.SecondToLastSession
+        else -> SessionProgressEmphasis.Normal
+    }
+}
+
 private data class CountedCourseSession(val date: LocalDate, val course: CourseItem)
 
 /** Count meetings, not periods, through the same rescheduling rules as the timetable. */

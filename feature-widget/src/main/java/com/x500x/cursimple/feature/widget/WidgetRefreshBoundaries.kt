@@ -1,66 +1,75 @@
 package com.x500x.cursimple.feature.widget
 
-import com.x500x.cursimple.core.kernel.model.ClassSlotTime
-import com.x500x.cursimple.core.kernel.model.ScheduleEvent
-import com.x500x.cursimple.core.kernel.model.occurrencesOn
-import java.time.LocalDate
+import com.x500x.cursimple.core.data.UserPreferences
+import com.x500x.cursimple.core.kernel.time.resolveAppTimeZone
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.ZonedDateTime
 
-/**
- * Schedule class-state boundaries and a dedicated midnight refresh alongside the periodic
- * guard. [eventSpans] are the start and end of events shown on the day list.
- */
-internal fun widgetRefreshBoundaries(
-    slots: List<ClassSlotTime>,
-    now: LocalDateTime,
-    leadMinutes: Long = 5,
-    soonMinutes: Long = SOON_THRESHOLD_MINUTES,
-    limit: Int = 8,
-    eventSpans: List<Pair<LocalDateTime, LocalDateTime>> = emptyList(),
-    includeCapsuleWarning: Boolean = false,
-): List<LocalDateTime> {
-    if (limit <= 0) return emptyList()
+internal const val NEXT_COUNTDOWN_MINUTES = 600L
+internal const val DAY_MILLIS = 86_400_000L
+
+internal fun remainingMinutes(millis: Long): Long =
+    if (millis <= 0) 0 else (millis - 1) / 60_000L + 1
+
+internal fun UserPreferences.widgetClock(): WidgetClock {
+    val zone = resolveAppTimeZone(appTimeZoneId)
+    return WidgetClock(debugForcedDateTime?.atZone(zone) ?: ZonedDateTime.now(zone), debugForcedDateTime != null)
+}
+
+internal class WidgetClock(private val instant: ZonedDateTime, val simulated: Boolean = false) {
+    val now = instant.toLocalDateTime()
     val today = now.toLocalDate()
-    val midnight = today.plusDays(1).atStartOfDay()
-    if (slots.isEmpty() && eventSpans.isEmpty()) return listOf(midnight)
-    val boundaries = sortedSetOf<LocalDateTime>()
-    for ((startAt, endAt) in eventSpans) {
-        boundaries.add(startAt.minusMinutes(soonMinutes))
-        boundaries.add(startAt)
-        boundaries.add(endAt)
+    val nowMillis = instant.toInstant().toEpochMilli()
+    val zone = instant.zone
+
+    fun millis(time: LocalDateTime): Long = time.atZone(zone).toInstant().toEpochMilli()
+
+    fun nextRefresh(build: Boundaries.() -> Unit): Long? {
+        if (simulated) return null
+        return Boundaries().apply(build).next
     }
-    for (dayOffset in -1L..1L) {
-        val date = today.plusDays(dayOffset)
-        for (slot in slots) {
-            val start = slot.parseTime(slot.startTime) ?: continue
-            val end = slot.parseTime(slot.endTime) ?: continue
-            val startAt = date.atTime(start)
-            val endAt = if (end.isAfter(start)) date.atTime(end) else date.plusDays(1).atTime(end)
-            boundaries.add(startAt.minusMinutes(soonMinutes))
-            if (includeCapsuleWarning) boundaries.add(startAt.minusMinutes(CAPSULE_WARNING_MINUTES))
-            boundaries.add(startAt.minusMinutes(leadMinutes))
-            boundaries.add(startAt)
-            boundaries.add(endAt)
+
+    inner class Boundaries {
+        var next = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+            private set
+
+        fun consider(at: Long) {
+            if (at > nowMillis && at < next) next = at
+        }
+
+        fun span(start: LocalTime?, end: LocalTime?, soon: Boolean = true) {
+            if (start == null || end == null || start == end) return
+            val startMillis = millis(today.atTime(start))
+            if (soon) consider(startMillis - SOON_THRESHOLD_MINUTES * 60_000L)
+            consider(startMillis)
+            if (end > start) consider(millis(today.atTime(end)))
+        }
+
+        fun nextCourse(row: NextCourseRow) {
+            val start = row.startAt?.let(::millis) ?: return
+            val end = row.endAt?.let(::millis) ?: return
+            if (row.isFocus) consider(start - NEXT_COUNTDOWN_MINUTES * 60_000L)
+            consider(start - SOON_THRESHOLD_MINUTES * 60_000L)
+            consider(start)
+            consider(end)
+        }
+
+        fun capsule(state: CourseCapsuleState?) {
+            val row = state?.course ?: return
+            if (state.inProgress) {
+                row.endAt?.let { consider(millis(it)) }
+            } else {
+                val start = row.startAt?.let(::millis) ?: return
+                consider(start - CAPSULE_WARNING_MINUTES * 60_000L)
+                consider(start)
+            }
+        }
+
+        fun reminder(trigger: Long) {
+            val days = (trigger - nowMillis) / DAY_MILLIS
+            if (days > 0) consider(trigger - days * DAY_MILLIS + 1L)
+            consider(trigger + 1L)
         }
     }
-    // Reserve midnight's own slot so dense class boundaries cannot displace it.
-    val upcoming = boundaries.filter { it.isAfter(now) && it != midnight }.take(limit - 1)
-    return (upcoming + midnight).sorted()
 }
-
-/** Clock spans of the events on [today] and the day after, the dates a boundary can fall on. */
-internal fun widgetEventSpans(
-    events: List<ScheduleEvent>,
-    today: LocalDate,
-): List<Pair<LocalDateTime, LocalDateTime>> = (0L..1L).flatMap { offset ->
-    val date = today.plusDays(offset)
-    events.occurrencesOn(date).mapNotNull { event ->
-        val start = event.startLocalTime ?: return@mapNotNull null
-        val end = event.endLocalTime ?: return@mapNotNull null
-        date.atTime(start) to date.atTime(end)
-    }
-}
-
-private fun ClassSlotTime.parseTime(value: String): LocalTime? =
-    runCatching { LocalTime.parse(value) }.getOrNull()

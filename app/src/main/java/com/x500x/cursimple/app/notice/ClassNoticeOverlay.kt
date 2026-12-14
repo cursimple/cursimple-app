@@ -250,7 +250,7 @@ object ClassNoticeOverlay {
         view.findViewById<TextView>(R.id.overlay_body).apply {
             text = listOf(content.whenText, content.location)
                 .filter { it.isNotBlank() }
-                .joinToString(" · ")
+                .joinToString("  ")
             setTextColor(theme.onSurfaceVariant)
         }
         view.findViewById<TextView>(R.id.overlay_action).apply {

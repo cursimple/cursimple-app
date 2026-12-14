@@ -14,13 +14,41 @@ import javax.xml.parsers.DocumentBuilderFactory
 
 class WidgetProviderMetadataTest {
     @Test
-    fun `daily schedule provider spans a full home row by default`() {
+    fun `Huawei and Honor refresh actions reach standard providers even with vendor copies disabled`() {
+        val receivers = manifest().getElementsByTagName("receiver")
+        val providers = (0 until receivers.length).map { receivers.item(it) as Element }
+            .filter { receiver ->
+                val metadata = receiver.getElementsByTagName("meta-data")
+                (0 until metadata.length).any { (metadata.item(it) as Element).androidAttribute("name") == "android.appwidget.provider" }
+            }
+        assertTrue(providers.any { it.androidAttribute("name") == ".CourseCapsuleWidgetReceiver" })
+        providers.forEach { provider ->
+            val actions = provider.getElementsByTagName("action")
+            val names = (0 until actions.length).map { (actions.item(it) as Element).androidAttribute("name") }
+            assertTrue(provider.androidAttribute("name"), names.containsAll(listOf(HUAWEI_WIDGET_UPDATE, HONOR_WIDGET_UPDATE)))
+        }
+    }
+
+    @Test
+    fun `vendor updates ignore unrelated placements and render each requested instance once`() {
+        val installed = intArrayOf(28, 35)
+        fun targets(ids: IntArray? = null, single: Int = 0) = widgetUpdateTargets(installed, ids, single).toList()
+        assertEquals(listOf(28, 35), targets())
+        assertEquals(listOf(35), targets(single = 35))
+        assertEquals(listOf(28), targets(intArrayOf(99, 28, 28)))
+        assertEquals(emptyList<Int>(), targets(intArrayOf()))
+        assertEquals(emptyList<Int>(), targets(single = 99))
+        assertTrue(widgetUpdateTargets(intArrayOf(), intArrayOf(28), 0).isEmpty())
+    }
+
+    @Test
+    fun `daily schedule defaults to four columns and three rows`() {
         val provider = providerXml("schedule_widget_info.xml")
 
         assertEquals("4", provider.androidAttribute("targetCellWidth"))
-        assertEquals("2", provider.androidAttribute("targetCellHeight"))
-        assertEquals("180dp", provider.androidAttribute("minWidth"))
-        assertEquals("148dp", provider.androidAttribute("minHeight"))
+        assertEquals("3", provider.androidAttribute("targetCellHeight"))
+        assertEquals("250dp", provider.androidAttribute("minWidth"))
+        assertEquals("180dp", provider.androidAttribute("minHeight"))
         assertEquals("110dp", provider.androidAttribute("minResizeWidth"))
         assertEquals("120dp", provider.androidAttribute("minResizeHeight"))
     }
@@ -31,7 +59,7 @@ class WidgetProviderMetadataTest {
 
         assertEquals("4", provider.androidAttribute("targetCellWidth"))
         assertEquals("5", provider.androidAttribute("targetCellHeight"))
-        assertEquals("280dp", provider.androidAttribute("minHeight"))
+        assertEquals("320dp", provider.androidAttribute("minHeight"))
         assertEquals("230dp", provider.androidAttribute("minResizeWidth"))
         assertEquals("232dp", provider.androidAttribute("minResizeHeight"))
     }

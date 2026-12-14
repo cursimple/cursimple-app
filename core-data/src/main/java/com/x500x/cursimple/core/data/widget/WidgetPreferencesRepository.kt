@@ -36,6 +36,7 @@ data class WidgetThemePreferences(
     val backgroundOpacityPercent: Int = 100,
     val frostedGlassEnabled: Boolean = false,
     val widgetThemeMode: WidgetThemeMode = WidgetThemeMode.System,
+    val openTodayWidgetInDayView: Boolean = false,
 ) {
     companion object {
         const val DEFAULT_BACKGROUND_IMAGE_TRANSPARENCY_PERCENT = 0
@@ -118,6 +119,8 @@ interface WidgetPreferencesRepository {
     suspend fun clearWidgetBackgroundImage()
 
     suspend fun setWidgetOpenAppOnDoubleClickEnabled(enabled: Boolean)
+
+    suspend fun setOpenTodayWidgetInDayView(enabled: Boolean)
 
     suspend fun setWidgetShowEvents(enabled: Boolean)
 

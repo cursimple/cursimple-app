@@ -1,23 +1,15 @@
 package com.x500x.cursimple.core.reminder
 
 import com.x500x.cursimple.core.kernel.model.ClassSlotTime
-import com.x500x.cursimple.core.kernel.model.locationForWeek
 import com.x500x.cursimple.core.kernel.model.CourseItem
-import com.x500x.cursimple.core.kernel.model.HolidayCalendarSettings
-import com.x500x.cursimple.core.kernel.model.TermSchedule
 import com.x500x.cursimple.core.kernel.model.TermTimingProfile
-import com.x500x.cursimple.core.kernel.model.TemporaryScheduleOverride
 import com.x500x.cursimple.core.kernel.model.findSlot
 import com.x500x.cursimple.core.kernel.model.slotFor
 import com.x500x.cursimple.core.kernel.model.isCourseTemporarilyCancelled
 import com.x500x.cursimple.core.kernel.model.reminderSlotLabel
 import com.x500x.cursimple.core.kernel.model.coursesMovedToWithOrigin
 import com.x500x.cursimple.core.kernel.model.isCourseMovedAwayFrom
-import com.x500x.cursimple.core.kernel.model.resolveScheduleDay
-import com.x500x.cursimple.core.kernel.model.temporaryScheduleCourseSourceDate
 import com.x500x.cursimple.core.kernel.model.startLocalTimeOrNull
-import com.x500x.cursimple.core.kernel.model.targetDates
-import com.x500x.cursimple.core.kernel.model.termStartLocalDate
 import com.x500x.cursimple.core.kernel.time.BeijingTime
 import com.x500x.cursimple.core.reminder.model.ReminderLabelActionType
 import com.x500x.cursimple.core.reminder.model.ReminderLabelPresence
@@ -30,6 +22,7 @@ import com.x500x.cursimple.core.reminder.model.systemAlarmKey
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.util.IdentityHashMap
 
 internal data class DailyReminderObject(
     val slotLabel: String,
@@ -38,194 +31,77 @@ internal data class DailyReminderObject(
     val slot: ClassSlotTime,
 )
 
-internal data class LabelRuleDecision(
-    val remindLabels: Set<String>,
-    val skipLabels: Set<String>,
-)
-
 internal class LabelReminderRuleEvaluator {
-    fun expand(
-        rule: ReminderRule,
-        schedule: TermSchedule,
-        timingProfile: TermTimingProfile,
-        fromDate: LocalDate,
-        temporaryScheduleOverrides: List<TemporaryScheduleOverride>,
-        holidayCalendar: HolidayCalendarSettings = HolidayCalendarSettings.NONE,
-        dayPolicy: ReminderDayPolicy = ReminderDayPolicy(),
-    ): List<ReminderPlan> = expandAll(
-        rules = listOf(rule),
-        schedule = schedule,
-        timingProfile = timingProfile,
-        fromDate = fromDate,
-        temporaryScheduleOverrides = temporaryScheduleOverrides,
-        holidayCalendar = holidayCalendar,
-        dayPolicy = dayPolicy,
-    )
-
     fun expandAll(
         rules: List<ReminderRule>,
-        schedule: TermSchedule,
+        days: List<ReminderDay>,
         timingProfile: TermTimingProfile,
-        fromDate: LocalDate,
-        temporaryScheduleOverrides: List<TemporaryScheduleOverride>,
-        holidayCalendar: HolidayCalendarSettings = HolidayCalendarSettings.NONE,
-        dayPolicy: ReminderDayPolicy = ReminderDayPolicy(),
     ): List<ReminderPlan> {
+        if (rules.isEmpty()) return emptyList()
         val zone = BeijingTime.zone
-        return candidateDates(
-            schedule = schedule,
-            timingProfile = timingProfile,
-            fromDate = fromDate,
-            temporaryScheduleOverrides = temporaryScheduleOverrides,
-            holidayCalendar = holidayCalendar,
-            dayPolicy = dayPolicy,
-        )
-            .flatMap { date ->
-                val dailyObjects = dailyReminderObjects(
-                    schedule = schedule,
-                    timingProfile = timingProfile,
-                    targetDate = date,
-                    temporaryScheduleOverrides = temporaryScheduleOverrides,
-                    holidayCalendar = holidayCalendar,
-                    dayPolicy = dayPolicy,
-                )
-                val decision = evaluate(rules, dailyObjects)
-                rules
-                    .filter { it.enabled && it.matches(dailyObjects) }
-                    .flatMap { rule ->
-                        val targetLabels = rule.labelActions
-                            .filter { it.action == ReminderLabelActionType.Remind }
-                            .mapTo(mutableSetOf()) { it.slotLabel.trim() }
-                            .filter { it.isNotBlank() && it !in decision.skipLabels }
-                        dailyObjects
-                            .filter { it.slotLabel in targetLabels }
-                            .mapNotNull { daily -> buildPlan(daily, rule, zone) }
-                    }
+        val slots = IdentityHashMap<CourseItem, Pair<String, ClassSlotTime>>()
+        val plans = mutableListOf<ReminderPlan>()
+        for (day in days) {
+            val daily = dailyReminderObjects(day, timingProfile, slots)
+            if (daily.isEmpty()) continue
+            val labels = daily.mapTo(hashSetOf()) { it.slotLabel }
+            val matched = rules.filter { rule ->
+                rule.labelConditions.all { condition ->
+                    (condition.slotLabel in labels) == (condition.presence == ReminderLabelPresence.Exists)
+                }
             }
-            .distinctBy { it.systemAlarmKey() }
-            .sortedBy { it.triggerAtMillis }
+            val skip = hashSetOf<String>()
+            for (rule in matched) {
+                for (action in rule.labelActions) {
+                    if (action.action == ReminderLabelActionType.Skip) skip.add(action.slotLabel.trim())
+                }
+            }
+            for (rule in matched) {
+                val targets = hashSetOf<String>()
+                for (action in rule.labelActions) {
+                    if (action.action == ReminderLabelActionType.Remind) targets.add(action.slotLabel.trim())
+                }
+                for (item in daily) {
+                    if (item.slotLabel in targets && item.slotLabel !in skip) {
+                        buildPlan(item, rule, zone)?.let(plans::add)
+                    }
+                }
+            }
+        }
+        return plans.distinctBy { it.systemAlarmKey() }
     }
 
-    fun dailyReminderObjects(
-        schedule: TermSchedule,
+    private fun dailyReminderObjects(
+        day: ReminderDay,
         timingProfile: TermTimingProfile,
-        targetDate: LocalDate,
-        temporaryScheduleOverrides: List<TemporaryScheduleOverride>,
-        holidayCalendar: HolidayCalendarSettings = HolidayCalendarSettings.NONE,
-        dayPolicy: ReminderDayPolicy = ReminderDayPolicy(),
+        slots: IdentityHashMap<CourseItem, Pair<String, ClassSlotTime>>,
     ): List<DailyReminderObject> {
-        val termStart = timingProfile.termStartLocalDate() ?: return emptyList()
-        val day = resolveScheduleDay(targetDate, temporaryScheduleOverrides, holidayCalendar)
-        val allCourses = schedule.dailySchedules.flatMap { it.courses }
-        val movedIn = coursesMovedToWithOrigin(
-            date = targetDate,
-            overrides = temporaryScheduleOverrides,
-            courseById = { id -> allCourses.firstOrNull { it.id == id } },
-            isOriginallyActive = { course, from -> course.isActiveInTermWeek(resolveTermWeek(termStart, from)) },
-        ).map { (course, origin) -> course.copy(location = course.locationForWeek(resolveTermWeek(termStart, origin))) }
-        // Explicit make-up days may override holidays; moved courses still respect holiday and mute policy.
-        if (dayPolicy.suppresses(targetDate, day)) {
-            return emptyList()
+        val result = mutableListOf<DailyReminderObject>()
+        fun addCourse(course: CourseItem, week: Int) {
+            if (isCourseTemporarilyCancelled(day.date, course, day.overrides)) return
+            val (label, slot) = slots.getOrPut(course) {
+                val label = course.reminderSlotLabel(timingProfile)?.trim()?.takeIf { it.isNotBlank() } ?: return
+                label to (reminderSlot(course, timingProfile, label) ?: return)
+            }
+            result.add(DailyReminderObject(label, course.atWeekLocation(week), day.date, slot))
         }
-        return allCourses
-            .asSequence()
-            .filterNot { isCourseMovedAwayFrom(targetDate, it, temporaryScheduleOverrides) }
-            // Mixed-day partial swaps require per-course source-date resolution.
-            .mapNotNull { course ->
-                temporaryScheduleCourseSourceDate(
-                    date = targetDate,
-                    course = course,
-                    sourceDate = day.sourceDate,
-                    overrides = temporaryScheduleOverrides,
-                )?.let { course to it }
-            }
-            .filter { (course, courseSource) -> course.isActiveInTermWeek(resolveTermWeek(termStart, courseSource)) }
-            .map { (course, source) -> course.copy(location = course.locationForWeek(resolveTermWeek(termStart, source))) }
-            .plus(movedIn)
-            .filterNot { isCourseTemporarilyCancelled(targetDate, it, temporaryScheduleOverrides) }
-            .mapNotNull { course -> course.toDailyObject(timingProfile, targetDate) }
-            .sortedWith(compareBy<DailyReminderObject> { it.slot.startTime }.thenBy { it.course.title })
-            .toList()
-    }
-
-    private fun CourseItem.toDailyObject(
-        timingProfile: TermTimingProfile,
-        date: LocalDate,
-    ): DailyReminderObject? {
-        val label = reminderSlotLabel(timingProfile)?.trim()?.takeIf { it.isNotBlank() } ?: return null
-        val slot = reminderSlot(this, timingProfile, label) ?: return null
-        return DailyReminderObject(slotLabel = label, course = this, date = date, slot = slot)
-    }
-
-    fun evaluate(
-        rules: List<ReminderRule>,
-        dailyObjects: List<DailyReminderObject>,
-    ): LabelRuleDecision {
-        val presentLabels = dailyObjects.mapTo(mutableSetOf()) { it.slotLabel }
-        val remind = mutableSetOf<String>()
-        val skip = mutableSetOf<String>()
-        rules.filter { it.enabled }.forEach { rule ->
-            val matched = rule.labelConditions.all { condition ->
-                val exists = condition.slotLabel in presentLabels
-                when (condition.presence) {
-                    ReminderLabelPresence.Exists -> exists
-                    ReminderLabelPresence.Absent -> !exists
-                }
-            }
-            if (matched) {
-                rule.labelActions.forEach { action ->
-                    val label = action.slotLabel.trim()
-                    if (label.isBlank()) return@forEach
-                    when (action.action) {
-                        ReminderLabelActionType.Remind -> remind += label
-                        ReminderLabelActionType.Skip -> skip += label
-                    }
-                }
+        for (course in day.courses) {
+            val week = day.regularWeek(course) ?: continue
+            if (!isCourseMovedAwayFrom(day.date, course, day.overrides)) addCourse(course, week)
+        }
+        if (day.hasMoves) {
+            val movedIn = coursesMovedToWithOrigin(
+                date = day.date,
+                overrides = day.overrides,
+                courseById = { id -> day.courses.firstOrNull { it.id == id } },
+                isOriginallyActive = { course, from -> course.isActiveOnSourceDate(day.termStart, from) },
+            )
+            for ((course, origin) in movedIn) {
+                addCourse(course, resolveTermWeek(day.termStart, origin))
             }
         }
-        return LabelRuleDecision(remindLabels = remind, skipLabels = skip)
-    }
-
-    private fun ReminderRule.matches(dailyObjects: List<DailyReminderObject>): Boolean {
-        val presentLabels = dailyObjects.mapTo(mutableSetOf()) { it.slotLabel }
-        return labelConditions.all { condition ->
-            val exists = condition.slotLabel in presentLabels
-            when (condition.presence) {
-                ReminderLabelPresence.Exists -> exists
-                ReminderLabelPresence.Absent -> !exists
-            }
-        }
-    }
-
-    private fun candidateDates(
-        schedule: TermSchedule,
-        timingProfile: TermTimingProfile,
-        fromDate: LocalDate,
-        temporaryScheduleOverrides: List<TemporaryScheduleOverride>,
-        holidayCalendar: HolidayCalendarSettings,
-        dayPolicy: ReminderDayPolicy,
-    ): List<LocalDate> {
-        val termStart = timingProfile.termStartLocalDate()
-        // Without a term date, only explicitly dated overrides can produce occurrences.
-        val regularDates = if (termStart == null) {
-            emptyList()
-        } else {
-            schedule.dailySchedules
-                .flatMap { it.courses }
-                .flatMap { course ->
-                    course.termWeekNumbers().map { week ->
-                        termWeekDate(termStart, week, course.time.dayOfWeek)
-                    }
-                }
-        }
-        val overrideTargetDates = temporaryScheduleOverrides.flatMap { it.targetDates() }
-        return (regularDates + overrideTargetDates)
-            .distinct()
-            .filterNot { it.isBefore(fromDate) }
-            .filterNot { date ->
-                dayPolicy.suppresses(date, resolveScheduleDay(date, temporaryScheduleOverrides, holidayCalendar))
-            }
-            .sorted()
+        result.sortWith(compareBy<DailyReminderObject> { it.slot.startTime }.thenBy { it.course.title })
+        return result
     }
 
     private fun buildPlan(

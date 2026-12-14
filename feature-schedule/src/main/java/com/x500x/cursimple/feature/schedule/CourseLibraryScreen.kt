@@ -2,19 +2,19 @@ package com.x500x.cursimple.feature.schedule
 
 import androidx.activity.compose.BackHandler
 import com.x500x.cursimple.feature.plugin.ui.AppMotion
+import com.x500x.cursimple.feature.plugin.ui.AppMotion.sharedAxisX
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -36,10 +36,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.StickyNote2
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.foundation.shape.CircleShape
+import com.x500x.cursimple.core.data.note.COURSE_NOTE_MAX_LENGTH
+import com.x500x.cursimple.core.data.note.CourseNote
+import com.x500x.cursimple.core.data.note.CourseNoteIndex
+import com.x500x.cursimple.core.data.note.CourseNoteInput
+import com.x500x.cursimple.core.data.note.courseNoteLength
+import com.x500x.cursimple.core.data.note.validateCourseNote
+import com.x500x.cursimple.feature.plugin.ui.AppOutlinedTextField
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -74,6 +84,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
@@ -120,6 +131,7 @@ internal fun libraryTabMovesForward(initial: LibraryTab, target: LibraryTab): Bo
     target == LibraryTab.Events && initial == LibraryTab.Courses
 
 /** Searchable term-wide course list with reversible manual overrides for plugin courses. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun CourseLibraryScreen(
     entries: List<CourseLibraryEntry>,
@@ -149,6 +161,8 @@ internal fun CourseLibraryScreen(
     eventCustomOrder: Boolean,
     eventOrderSaving: Boolean,
     libraryTermId: String,
+    courseNotes: CourseNoteIndex = CourseNoteIndex(),
+    onSaveCourseNote: (CourseItem, String, LocalDate?) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -197,6 +211,7 @@ internal fun CourseLibraryScreen(
         sourceMatchedEvents.filter { matchesEventQuery(it, query) }
     }
     var sortMode by rememberSaveable { mutableStateOf(CourseSortMode.ByWeekday) }
+    var filters by rememberSaveable(libraryTermId) { mutableStateOf(CourseLibraryFilters()) }
     var editing by remember { mutableStateOf<CourseItem?>(null) }
     var adding by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<CourseLibraryEntry?>(null) }
@@ -209,10 +224,35 @@ internal fun CourseLibraryScreen(
     var pendingBinRestore by remember { mutableStateOf<Pair<String, CourseItem>?>(null) }
     var pendingClearBin by remember { mutableStateOf(false) }
     var binDetail by remember { mutableStateOf<Pair<String, CourseItem>?>(null) }
+    var onlyNoted by rememberSaveable(libraryTermId) { mutableStateOf(false) }
+    var editingNoteTarget by remember { mutableStateOf<Pair<CourseItem, CourseNote>?>(null) }
 
     val allCourses = remember(entries) { entries.map { it.course } }
-    val matched = remember(entries, query, sortMode) {
-        sortCourseLibrary(entries.filter { matchesCourseQuery(it.course, query) }, sortMode)
+    val notedEntryCount = remember(entries, courseNotes) {
+        entries.count { courseNotes.hasNote(it.course.id) }
+    }
+    LaunchedEffect(notedEntryCount) {
+        if (notedEntryCount == 0 && onlyNoted) onlyNoted = false
+    }
+    val searchResults = remember(entries, query, onlyNoted, courseNotes) {
+        val needle = query.trim().lowercase(java.util.Locale.ROOT)
+        entries.filter { entry ->
+            if (onlyNoted && !courseNotes.hasNote(entry.course.id)) return@filter false
+            if (needle.isEmpty()) return@filter true
+            matchesCourseQuery(entry.course, query) ||
+                courseNotes.textOf(entry.course.id).lowercase(java.util.Locale.ROOT).contains(needle) ||
+                courseNotes.sessionNotesOf(entry.course.id).any {
+                    it.text.lowercase(java.util.Locale.ROOT).contains(needle) ||
+                        it.sessionDate.orEmpty().contains(needle)
+                }
+        }
+    }
+    val matched = remember(searchResults, filters, sortMode) {
+        val filtered = if (filters.active) searchResults.filter(filters::matches) else searchResults
+        sortCourseLibrary(filtered, sortMode)
+    }
+    val courseListState = rememberSaveable(libraryTermId, query, filters, onlyNoted, sortMode, saver = LazyListState.Saver) {
+        LazyListState()
     }
     val matchingIds = remember(tab, matched, matchedEvents) {
         if (tab == LibraryTab.Courses) matched.mapTo(hashSetOf()) { it.course.id }
@@ -375,6 +415,22 @@ internal fun CourseLibraryScreen(
         )
     }
 
+    editingNoteTarget?.let { (noteCourse, note) ->
+        val parsedDate = remember(note.sessionDate) {
+            note.sessionDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+        }
+        CourseLibraryNoteEditDialog(
+            course = noteCourse,
+            sessionDate = parsedDate,
+            initialText = note.text,
+            onDismiss = { editingNoteTarget = null },
+            onSave = { updatedText ->
+                onSaveCourseNote(noteCourse, updatedText, parsedDate)
+                editingNoteTarget = null
+            },
+        )
+    }
+
     binDetail?.let { (_, course) ->
         AppAlertDialog(
             onDismissRequest = { binDetail = null },
@@ -522,12 +578,12 @@ internal fun CourseLibraryScreen(
         )
     }
     val tabSwitch = @Composable { switchModifier: Modifier ->
-        Row(
+        FlowRow(
             modifier = switchModifier,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             LibraryTab.entries.forEach { entry ->
-                // Same pill as the sort filters below, so the two chip rows read as one system.
                 AppFilterChip(
                     selected = tab == entry,
                     onClick = {
@@ -536,14 +592,13 @@ internal fun CourseLibraryScreen(
                         tab = entry
                     },
                     label = {
-                        Text(
-                            stringResource(
-                                if (entry == LibraryTab.Courses) R.string.schedule_library_tab_courses
-                                else R.string.schedule_library_tab_events,
-                                if (entry == LibraryTab.Courses) entries.size else events.size,
-                            ),
-                            maxLines = 1,
-                        )
+                        val label = when {
+                            entry == LibraryTab.Events -> stringResource(R.string.schedule_library_tab_events, events.size)
+                            filters.active || onlyNoted ->
+                                stringResource(R.string.schedule_library_filtered_count, matched.size, entries.size)
+                            else -> stringResource(R.string.schedule_library_tab_courses, entries.size)
+                        }
+                        Text(label, maxLines = 1)
                     },
                 )
             }
@@ -557,7 +612,10 @@ internal fun CourseLibraryScreen(
     ) {
         Column(Modifier.fillMaxSize()) {
             val binCount = deletedCourses.size + hiddenCourses.size
-            val binButton = @Composable {
+            val libraryActions = @Composable {
+                if (tab == LibraryTab.Courses) {
+                    CourseLibrarySortMenu(sortMode) { sortMode = it }
+                }
                 if (binCount > 0) {
                     AppCircleIconButton(onClick = { showBin = true }) {
                         Icon(
@@ -578,7 +636,7 @@ internal fun CourseLibraryScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         searchField(Modifier.weight(1f))
-                        binButton()
+                        libraryActions()
                     }
                     tabSwitch(Modifier.fillMaxWidth())
                 }
@@ -588,26 +646,28 @@ internal fun CourseLibraryScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         tabSwitch(Modifier.weight(1f))
-                        binButton()
+                        libraryActions()
                     }
                     searchField(Modifier)
                 }
             }
 
+            val motionEnabled = AppMotion.isMotionEnabled(LocalContext.current)
+            val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
             AnimatedContent(
                 targetState = tab,
                 transitionSpec = {
-                    AppMotion.sharedAxisX(libraryTabMovesForward(initialState, targetState))
+                    sharedAxisX(libraryTabMovesForward(initialState, targetState), motionEnabled, rtl)
                 },
                 label = "library_tab_transition",
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds(),
             ) { currentTab ->
-                Column(Modifier.fillMaxSize()) {
+                Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                     if (currentTab == LibraryTab.Events && showEventSourceFilters) {
                         EventSourceFilters(
                             selectedSources = selectedEventSources,
@@ -661,9 +721,26 @@ internal fun CourseLibraryScreen(
                                 selectedIds = if (tab == currentTab) selectedIds else emptySet(),
                                 onSelect = { ids -> if (tab == currentTab) selection = selectedIds + ids },
                                 onToggleSelection = { ids -> if (tab == currentTab) toggleSelection(ids) },
-                                searching = query.isNotBlank(),
+                                listState = courseListState,
+                                showSearchSummary = query.isNotBlank() && !filters.active && !onlyNoted,
                                 sortMode = sortMode,
-                                onSortModeChange = { sortMode = it },
+                                compactHeader = compactHeader,
+                                controls = {
+                                    CourseLibraryFilterBar(
+                                        entries = entries,
+                                        candidates = searchResults,
+                                        columnDayOfWeeks = columnDayOfWeeks,
+                                        filters = filters,
+                                        onChange = { filters = it },
+                                        notedEntryCount = notedEntryCount,
+                                        onlyNoted = onlyNoted,
+                                        onToggleOnlyNoted = { onlyNoted = !onlyNoted },
+                                        onReset = {
+                                            filters = CourseLibraryFilters()
+                                            onlyNoted = false
+                                        },
+                                    )
+                                },
                                 columnDayOfWeeks = columnDayOfWeeks,
                                 hiddenCourses = hiddenCourses,
                                 showHidden = showHidden,
@@ -675,6 +752,9 @@ internal fun CourseLibraryScreen(
                                 onRestore = { pendingRestore = it },
                                 onMove = { moving = it },
                                 onSetReminder = onSetReminder,
+                                courseNotes = courseNotes,
+                                showNotedEmpty = onlyNoted && query.isBlank() && !filters.active,
+                                onEditNote = { courseItem, note -> editingNoteTarget = courseItem to note },
                             )
                         }
                     }
@@ -830,7 +910,6 @@ internal fun LibrarySelectionMark(isSelected: Boolean) {
 /** Leaves room under the last card for the floating add button. */
 private val LibraryListPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp)
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CourseLibraryList(
     entries: List<CourseLibraryEntry>,
@@ -838,9 +917,11 @@ private fun CourseLibraryList(
     selectedIds: Set<String>,
     onSelect: (Set<String>) -> Unit,
     onToggleSelection: (Set<String>) -> Unit,
-    searching: Boolean,
+    listState: LazyListState,
+    showSearchSummary: Boolean,
     sortMode: CourseSortMode,
-    onSortModeChange: (CourseSortMode) -> Unit,
+    compactHeader: Boolean,
+    controls: @Composable () -> Unit,
     columnDayOfWeeks: List<Int>,
     hiddenCourses: List<CourseItem>,
     showHidden: Boolean,
@@ -852,38 +933,32 @@ private fun CourseLibraryList(
     onRestore: (CourseLibraryEntry) -> Unit,
     onMove: (CourseItem) -> Unit,
     onSetReminder: (CourseItem) -> Unit,
+    courseNotes: CourseNoteIndex = CourseNoteIndex(),
+    showNotedEmpty: Boolean = false,
+    onEditNote: (CourseItem, CourseNote) -> Unit = { _, _ -> },
 ) {
-    // Weekday sorting adds day headers; every mode folds same-name courses into one card.
     val grouped = remember(matched, sortMode, columnDayOfWeeks) {
-        if (sortMode == CourseSortMode.ByWeekday) {
-            groupCourseLibraryByWeekday(matched, columnDayOfWeeks)
-                .map { (day, dayEntries) -> day to groupCourseLibrary(dayEntries, keyPrefix = "d$day|") }
-        } else {
-            emptyList()
+        when (sortMode) {
+            CourseSortMode.ByWeekday -> groupCourseLibraryByWeekday(matched, columnDayOfWeeks)
+                .map { (day, entries) -> weekdayNameRes(day) to groupCourseLibrary(entries, "d$day|") }
+            CourseSortMode.BySource -> matched.groupBy { it.sourceKind }.map { (kind, entries) ->
+                kind.libraryLabelRes() to groupCourseLibrary(entries, "s${kind.name}|")
+            }
+            CourseSortMode.ByTitle -> listOf(null to groupCourseLibrary(matched))
         }
-    }
-    val flat = remember(matched, sortMode) {
-        if (sortMode == CourseSortMode.ByWeekday) emptyList() else groupCourseLibrary(matched)
     }
     val hasPluginCourses = remember(matched) { matched.any { it.source == CourseSource.Plugin } }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
+        state = listState,
         contentPadding = LibraryListPadding,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        item(key = "controls") {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                CourseSortMode.entries.forEach { mode ->
-                    AppFilterChip(
-                        selected = mode == sortMode,
-                        onClick = { onSortModeChange(mode) },
-                        label = { Text(stringResource(courseSortModeLabel(mode)), maxLines = 1) },
-                    )
-                }
+        if (compactHeader) {
+            item(key = "controls") { controls() }
+        } else {
+            stickyHeader(key = "controls") {
+                Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) { controls() }
             }
         }
         if (selectedIds.isEmpty() && showHidden && hiddenCourses.isNotEmpty()) {
@@ -905,11 +980,16 @@ private fun CourseLibraryList(
             }
             matched.isEmpty() -> item(key = "empty") {
                 Box(Modifier.fillParentMaxWidth().fillParentMaxHeight(0.7f), contentAlignment = Alignment.Center) {
-                    CourseLibraryHint(stringResource(R.string.schedule_library_no_match))
+                    CourseLibraryHint(
+                        stringResource(
+                            if (showNotedEmpty) R.string.schedule_library_noted_empty
+                            else R.string.schedule_library_no_match,
+                        ),
+                    )
                 }
             }
             else -> {
-                if (searching) {
+                if (showSearchSummary) {
                     item(key = "summary") {
                         Text(
                             text = pluralStringResource(R.plurals.schedule_library_summary, matched.size, matched.size),
@@ -922,15 +1002,9 @@ private fun CourseLibraryList(
                 if (hasPluginCourses) {
                     item(key = "plugin-hint") { PluginEditableHint() }
                 }
-                if (grouped.isEmpty()) {
-                    items(flat, key = { it.key }) { group ->
-                        Box(appItemMotion()) {
-                            CourseLibraryRow(group, selectedIds, onSelect, onToggleSelection, onEdit, onDelete, onRestore, onMove, onSetReminder)
-                        }
-                    }
-                } else {
-                    grouped.forEach { (dayOfWeek, dayGroups) ->
-                        item(key = "header-$dayOfWeek") {
+                grouped.forEach { (header, groups) ->
+                    if (header != null) {
+                        item(key = "header-$header") {
                             Row(
                                 // Headers glide and fade with their cards, so every sort mode moves the list the same way.
                                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp, start = 4.dp).then(appItemMotion()),
@@ -938,7 +1012,7 @@ private fun CourseLibraryList(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = stringResource(weekdayNameRes(dayOfWeek)),
+                                    text = stringResource(header),
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontSize = 12.5.sp,
                                         letterSpacing = 0.5.sp,
@@ -947,16 +1021,16 @@ private fun CourseLibraryList(
                                     color = MaterialTheme.colorScheme.primary,
                                 )
                                 Text(
-                                    text = pluralStringResource(R.plurals.schedule_library_group_count, dayGroups.size, dayGroups.size),
+                                    text = pluralStringResource(R.plurals.schedule_library_group_count, groups.size, groups.size),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
-                        items(dayGroups, key = { it.key }) { group ->
-                            Box(appItemMotion()) {
-                                CourseLibraryRow(group, selectedIds, onSelect, onToggleSelection, onEdit, onDelete, onRestore, onMove, onSetReminder)
-                            }
+                    }
+                    items(groups, key = { it.key }) { group ->
+                        Box(appItemMotion()) {
+                            CourseLibraryRow(group, selectedIds, onSelect, onToggleSelection, onEdit, onDelete, onRestore, onMove, onSetReminder, courseNotes, onEditNote)
                         }
                     }
                 }
@@ -1001,13 +1075,41 @@ private fun CourseLibraryRow(
     onRestore: (CourseLibraryEntry) -> Unit,
     onMove: (CourseItem) -> Unit,
     onSetReminder: (CourseItem) -> Unit,
+    courseNotes: CourseNoteIndex = CourseNoteIndex(),
+    onEditNote: (CourseItem, CourseNote) -> Unit = { _, _ -> },
 ) {
     val entry = group.main
     val course = entry.course
+    val groupNotes = remember(group, courseNotes) {
+        group.entries.flatMap { e ->
+            val sessionNotes = courseNotes.sessionNotesOf(e.course.id)
+                .filter { it.text.isNotBlank() }
+                .map { e.course to it }
+            val courseWide = courseNotes.byCourseId[e.course.id]
+                ?.takeIf { it.text.isNotBlank() }
+                ?.let { listOf(e.course to it) }
+                .orEmpty()
+            sessionNotes + courseWide
+        }.sortedWith(
+            compareBy<Pair<CourseItem, CourseNote>>(
+                { it.second.sessionDate == null },
+                { it.second.sessionDate.orEmpty() },
+                { it.second.updatedAt },
+            ),
+        )
+    }
     val shared = group.entries.size > 1
     var expanded by rememberSaveable(group.key) { mutableStateOf(false) }
     val press = remember { MutableInteractionSource() }
     val haptics = rememberAppHaptics()
+    val motionEnabled = AppMotion.isMotionEnabled(LocalContext.current)
+    val variantRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = if (motionEnabled) {
+            tween(AppMotion.SWITCH_MILLIS, easing = AppMotion.EmphasizedDecelerate)
+        } else snap(),
+        label = "course_library_variant_rotation",
+    )
     val ids = remember(group) { group.entries.mapTo(hashSetOf()) { it.course.id } }
     val selecting = selectedIds.isNotEmpty()
     val isSelected = selectedIds.containsAll(ids)
@@ -1063,20 +1165,13 @@ private fun CourseLibraryRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(end = 2.dp),
                     )
-                    CourseLibraryTag(
-                        stringResource(
-                            if (entry.source == CourseSource.Manual && !entry.overridesPlugin) {
-                                R.string.schedule_library_source_manual
-                            } else {
-                                R.string.schedule_library_source_plugin
-                            },
-                        ),
-                    )
-                    if (group.entries.any { it.overridesPlugin }) {
+                    val sources = remember(group) { group.entries.mapTo(linkedSetOf()) { it.sourceKind } }
+                    sources.forEach { kind ->
+                        val editedByUser = kind == CourseDetailSourceKind.ManualEdited
                         CourseLibraryTag(
-                            stringResource(R.string.schedule_library_source_manual_edited),
-                            container = MaterialTheme.colorScheme.secondaryContainer,
-                            content = MaterialTheme.colorScheme.onSecondaryContainer,
+                            stringResource(kind.libraryLabelRes()),
+                            container = if (editedByUser) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                            content = if (editedByUser) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     if (course.category == CourseCategory.Exam) {
@@ -1084,6 +1179,17 @@ private fun CourseLibraryRow(
                             stringResource(R.string.schedule_category_exam),
                             container = MaterialTheme.colorScheme.errorContainer,
                             content = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    }
+                    if (groupNotes.isNotEmpty()) {
+                        CourseLibraryTag(
+                            if (groupNotes.size == 1) {
+                                stringResource(R.string.schedule_library_note_badge)
+                            } else {
+                                stringResource(R.string.schedule_library_note_badge_count, groupNotes.size)
+                            },
+                            container = MaterialTheme.colorScheme.tertiaryContainer,
+                            content = MaterialTheme.colorScheme.onTertiaryContainer,
                         )
                     }
                     if (group.hasVariants) {
@@ -1116,15 +1222,27 @@ private fun CourseLibraryRow(
                 course.location.takeIf { it.isNotBlank() }?.let { CourseLibraryFact(Icons.Rounded.Place, it) }
                 course.teacher.takeIf { it.isNotBlank() }?.let { CourseLibraryFact(Icons.Rounded.Person, it) }
             }
+            if (groupNotes.isNotEmpty()) {
+                CourseLibraryNotesBlock(
+                    notes = groupNotes,
+                    onEditNote = onEditNote,
+                    modifier = Modifier.padding(end = 8.dp),
+                )
+            }
             if (group.hasVariants) {
                 AppOutlinedButton(
-                    onClick = { expanded = !expanded },
+                    onClick = {
+                        haptics.click()
+                        expanded = !expanded
+                    },
                     modifier = Modifier.heightIn(min = 48.dp).testTag("course-library-variants-toggle"),
                 ) {
                     Icon(
-                        if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        Icons.Rounded.ExpandMore,
                         contentDescription = null,
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier
+                            .size(16.dp)
+                            .graphicsLayer { rotationZ = variantRotation },
                     )
                     Spacer(Modifier.width(4.dp))
                     Text(stringResource(
@@ -1134,8 +1252,8 @@ private fun CourseLibraryRow(
             }
             AnimatedVisibility(
                 visible = expanded && group.hasVariants,
-                enter = expandVertically(tween(250)) + fadeIn(tween(250)),
-                exit = shrinkVertically(tween(200)) + fadeOut(tween(200)),
+                enter = if (motionEnabled) AppMotion.revealEnter else androidx.compose.animation.EnterTransition.None,
+                exit = if (motionEnabled) AppMotion.revealExit else androidx.compose.animation.ExitTransition.None,
             ) {
                 Column(
                     modifier = Modifier.padding(end = 8.dp).testTag("course-library-variants"),
@@ -1334,8 +1452,8 @@ private fun VariantFact(icon: ImageVector, text: String, changed: Boolean) {
 
 @Composable
 private fun courseTimeText(time: CourseTimeSlot): String =
-    stringResource(weekdayNameRes(time.dayOfWeek)) + " · " +
-        stringResource(R.string.schedule_node_range, time.startNode, time.endNode)
+    stringResource(weekdayNameRes(time.dayOfWeek)) + " " +
+        schedulePeriodText(time.startNode, time.endNode)
 
 @Composable
 private fun CourseLibraryFact(icon: ImageVector, text: String) {
@@ -1465,23 +1583,13 @@ private fun CourseLibraryHint(text: String) {
 @Composable
 private fun courseLibrarySubtitle(course: CourseItem): String {
     val weekday = stringResource(weekdayNameRes(course.time.dayOfWeek))
-    val nodes = stringResource(
-        R.string.schedule_node_range,
-        course.time.startNode,
-        course.time.endNode,
-    )
+    val nodes = schedulePeriodText(course.time.startNode, course.time.endNode)
     val parts = buildList {
-        add("$weekday · $nodes")
+        add("$weekday $nodes")
         course.location.takeIf { it.isNotBlank() }?.let(::add)
         course.teacher.takeIf { it.isNotBlank() }?.let(::add)
     }
-    return parts.joinToString(" · ")
-}
-
-private fun courseSortModeLabel(mode: CourseSortMode): Int = when (mode) {
-    CourseSortMode.ByWeekday -> R.string.schedule_library_sort_weekday
-    CourseSortMode.ByTitle -> R.string.schedule_library_sort_title
-    CourseSortMode.BySource -> R.string.schedule_library_sort_source
+    return parts.joinToString("  ")
 }
 
 /** One deleted course in the recycle bin: readable summary, tap for details, restore on the side. */
@@ -1529,7 +1637,7 @@ private fun binWeekdayText(course: CourseItem): String =
 
 @Composable
 private fun binPeriodText(course: CourseItem): String =
-    stringResource(R.string.schedule_library_bin_detail_period, course.time.startNode, course.time.endNode)
+    schedulePeriodText(course.time.startNode, course.time.endNode)
 
 /** Typed clock times when the course has them; the period row already covers the timetable slot. */
 @Composable
@@ -1547,4 +1655,154 @@ private fun binWeeksText(course: CourseItem): String {
     } else {
         LocalContext.current.weeksDetailText(describeWeeksDetail(weeks))
     }
+}
+
+@Composable
+private fun CourseLibraryNotesBlock(
+    notes: List<Pair<CourseItem, CourseNote>>,
+    onEditNote: (CourseItem, CourseNote) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val haptics = rememberAppHaptics()
+    Column(
+        modifier = modifier.fillMaxWidth().testTag("course-library-notes"),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        notes.forEach { (noteCourse, note) ->
+            val press = remember { MutableInteractionSource() }
+            val parsedDate = remember(note.sessionDate) {
+                note.sessionDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            }
+            val scopeLabel = if (parsedDate != null) {
+                stringResource(R.string.schedule_library_note_date, parsedDate.monthValue, parsedDate.dayOfMonth)
+            } else {
+                stringResource(R.string.schedule_note_scope_course)
+            }
+            Surface(
+                onClick = {
+                    haptics.click()
+                    onEditNote(noteCourse, note)
+                },
+                interactionSource = press,
+                shape = RoundedCornerShape(14.dp),
+                color = scheme.tertiaryContainer.copy(alpha = 0.55f),
+                border = BorderStroke(1.dp, scheme.tertiary.copy(alpha = 0.28f)),
+                modifier = Modifier.fillMaxWidth().pressFeedback(press, 0.98f),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.StickyNote2,
+                        contentDescription = null,
+                        tint = scheme.tertiary,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = scheme.surface.copy(alpha = 0.78f),
+                    ) {
+                        Text(
+                            text = scopeLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = scheme.onTertiaryContainer,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                        )
+                    }
+                    Text(
+                        text = note.text,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onTertiaryContainer,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.Edit,
+                        contentDescription = stringResource(R.string.schedule_action_edit),
+                        tint = scheme.onTertiaryContainer.copy(alpha = 0.72f),
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CourseLibraryNoteEditDialog(
+    course: CourseItem,
+    sessionDate: LocalDate?,
+    initialText: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    var draft by remember(course.id, sessionDate, initialText) { mutableStateOf(initialText) }
+    val draftLength = courseNoteLength(draft)
+    val tooLong = draftLength > COURSE_NOTE_MAX_LENGTH
+    val haptics = rememberAppHaptics()
+    val scopeTitle = if (sessionDate != null) {
+        stringResource(R.string.schedule_note_scope_session_date, sessionDate.monthValue, sessionDate.dayOfMonth)
+    } else {
+        stringResource(R.string.schedule_note_scope_course)
+    }
+    AppAlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.AutoMirrored.Rounded.StickyNote2, contentDescription = null, modifier = Modifier.size(22.dp)) },
+        title = { Text(stringResource(R.string.schedule_library_note_edit_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "${course.title} $scopeTitle",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                AppOutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp),
+                    placeholder = { Text(stringResource(R.string.schedule_note_hint)) },
+                    isError = tooLong,
+                    supportingText = {
+                        Text(
+                            if (tooLong) {
+                                stringResource(R.string.schedule_note_over_limit, draftLength - COURSE_NOTE_MAX_LENGTH, COURSE_NOTE_MAX_LENGTH)
+                            } else {
+                                "$draftLength / $COURSE_NOTE_MAX_LENGTH"
+                            },
+                        )
+                    },
+                )
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (initialText.isNotBlank()) {
+                    AppDialogSecondaryButton(onClick = { haptics.click(); onSave("") }) {
+                        Text(stringResource(R.string.schedule_action_clear))
+                    }
+                }
+                AppDialogPrimaryButton(
+                    enabled = !tooLong,
+                    onClick = {
+                        if (validateCourseNote(draft) is CourseNoteInput.Accepted) {
+                            haptics.confirm()
+                            onSave(draft)
+                        }
+                    },
+                ) { Text(stringResource(R.string.schedule_action_save)) }
+            }
+        },
+        dismissButton = {
+            AppDialogSecondaryButton(onClick = onDismiss) {
+                Text(stringResource(R.string.schedule_action_cancel))
+            }
+        },
+    )
 }

@@ -148,6 +148,11 @@ android {
                 "/META-INF/LICENSE*",
                 "/META-INF/NOTICE*",
                 "/META-INF/*.version",
+                "/org/apache/poi/sl/draw/geom/**",
+                "/org/apache/poi/ss/formula/function/**",
+                "/org/apache/poi/hdgf/**",
+                "/org/apache/poi/hslf/data/**",
+                "/font_metrics.properties",
             )
         }
     }
@@ -179,7 +184,6 @@ gradle.taskGraph.whenReady {
 tasks.withType<KotlinJvmCompile>().configureEach {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
-        freeCompilerArgs.add("-Xannotation-default-target=param-property")
     }
 }
 
@@ -205,11 +209,9 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
-    implementation(libs.sardine.next) {
-        exclude(group = "xpp3", module = "xpp3")
-        exclude(group = "stax", module = "stax")
-        exclude(group = "stax", module = "stax-api")
-    }
+    implementation("org.commonmark:commonmark:0.24.0")
+    implementation("org.commonmark:commonmark-ext-gfm-tables:0.24.0")
+    implementation("org.commonmark:commonmark-ext-gfm-strikethrough:0.24.0")
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

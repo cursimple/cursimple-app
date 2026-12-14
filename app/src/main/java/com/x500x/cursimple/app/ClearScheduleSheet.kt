@@ -1,8 +1,13 @@
 package com.x500x.cursimple.app
 
 import com.x500x.cursimple.feature.plugin.ui.AppOutlinedButton
+import com.x500x.cursimple.feature.plugin.ui.pressFeedback
+import com.x500x.cursimple.feature.plugin.ui.rememberAppHaptics
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -101,29 +106,31 @@ fun ClearScheduleSheet(
     AppModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(top = 4.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
                 text = stringResource(R.string.clear_sheet_title),
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
                 text = stringResource(R.string.clear_sheet_subtitle),
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Spacer(Modifier.size(2.dp))
+            Spacer(Modifier.size(4.dp))
             options.forEach { opt ->
                 ClearOptionRow(opt = opt, onClick = { pendingScope = opt.scope })
             }
-            Spacer(Modifier.size(4.dp))
         }
     }
 
@@ -146,17 +153,28 @@ fun ClearScheduleSheet(
 
 @Composable
 private fun ClearOptionRow(opt: ClearOption, onClick: () -> Unit) {
-    val container = if (opt.accent) MaterialTheme.colorScheme.errorContainer
-    else MaterialTheme.colorScheme.surfaceVariant
-    val onContainer = if (opt.accent) MaterialTheme.colorScheme.onErrorContainer
-    else MaterialTheme.colorScheme.onSurfaceVariant
+    val haptics = rememberAppHaptics()
+    val press = remember { MutableInteractionSource() }
+    val colors = MaterialTheme.colorScheme
+    val container = if (opt.accent) colors.errorContainer.copy(alpha = 0.65f)
+    else colors.surfaceVariant.copy(alpha = 0.55f)
+    val border = if (opt.accent) colors.error.copy(alpha = 0.30f)
+    else colors.outlineVariant.copy(alpha = 0.50f)
+    val onContainer = if (opt.accent) colors.onErrorContainer
+    else colors.onSurfaceVariant
     Surface(
+        onClick = {
+            haptics.click()
+            onClick()
+        },
+        interactionSource = press,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick),
+            .heightIn(min = 60.dp)
+            .pressFeedback(press),
         color = container,
-        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, border),
+        shape = RoundedCornerShape(18.dp),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -164,30 +182,28 @@ private fun ClearOptionRow(opt: ClearOption, onClick: () -> Unit) {
         ) {
             Box(
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(40.dp)
                     .clip(CircleShape)
                     .background(
-                        if (opt.accent) MaterialTheme.colorScheme.error
-                        else MaterialTheme.colorScheme.surface
+                        if (opt.accent) colors.error.copy(alpha = 0.16f)
+                        else colors.primary.copy(alpha = 0.12f),
                     ),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = opt.icon,
                     contentDescription = null,
-                    tint = if (opt.accent) MaterialTheme.colorScheme.onError
-                    else MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(18.dp),
+                    tint = if (opt.accent) colors.error else colors.primary,
+                    modifier = Modifier.size(20.dp),
                 )
             }
             Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = opt.title,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (opt.accent) MaterialTheme.colorScheme.onErrorContainer
-                    else MaterialTheme.colorScheme.onSurface,
+                    color = if (opt.accent) colors.onErrorContainer else colors.onSurface,
                 )
                 Text(
                     text = opt.description,
@@ -195,6 +211,13 @@ private fun ClearOptionRow(opt: ClearOption, onClick: () -> Unit) {
                     color = onContainer,
                 )
             }
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                imageVector = androidx.compose.material.icons.Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = onContainer.copy(alpha = 0.65f),
+                modifier = Modifier.size(20.dp),
+            )
         }
     }
 }

@@ -26,8 +26,10 @@ import androidx.compose.material.icons.rounded.School
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import com.x500x.cursimple.feature.plugin.ui.pressFeedback
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.Alignment
@@ -85,6 +87,7 @@ fun TermStatsContent(stats: TermStats?, modifier: Modifier = Modifier) {
             },
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.testTag("term-stats-rate"),
         )
         Text(
@@ -99,6 +102,9 @@ fun TermStatsContent(stats: TermStats?, modifier: Modifier = Modifier) {
 private fun StatsHighlights(stats: TermStats) {
     val peakWeek = stats.peakWeekIndex
     val peakDay = stats.peakDay
+    val motionEnabled = com.x500x.cursimple.feature.plugin.ui.AppMotion.isMotionEnabled(
+        androidx.compose.ui.platform.LocalContext.current,
+    )
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -106,6 +112,7 @@ private fun StatsHighlights(stats: TermStats) {
                 icon = Icons.Rounded.AccessTime,
                 label = stringResource(R.string.stats_early_morning),
                 value = stringResource(R.string.stats_count_sessions, stats.earlyMorningSessions),
+                selected = selected == "early",
                 modifier = Modifier.weight(1f),
                 onClick = { selected = if (selected == "early") null else "early" },
             )
@@ -113,6 +120,7 @@ private fun StatsHighlights(stats: TermStats) {
                 icon = Icons.Rounded.Event,
                 label = stringResource(R.string.stats_evening),
                 value = stringResource(R.string.stats_count_sessions, stats.eveningSessions),
+                selected = selected == "evening",
                 modifier = Modifier.weight(1f),
                 onClick = { selected = if (selected == "evening") null else "evening" },
             )
@@ -123,6 +131,7 @@ private fun StatsHighlights(stats: TermStats) {
                 label = stringResource(R.string.stats_peak_week),
                 value = peakWeek?.let { stringResource(R.string.stats_week_value, it + 1, stats.perWeek[it]) }
                     ?: stringResource(R.string.stats_none),
+                selected = selected == "week",
                 modifier = Modifier.weight(1f),
                 onClick = { selected = if (selected == "week") null else "week" },
             )
@@ -131,24 +140,31 @@ private fun StatsHighlights(stats: TermStats) {
                 label = stringResource(R.string.stats_peak_day),
                 value = peakDay?.let { stringResource(weekdayStringRes(it), stats.perDay[it.value - 1]) }
                     ?: stringResource(R.string.stats_none),
+                selected = selected == "day",
                 modifier = Modifier.weight(1f),
                 onClick = { selected = if (selected == "day") null else "day" },
             )
         }
-        selected?.let { kind ->
-            val titles = when (kind) {
-                "week" -> peakWeek?.let { stats.weekCourses[it] }.orEmpty()
-                "day" -> peakDay?.let { stats.dayCourses[it.value - 1] }.orEmpty()
-                "early" -> stats.courses.map { it.title }
-                else -> stats.courses.map { it.title }
+        androidx.compose.animation.AnimatedVisibility(
+            visible = selected != null,
+            enter = if (motionEnabled) com.x500x.cursimple.feature.plugin.ui.AppMotion.revealEnter else androidx.compose.animation.EnterTransition.None,
+            exit = if (motionEnabled) com.x500x.cursimple.feature.plugin.ui.AppMotion.revealExit else androidx.compose.animation.ExitTransition.None,
+        ) {
+            selected?.let { kind ->
+                val titles = when (kind) {
+                    "week" -> peakWeek?.let { stats.weekCourses[it] }.orEmpty()
+                    "day" -> peakDay?.let { stats.dayCourses[it.value - 1] }.orEmpty()
+                    "early" -> stats.courses.map { it.title }
+                    else -> stats.courses.map { it.title }
+                }
+                val title = when (kind) {
+                    "week" -> stringResource(R.string.stats_peak_week_detail)
+                    "day" -> stringResource(R.string.stats_peak_day_detail)
+                    "early" -> stringResource(R.string.stats_early_morning_detail)
+                    else -> stringResource(R.string.stats_evening_detail)
+                }
+                HighlightDetail(title, titles)
             }
-            val title = when (kind) {
-                "week" -> stringResource(R.string.stats_peak_week_detail)
-                "day" -> stringResource(R.string.stats_peak_day_detail)
-                "early" -> stringResource(R.string.stats_early_morning_detail)
-                else -> stringResource(R.string.stats_evening_detail)
-            }
-            HighlightDetail(title, titles)
         }
     }
 }
@@ -158,23 +174,62 @@ private fun HighlightTile(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     value: String,
+    selected: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
+    val haptics = com.x500x.cursimple.feature.plugin.ui.rememberAppHaptics()
+    val motionEnabled = com.x500x.cursimple.feature.plugin.ui.AppMotion.isMotionEnabled(
+        androidx.compose.ui.platform.LocalContext.current,
+    )
+    val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val colors = MaterialTheme.colorScheme
+    val containerColor by androidx.compose.animation.animateColorAsState(
+        targetValue = if (selected) colors.primaryContainer.copy(alpha = 0.72f) else colors.surfaceContainerLow,
+        animationSpec = if (motionEnabled) {
+            androidx.compose.animation.core.tween(
+                com.x500x.cursimple.feature.plugin.ui.AppMotion.SWITCH_MILLIS,
+                easing = com.x500x.cursimple.feature.plugin.ui.AppMotion.EmphasizedDecelerate,
+            )
+        } else androidx.compose.animation.core.snap(),
+        label = "stats_highlight_bg",
+    )
+    val borderColor by androidx.compose.animation.animateColorAsState(
+        targetValue = if (selected) colors.primary.copy(alpha = 0.45f) else colors.outlineVariant.copy(alpha = 0.45f),
+        animationSpec = if (motionEnabled) {
+            androidx.compose.animation.core.tween(
+                com.x500x.cursimple.feature.plugin.ui.AppMotion.SWITCH_MILLIS,
+                easing = com.x500x.cursimple.feature.plugin.ui.AppMotion.EmphasizedDecelerate,
+            )
+        } else androidx.compose.animation.core.snap(),
+        label = "stats_highlight_border",
+    )
     Surface(
-        onClick = onClick,
-        modifier = modifier,
+        onClick = {
+            haptics.click()
+            onClick()
+        },
+        interactionSource = press,
+        modifier = modifier.let { mod -> with(mod) { pressFeedback(press) } },
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = containerColor,
+        border = androidx.compose.foundation.BorderStroke(1.dp, borderColor),
     ) {
         Row(
-            modifier = Modifier.padding(10.dp),
+            modifier = Modifier.padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .background(colors.primary.copy(alpha = if (selected) 0.18f else 0.10f), androidx.compose.foundation.shape.CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription = null, tint = colors.primary, modifier = Modifier.size(18.dp))
+            }
             Column(modifier = Modifier.weight(1f)) {
-                Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(label, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
                 Text(value, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
             }
         }
@@ -186,7 +241,9 @@ private fun HighlightDetail(title: String, titles: List<String>) {
     Surface(
         modifier = Modifier.fillMaxWidth().testTag("term-stats-highlight-detail"),
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -218,10 +275,20 @@ private fun StatTile(label: String, value: String, modifier: Modifier = Modifier
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+        ),
     ) {
         Column(modifier = Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text(
+                value,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
             Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
@@ -229,7 +296,12 @@ private fun StatTile(label: String, value: String, modifier: Modifier = Modifier
 
 @Composable
 private fun SectionTitle(text: String) {
-    Text(text, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+    Text(
+        text,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
 }
 
 /**
@@ -307,7 +379,13 @@ private fun WeekBars(perWeek: List<Int>, perWeekCourses: List<List<String>>) {
 private fun CourseShareRow(course: CourseTermStat) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-            Text(course.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, modifier = Modifier.weight(1f))
+            Text(
+                course.title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
             Text(
                 stringResource(R.string.stats_course_count, course.done, course.total),
                 style = MaterialTheme.typography.labelMedium,

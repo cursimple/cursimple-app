@@ -78,7 +78,7 @@ fun CourseReminderDialog(
                     text = stringResource(
                         R.string.schedule_course_reminder_subtitle,
                         stringResource(if (course.category == CourseCategory.Exam) R.string.schedule_category_exam else R.string.schedule_category_course),
-                        stringResource(R.string.schedule_node_range, course.time.startNode, course.time.endNode),
+                        schedulePeriodText(course.time.startNode, course.time.endNode),
                         course.location.ifBlank { stringResource(R.string.schedule_location_tbd) },
                     ),
                     style = MaterialTheme.typography.bodyMedium,

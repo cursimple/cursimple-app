@@ -5,6 +5,8 @@ import com.x500x.cursimple.core.kernel.model.CourseCategory
 import com.x500x.cursimple.core.kernel.model.CourseItem
 import com.x500x.cursimple.core.kernel.model.CourseTimeSlot
 import com.x500x.cursimple.core.kernel.model.DailySchedule
+import com.x500x.cursimple.core.kernel.model.HolidayCalendarSettings
+import com.x500x.cursimple.core.kernel.time.BeijingTime
 import com.x500x.cursimple.core.kernel.model.TermSchedule
 import com.x500x.cursimple.core.kernel.model.TermTimingProfile
 import com.x500x.cursimple.core.kernel.model.TemporaryScheduleOverride
@@ -24,12 +26,100 @@ import com.x500x.cursimple.core.reminder.model.ReminderLabelPresence
 import com.x500x.cursimple.core.reminder.model.ReminderNodeRange
 import com.x500x.cursimple.core.reminder.model.ReminderRule
 import com.x500x.cursimple.core.reminder.model.ReminderScopeType
+import com.x500x.cursimple.core.reminder.model.ReminderSyncWindow
 import com.x500x.cursimple.core.reminder.model.ReminderTimeRange
+import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ReminderPlannerTest {
     private val planner = ReminderPlanner()
+
+    @Test fun windowIncludesNextDayCoursesWithAdvanceAcrossMidnight() {
+        val today = LocalDate.of(2026, 2, 23)
+        val profile = labelProfile().copy(slotTimes = listOf(ClassSlotTime(1, 2, "00:10", "01:00", "第一节课")))
+        val clock = today.atTime(23, 55).atZone(BeijingTime.zone).toInstant().toEpochMilli()
+        val window = ReminderSyncWindow(clock, clock)
+        val tomorrow = CourseItem("tomorrow", "Lab", weeks = listOf(1, 2), time = CourseTimeSlot(2, 1, 2))
+        val schedule = morningSchedule(tomorrow, tomorrow.copy(id = "later", time = CourseTimeSlot(3, 1, 2)))
+        val rules = listOf(labelRule(), flexibleMorningRule("first", emptyList(), emptyList()))
+        val expected = planner.expandRules(rules, schedule, profile, today).filter { it.triggerAtMillis == clock }
+        assertEquals(listOf("label-rule", "first"), expected.map { it.ruleId })
+        fun windowPlans(policy: ReminderDayPolicy) = planner.expandWindow(
+            rules, schedule, profile, window, emptyList(), emptyList(), HolidayCalendarSettings.NONE, policy,
+        )
+        assertEquals(expected, windowPlans(ReminderDayPolicy()))
+        assertEquals(emptyList<Any>(), windowPlans(ReminderDayPolicy(mutedDates = setOf(today.plusDays(1)))))
+    }
+
+    @Test fun boundedPlanningMatchesFullTermForMovesPartialSwapsAndDuplicateCourseIds() {
+        val start = LocalDate.of(2026, 2, 23)
+        val course = CourseItem("lab", "A", weeks = listOf(2, 1, 1), time = CourseTimeSlot(1, 1, 2),
+            location = "Room 1", weekLocations = mapOf(2 to "Room 2"))
+        val schedule = morningSchedule(course, course.copy(title = "B", time = CourseTimeSlot(1, 3, 4)))
+        val rules = listOf(labelRule(), flexibleMorningRule("first", emptyList(), emptyList()),
+            flexibleMorningRule("bound", emptyList(), emptyList()).copy(courseId = "lab"))
+        val changes = listOf(
+            TemporaryScheduleOverride("move", TemporaryScheduleOverrideType.MoveCourse,
+                targetDate = "2026-02-25", sourceDate = "2026-03-02", moveCourseId = "lab", moveToStartNode = 1, moveToEndNode = 2),
+            TemporaryScheduleOverride("swap", targetDate = "2026-02-26", sourceDate = "2026-03-02", makeUpStartNode = 3, makeUpEndNode = 4),
+        )
+        val full = planner.expandRules(rules, schedule, labelProfile(), start, changes)
+        val windows = (0L..13L).flatMap { offset ->
+            val day = start.plusDays(offset)
+            val window = ReminderSyncWindow(day.atStartOfDay(BeijingTime.zone).toInstant().toEpochMilli(),
+                day.plusDays(1).atStartOfDay(BeijingTime.zone).toInstant().toEpochMilli() - 1)
+            planner.expandWindow(rules, schedule, labelProfile(), window, changes, emptyList(),
+                HolidayCalendarSettings.NONE, ReminderDayPolicy())
+        }
+        assertEquals(full, windows)
+        assertEquals(5, windows.count { it.messageContent?.location == "Room 2" })
+        assertEquals(listOf("A", "A", "A", "A", "A", "A", "B", "B"), windows.map { it.titleContent?.courseTitle })
+    }
+
+    @Test fun windowClipsLongReversedCancellationsAndKeepsOtherClasses() {
+        val date = LocalDate.of(2026, 2, 23)
+        val window = ReminderSyncWindow(date.atStartOfDay(BeijingTime.zone).toInstant().toEpochMilli(),
+            date.atTime(23, 59).atZone(BeijingTime.zone).toInstant().toEpochMilli())
+        val cancellation = TemporaryScheduleOverride("cancel", TemporaryScheduleOverrideType.CancelCourse,
+            startDate = "9999-12-31", endDate = "0001-01-01", cancelStartNode = 1, cancelEndNode = 2)
+        val plans = planner.expandWindow(listOf(labelRule(), flexibleMorningRule("first", emptyList(), emptyList())),
+            labelSchedule(), labelProfile(), window, listOf(cancellation), emptyList(), HolidayCalendarSettings.NONE, ReminderDayPolicy())
+        assertEquals("physics", plans.single().courseId)
+    }
+
+    @Test fun invalidFirstSlotCannotPreventOtherFirstCoursePlans() {
+        val profile = labelProfile().let { it.copy(slotTimes = listOf(it.slotTimes.first().copy(startTime = "bad"), it.slotTimes.last())) }
+        val plans = planner.expandRules(listOf(flexibleMorningRule("first", emptyList(), emptyList())),
+            labelSchedule(), profile, LocalDate.of(2026, 2, 23))
+        assertEquals("physics", plans.single().courseId)
+    }
+
+    @Test fun remindersUseEditedDaysAndSkipDeletedCourses() {
+        val original = CourseItem("edited", "Old", time = CourseTimeSlot(1, 2, 3))
+        val removed = original.copy(id = "removed")
+        val other = original.copy(id = "other", time = CourseTimeSlot(5, 1, 2))
+        val schedule = TermSchedule("term", "stamp", listOf(
+            DailySchedule(5, listOf(other)), DailySchedule(1, listOf(original, removed)),
+        ))
+        val edited = original.copy(title = "B", time = CourseTimeSlot(3, 1, 3), weekLocations = mapOf(2 to "Lab"))
+        val earlier = edited.copy(id = "earlier", time = CourseTimeSlot(3, 1, 2))
+        val sameTime = edited.copy(id = "same", title = "A")
+        val merged = requireNotNull(mergeManualCoursesForReminders(
+            schedule, listOf(removed.copy(hidden = true), edited, sameTime, earlier),
+        ))
+        assertEquals("term", merged.termId)
+        assertEquals("stamp", merged.updatedAt)
+        assertEquals(listOf(DailySchedule(3, listOf(earlier, sameTime, edited)), DailySchedule(5, listOf(other))), merged.dailySchedules)
+    }
+
+    @Test fun reminderOnlyCoursesWorkWithoutAnImportedTerm() {
+        assertEquals(null, mergeManualCoursesForReminders(null, emptyList()))
+        val manual = CourseItem("manual", "Lab", time = CourseTimeSlot(4, 3, 4), reminderOnly = true)
+        val merged = requireNotNull(mergeManualCoursesForReminders(null, listOf(manual)))
+        assertEquals("manual", merged.termId)
+        assertEquals(listOf(DailySchedule(4, listOf(manual))), merged.dailySchedules)
+    }
 
     @Test fun weeklyLocationIsUsedByBothReminderRuleTypes() {
         val original = labelSchedule()

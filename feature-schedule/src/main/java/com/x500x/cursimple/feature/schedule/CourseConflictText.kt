@@ -1,6 +1,9 @@
 package com.x500x.cursimple.feature.schedule
 
 import android.content.Context
+import android.content.res.Resources
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalResources
 import com.x500x.cursimple.core.kernel.model.CourseCategory
 import com.x500x.cursimple.core.kernel.model.CourseConflict
 import com.x500x.cursimple.core.kernel.model.CourseConflictKind
@@ -60,6 +63,17 @@ internal fun Context.nodeRangeText(label: NodeRangeLabel): String = when (label)
     is NodeRangeLabel.Range ->
         getString(R.string.schedule_conflict_node_range, label.startNode, label.endNode)
 }
+
+@Composable
+fun schedulePeriodText(startNode: Int, endNode: Int): String =
+    LocalResources.current.schedulePeriodText(startNode, endNode)
+
+internal fun Resources.schedulePeriodText(startNode: Int, endNode: Int): String =
+    if (startNode == endNode) {
+        getString(R.string.schedule_node_single, startNode)
+    } else {
+        getString(R.string.schedule_node_range, startNode, endNode)
+    }
 
 internal sealed interface WeekRangesLabel {
     data object Empty : WeekRangesLabel

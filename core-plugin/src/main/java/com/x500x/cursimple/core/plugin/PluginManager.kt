@@ -503,10 +503,10 @@ class PluginManager(
                 draft
             }
             WorkflowExecutionResult.Success(
-                // The school portal is not a plugin, so its import has no plugin origin.
+                // The school portal is not a plugin, so it keeps sourcePluginId null while preserving its label.
                 schedule = effectiveDraft.toTermSchedule(session.manifest.limits).copy(
                     sourcePluginId = session.record.pluginId.takeUnless { it == SCHOOL_PORTAL_PLUGIN_ID },
-                    sourceName = session.record.name.takeUnless { session.record.pluginId == SCHOOL_PORTAL_PLUGIN_ID },
+                    sourceName = session.record.name.trim().takeIf { it.isNotEmpty() },
                 ),
                 uiSchema = session.uiSchema,
                 timingProfile = effectiveDraft.resolveTimingProfile(session.timingProfile),

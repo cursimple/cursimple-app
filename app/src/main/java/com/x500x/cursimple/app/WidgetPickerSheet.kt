@@ -2,9 +2,14 @@
 
 package com.x500x.cursimple.app
 
+import com.x500x.cursimple.feature.plugin.ui.AppCircleIconButton
 import com.x500x.cursimple.feature.plugin.ui.AppOutlinedButton
+import com.x500x.cursimple.feature.plugin.ui.pressFeedback
+import com.x500x.cursimple.feature.plugin.ui.rememberAppHaptics
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -50,6 +55,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.testTag
@@ -66,6 +72,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import android.widget.Toast
 import com.x500x.cursimple.R
+import com.x500x.cursimple.app.util.HarmonyWidgetExport
 import com.x500x.cursimple.feature.widget.WidgetCatalog
 import com.x500x.cursimple.feature.widget.WidgetCatalogEntry
 import com.x500x.cursimple.feature.widget.WidgetDiagnostics
@@ -80,19 +87,21 @@ import androidx.compose.material.icons.rounded.WarningAmber
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun WidgetPickerSheet(
+internal fun WidgetPickerSheet(
     onDismiss: () -> Unit,
     onShowMessage: (String) -> Unit,
     vendorPermissionAcks: Set<String> = emptySet(),
     onVendorPermissionAckChange: (String, Boolean) -> Unit = { _, _ -> },
     pinUnsupportedOnDevice: Boolean = false,
     onPinUnsupportedOnDeviceChange: (Boolean) -> Unit = {},
+    harmonyExport: (() -> HarmonyWidgetExport)? = null,
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     // Refresh component-widget availability when reopening the picker.
     val entries = WidgetCatalog.pickerEntries(context)
     val pinSupported = WidgetCatalog.isPinSupported(context)
+    val launcherVendor = remember(context) { WidgetCatalog.detectLauncherVendor(context) }
 
     var refreshTick by remember { mutableIntStateOf(0) }
     var lastResumeAtMillis by remember { mutableLongStateOf(0L) }
@@ -136,7 +145,7 @@ fun WidgetPickerSheet(
     var pinWatch by remember { mutableStateOf<PinWatch?>(null) }
     var pinUnconfirmed by remember { mutableStateOf<WidgetCatalogEntry?>(null) }
     var manualGuideEntry by remember { mutableStateOf<WidgetCatalogEntry?>(null) }
-    var showWidgetHelp by remember { mutableStateOf(false) }
+    var showWidgetHelp by rememberSaveable { mutableStateOf(false) }
     var permissionNoticeEntry by remember { mutableStateOf<WidgetCatalogEntry?>(null) }
     // A manual retry bypasses remembered failure for one request only.
     var forcePinOnce by remember { mutableStateOf(false) }
@@ -148,20 +157,22 @@ fun WidgetPickerSheet(
     val needsVendorPermissionNotice = when (shortcutPermission) {
         true -> false
         false -> true
-        null -> WidgetCatalog.detectLauncherVendor(context) != WidgetCatalog.LauncherVendor.Other &&
+        null -> launcherVendor != WidgetCatalog.LauncherVendor.Other &&
             VendorPermissionKey.SHORTCUT_PIN !in vendorPermissionAcks
     }
 
     AppModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .padding(horizontal = 20.dp)
+                .padding(top = 4.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
@@ -171,10 +182,10 @@ fun WidgetPickerSheet(
                 Text(
                     text = stringResource(R.string.widget_sheet_title),
                     modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
                 )
-                IconButton(onClick = { showWidgetHelp = true }) {
+                AppCircleIconButton(onClick = { showWidgetHelp = true }) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
                         contentDescription = stringResource(R.string.widget_help_desc),
@@ -334,6 +345,7 @@ fun WidgetPickerSheet(
     if (showWidgetHelp) {
         WidgetHelpDialog(
             onDismiss = { showWidgetHelp = false },
+            harmonyExport = harmonyExport,
         )
     }
 
@@ -341,7 +353,7 @@ fun WidgetPickerSheet(
     if (guideEntry != null) {
         ManualAddGuideDialog(
             entry = guideEntry,
-            vendor = remember { WidgetCatalog.detectLauncherVendor(context) },
+            vendor = launcherVendor,
             onOpenAppDetails = { WidgetCatalog.openAppDetails(context) },
             onDismiss = { manualGuideEntry = null },
             onRetryPin = if (preferManualAdd) {
@@ -419,6 +431,7 @@ private data class PinWatch(
 @Composable
 private fun WidgetHelpDialog(
     onDismiss: () -> Unit,
+    harmonyExport: (() -> HarmonyWidgetExport)?,
 ) {
     val context = LocalContext.current
     val report = remember { WidgetDiagnostics.collect(context) }
@@ -460,6 +473,9 @@ private fun WidgetHelpDialog(
                         title = stringResource(guide.titleRes),
                         steps = guide.stepRes.map { stringResource(it) },
                     )
+                    if (guide.key == WidgetGuideKey.Huawei && harmonyExport != null) {
+                        HarmonyWidgetExportButton(harmonyExport)
+                    }
                 }
                 WidgetGuideSection(
                     title = stringResource(R.string.widget_diagnostics_title),
@@ -516,6 +532,7 @@ private fun widgetVendorGuides(): List<WidgetGuide> = listOf(
             R.string.widget_guide_huawei_step2,
             R.string.widget_guide_huawei_step3,
             R.string.widget_guide_huawei_step4,
+            R.string.widget_guide_huawei_step5,
         ),
     ),
     WidgetGuide(
@@ -619,13 +636,21 @@ private fun WidgetPickerRow(
         } catch (_: Exception) { previewFailed = true }
     }
 
+    val haptics = rememberAppHaptics()
+    val press = remember { MutableInteractionSource() }
     Surface(
+        onClick = {
+            haptics.click()
+            onClick()
+        },
+        enabled = enabled,
+        interactionSource = press,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(enabled = enabled, onClick = onClick),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        shape = RoundedCornerShape(16.dp),
+            .pressFeedback(press),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.50f)),
+        shape = RoundedCornerShape(18.dp),
     ) {
         Column {
             if (entry.componentWidgetKey != null) {

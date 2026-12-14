@@ -60,6 +60,7 @@ class CourseAddAtPositionUiQaTest {
                         onRemoveReminderRule = {}, onRemoveManualCourse = {}, onCreateBulkReminder = { _, _, _ -> },
                         onPrevWeek = {}, onNextWeek = {}, onPrevDay = {}, onNextDay = {}, onResetDay = {},
                         onOpenPluginMarket = {}, overrideTermStart = monday, viewMode = mode,
+                        termWeekCount = 18,
                         dayOffset = ChronoUnit.DAYS.between(today, monday.plusDays(1)).toInt())
                 }
             }
@@ -69,16 +70,20 @@ class CourseAddAtPositionUiQaTest {
         sourceCards[visibleCard].performTouchInput { longClick() }
         compose.onNodeWithText(text(ScheduleR.string.schedule_course_action_add_at_position)).performScrollTo().performClick()
         compose.onNodeWithText(text(ScheduleR.string.schedule_quick_add_title)).assertIsDisplayed()
-        for ((label, value) in listOf(ScheduleR.string.schedule_course_name_label to "New course",
-            ScheduleR.string.schedule_week_start_label to "1", ScheduleR.string.schedule_week_end_label to "1")) {
+        for ((label, value) in listOf(
+            ScheduleR.string.schedule_week_start_label to "1", ScheduleR.string.schedule_week_end_label to "18",
+        )) {
             compose.onNode(hasSetTextAction() and hasText(text(label)))
-                .performScrollTo().performTextReplacement(value)
+                .performScrollTo().assertTextContains(value)
         }
+        compose.onNode(hasSetTextAction() and hasText(text(ScheduleR.string.schedule_course_name_label)))
+            .performScrollTo().performTextReplacement("New course")
         compose.onNodeWithText(text(ScheduleR.string.schedule_action_save)).performClick()
         compose.runOnIdle {
             val saved = requireNotNull(added)
             assertNotEquals(source.id, saved.id)
             assertEquals(source.time, saved.time)
+            assertEquals((1..18).toList(), saved.weeks)
             assertEquals("New course", saved.title)
             assertEquals("", saved.teacher)
             assertEquals("", saved.location)

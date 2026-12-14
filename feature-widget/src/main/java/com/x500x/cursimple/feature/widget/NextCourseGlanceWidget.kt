@@ -16,7 +16,7 @@ import kotlinx.coroutines.launch
 
 open class NextCourseGlanceWidgetReceiver : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (handleVendorWidgetUpdate(context, intent) { updateWidgets(it) }) return
+        if (handleVendorWidgetUpdate(context, intent, Companion::updateWidgets)) return
         super.onReceive(context, intent)
     }
 
@@ -33,7 +33,7 @@ open class NextCourseGlanceWidgetReceiver : AppWidgetProvider() {
     }
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        reconcileSystemAlarmsFromWidget(context)
+        notifyWidgetUpdated(context)
         val pendingResult = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
             try {
@@ -51,7 +51,6 @@ open class NextCourseGlanceWidgetReceiver : AppWidgetProvider() {
         newOptions: Bundle,
     ) {
         super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
-        reconcileSystemAlarmsFromWidget(context)
         val pendingResult = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
             try {
@@ -64,6 +63,7 @@ open class NextCourseGlanceWidgetReceiver : AppWidgetProvider() {
 
     override fun onDeleted(context: Context, appWidgetIds: IntArray) {
         super.onDeleted(context, appWidgetIds)
+        WidgetBoundaryRefreshScheduler.remove(context, appWidgetIds)
         WidgetLifecycleRefresher.onWidgetSetChanged(context.applicationContext, reason = "next_widget_deleted")
     }
 
@@ -76,7 +76,7 @@ open class NextCourseGlanceWidgetReceiver : AppWidgetProvider() {
         internal suspend fun updateWidgetsAndGetData(context: Context, appWidgetIds: IntArray? = null): NextCourseWidgetData? {
             val appContext = context.widgetLocaleContext()
             val manager = AppWidgetManager.getInstance(appContext)
-            val ids = appWidgetIds ?: collectIds(appContext, manager)
+            val ids = appWidgetIds ?: catalogWidgetIds(appContext, manager, "next")
             if (ids.isEmpty()) return null
             val data = NextCourseDataSource.load(appContext)
             ids.forEach { appWidgetId ->
@@ -85,20 +85,9 @@ open class NextCourseGlanceWidgetReceiver : AppWidgetProvider() {
                     manager.notifyAppWidgetViewDataChanged(appWidgetId, R.id.next_course_list)
                 }
             }
+            val next = data.clock.nextRefresh { visibleNextCourseRows(data.rows).forEach { nextCourse(it) } }
+            WidgetBoundaryRefreshScheduler.record(appContext, "next", ids, next)
             return data
-        }
-
-        private fun collectIds(context: Context, manager: AppWidgetManager): IntArray {
-            val ids = WidgetCatalog.entries(context)
-                .firstOrNull { it.id == "next" }
-                ?.let { entry ->
-                    (listOf(entry.provider) + entry.vendorProviders)
-                        .flatMap { component ->
-                            runCatching { manager.getAppWidgetIds(component).toList() }.getOrDefault(emptyList())
-                        }
-                }
-                .orEmpty()
-            return ids.toIntArray()
         }
 
         @Suppress("DEPRECATION")
@@ -113,8 +102,10 @@ open class NextCourseGlanceWidgetReceiver : AppWidgetProvider() {
             views.setTextViewText(R.id.next_course_title, data.headerLabel)
             if (data.badgeText != null) {
                 views.setViewVisibility(R.id.next_course_badge, View.VISIBLE)
-                views.setTextViewText(R.id.next_course_badge, data.badgeText)
+                views.setWidgetTimer(R.id.next_course_badge, data.badgeText, data.countdownAtMillis,
+                    format = context.getString(R.string.widget_countdown_clock))
             } else {
+                views.setWidgetTimer(R.id.next_course_badge, "", null)
                 views.setViewVisibility(R.id.next_course_badge, View.GONE)
             }
             val visibleRows = visibleNextCourseRows(data.rows)

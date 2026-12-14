@@ -133,11 +133,14 @@ class ExtensionCoordinator(
     /** Refresh local visibility offline; synchronize remotely only when connected. */
     fun syncDueInBackground(reason: String) {
         scope.launch {
-            runCatching {
+            try {
                 refreshExpiredContent()
                 if (hasInternet()) syncDue()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                ReminderLogger.warn("extension.sync.guard_failed", mapOf("reason" to reason), failure)
             }
-                .onFailure { ReminderLogger.warn("extension.sync.guard_failed", mapOf("reason" to reason), it) }
         }
     }
 
@@ -162,14 +165,18 @@ class ExtensionCoordinator(
         for (record in enabledExtensions()) {
             val data = store.get(record.pluginId)
             if (!data.loggedIn) continue
-            val sinceLast = now - (data.lastAttemptAt ?: 0L)
+            val sinceLast = data.lastAttemptAt?.let { now - it }?.takeIf { it >= 0 } ?: Long.MAX_VALUE
             if (sinceLast < ExtensionHostSettings.MIN_SYNC_INTERVAL_MINUTES * 60_000L - SYNC_SLACK_MS) continue
             val manifest = runCatching { pluginManager.loadExtensionPackage(record).first }.getOrNull() ?: continue
             val interval = effectiveIntervalMinutes(data, manifest)
-            val last = data.lastAttemptAt ?: 0L
-            if (now - last < interval * 60_000L - SYNC_SLACK_MS) continue
-            runCatching { syncNow(record) }
-                .onFailure { ReminderLogger.warn("extension.sync.background_failed", mapOf("pluginId" to record.pluginId), it) }
+            if (sinceLast < interval * 60_000L - SYNC_SLACK_MS) continue
+            try {
+                syncNow(record)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                ReminderLogger.warn("extension.sync.background_failed", mapOf("pluginId" to record.pluginId), failure)
+            }
         }
     }
 

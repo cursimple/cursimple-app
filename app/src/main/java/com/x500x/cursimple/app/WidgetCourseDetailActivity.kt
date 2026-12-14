@@ -17,6 +17,8 @@ import com.x500x.cursimple.core.data.UserPreferences
 import com.x500x.cursimple.core.data.note.resolveCourseNotes
 import com.x500x.cursimple.core.kernel.model.*
 import com.x500x.cursimple.feature.schedule.CourseDetailDialog
+import com.x500x.cursimple.feature.schedule.ScheduleImportOrigin
+import com.x500x.cursimple.feature.schedule.toImportOrigin
 import com.x500x.cursimple.feature.widget.WidgetDeepLinks
 import com.x500x.cursimple.feature.widget.WidgetCourseDetailSelection
 import com.x500x.cursimple.feature.widget.widgetCourseDetailsForSlot
@@ -74,12 +76,14 @@ class WidgetCourseDetailActivity : ComponentActivity() {
                     val manual = container.manualCourseRepository.manualCoursesFlow.first()
                     val all = schedule.allCoursesWith(manual)
                     val selected = widgetCourseDetailsForSlot(date, start, end, all, termStart, prefs.temporaryScheduleOverrides, prefs.holidayCalendar)
-                    val notes = resolveCourseNotes(all, container.courseNoteRepository.courseNotesFlow.first()).byCourseId.mapValues { it.value.text }
+                    val noteIndex = resolveCourseNotes(all, container.courseNoteRepository.courseNotesFlow.first())
+                    val notes = noteIndex.byCourseId.mapValues { it.value.text }
+                    val sessionNotes = selected.courses.associate { it.id to noteIndex.sessionTextOf(it.id, date.toString()) }
                     if (container.termProfileRepository.activeTermId() != termId) return@runCatching null
                     DetailSnapshot(selected, all, timing, termStart, prefs, manual.mapTo(mutableSetOf()) { it.id },
                         schedule?.dailySchedules.orEmpty().flatMap { it.courses }.mapTo(mutableSetOf()) { it.id },
                         DEFAULT_TERM_WEEK_COUNT + (term?.extraWeekCount ?: 0),
-                        notes)
+                        notes, sessionNotes, schedule?.sourceName, schedule.toImportOrigin())
                 }.getOrNull() }
                 loaded = true
             }
@@ -89,8 +93,11 @@ class WidgetCourseDetailActivity : ComponentActivity() {
                     CourseDetailDialog(courses = info.selection.courses, timingProfile = info.timing,
                         visibleWeekNumber = info.selection.week, targetDate = date, dayIsHoliday = info.selection.onHoliday,
                         sourceWeekOf = { info.selection.sourceWeeks[it] }, isManual = { it.id in info.manualIds },
+                        sourceName = info.sourceName, importOrigin = info.importOrigin,
                         isPluginOverride = { it.id in info.pluginIds }, maxWeekCount = info.weekCount, sessionWeekCount = info.weekCount,
-                        noteTextOf = { info.notes[it.id].orEmpty() }, existingCourses = info.allCourses,
+                        noteTextOf = { info.notes[it.id].orEmpty() },
+                        sessionNoteTextOf = { info.sessionNotes[it.id].orEmpty() },
+                        existingCourses = info.allCourses,
                         termStartDate = info.termStart, temporaryScheduleOverrides = info.prefs.temporaryScheduleOverrides,
                         holidayCalendar = info.prefs.holidayCalendar, countHolidays = info.prefs.scheduleDisplay.courseSessionCountIncludeHolidays,
                         onDismiss = ::finish, onSetReminder = {}, onDelete = {}, readOnly = true)
@@ -108,4 +115,5 @@ class WidgetCourseDetailActivity : ComponentActivity() {
 
 private data class DetailSnapshot(val selection: WidgetCourseDetailSelection, val allCourses: List<CourseItem>,
     val timing: TermTimingProfile?, val termStart: LocalDate?, val prefs: UserPreferences, val manualIds: Set<String>,
-    val pluginIds: Set<String>, val weekCount: Int, val notes: Map<String, String>)
+    val pluginIds: Set<String>, val weekCount: Int, val notes: Map<String, String>, val sessionNotes: Map<String, String>,
+    val sourceName: String?, val importOrigin: ScheduleImportOrigin)

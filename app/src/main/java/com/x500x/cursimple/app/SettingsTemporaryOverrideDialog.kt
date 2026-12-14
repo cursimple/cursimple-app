@@ -11,6 +11,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,6 +34,9 @@ import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
@@ -41,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -59,6 +67,8 @@ import com.x500x.cursimple.core.kernel.model.slotsCovering
 import com.x500x.cursimple.core.data.widget.slotLabelText
 import androidx.compose.ui.platform.LocalContext
 import com.x500x.cursimple.core.kernel.model.coursesScheduledOn
+import com.x500x.cursimple.core.kernel.model.scheduledCourseOccurrencesOn
+import com.x500x.cursimple.core.kernel.time.WeekStartDay
 import com.x500x.cursimple.core.kernel.model.isCourseTemporarilyCancelled
 import com.x500x.cursimple.core.kernel.model.planCancelCourse
 import com.x500x.cursimple.core.kernel.model.planRestoreCourse
@@ -105,7 +115,7 @@ internal fun TemporaryOverrideSettingsSection(
     onUpsert: (TemporaryScheduleOverride) -> Unit,
     onRemove: (String) -> Unit,
     onClear: () -> Unit,
-    onOpenCourseSwap: (LocalDate, LocalDate) -> Unit = { _, _ -> },
+    onOpenCourseSwap: (source: LocalDate?, destination: LocalDate?) -> Unit = { _, _ -> },
     courseTitleOf: (String) -> String? = { null },
     /** All imported and manual courses for the selected-day cancellation list. */
     courses: List<CourseItem> = emptyList(),
@@ -113,6 +123,8 @@ internal fun TemporaryOverrideSettingsSection(
     timingProfile: TermTimingProfile? = null,
     holidayCalendar: HolidayCalendarSettings = HolidayCalendarSettings.NONE,
     termStartDate: LocalDate? = null,
+    termWeekCount: Int = 20,
+    weekStartDay: WeekStartDay = WeekStartDay.Monday,
     onApplyCancelPlan: (CancelCoursePlan) -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(TemporaryOverrideTab.MakeUp) }
@@ -130,6 +142,9 @@ internal fun TemporaryOverrideSettingsSection(
     var confirming by remember { mutableStateOf<OverrideConfirm?>(null) }
 
     val makeUpNodes = nodeRangeOf(makeUpStartText, makeUpEndText)
+    val preview = remember(courses, timingProfile, termStartDate, overrides, holidayCalendar) {
+        { day: LocalDate -> scheduledCourseOccurrencesOn(day, courses, timingProfile, termStartDate, overrides, holidayCalendar) }
+    }
 
     fun resetDraft() {
         editingId = null
@@ -199,34 +214,33 @@ internal fun TemporaryOverrideSettingsSection(
     if (tab == TemporaryOverrideTab.MakeUp) {
         SettingsCard {
             SettingsActionRow(
-                icon = Icons.Rounded.EventRepeat,
-                title = stringResource(R.string.settings_override_target_makeup),
-                subtitle = makeUpTargetDate?.let { formatLongDate(it) }
-                    ?: stringResource(R.string.settings_override_date_unset),
-                onClick = { pickDateFor = PICK_MAKEUP_TARGET },
-            )
-            SettingsActionRow(
                 icon = Icons.Rounded.Event,
                 title = stringResource(R.string.settings_override_source_day),
                 subtitle = makeUpSourceDate?.let { formatLongDate(it) }
                     ?: stringResource(R.string.settings_override_date_unset),
                 onClick = { pickDateFor = PICK_MAKEUP_SOURCE },
             )
+            SettingsActionRow(
+                icon = Icons.Rounded.EventRepeat,
+                title = stringResource(R.string.settings_override_target_makeup),
+                subtitle = makeUpTargetDate?.let { formatLongDate(it) }
+                    ?: stringResource(R.string.settings_override_date_unset),
+                onClick = { pickDateFor = PICK_MAKEUP_TARGET },
+            )
         }
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            SettingsOptionChip(
-                text = stringResource(R.string.settings_override_scope_whole_day),
-                selected = makeUpScope == MakeUpScope.WholeDay,
-                onClick = { makeUpScope = MakeUpScope.WholeDay },
-            )
-            SettingsOptionChip(
-                text = stringResource(R.string.settings_override_scope_nodes),
-                selected = makeUpScope == MakeUpScope.Nodes,
-                onClick = { makeUpScope = MakeUpScope.Nodes },
-            )
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+            MakeUpScope.entries.forEachIndexed { index, scope ->
+                SegmentedButton(
+                    selected = makeUpScope == scope,
+                    onClick = { makeUpScope = scope },
+                    shape = SegmentedButtonDefaults.itemShape(index, 2),
+                    modifier = Modifier.fillMaxHeight(),
+                ) {
+                    Text(stringResource(if (scope == MakeUpScope.WholeDay) {
+                        R.string.settings_override_scope_whole_day
+                    } else R.string.settings_override_scope_nodes))
+                }
+            }
         }
         if (makeUpScope == MakeUpScope.Nodes) {
             NodeRangeFields(
@@ -243,14 +257,24 @@ internal fun TemporaryOverrideSettingsSection(
             text = makeUpHintText(makeUpTargetDate, makeUpSourceDate, makeUpScope, makeUpNodes),
             isError = makeUpTargetDate != null && makeUpSourceDate != null && !makeUpUsable,
         )
-        if (makeUpTargetDate != null && makeUpSourceDate != null && makeUpTargetDate != makeUpSourceDate) {
-            SettingsCard {
-                SettingsActionRow(
-                    icon = Icons.Rounded.SwapHoriz,
-                    title = stringResource(R.string.settings_override_open_swap_title),
-                    subtitle = stringResource(R.string.settings_override_open_swap_subtitle),
-                    onClick = { onOpenCourseSwap(makeUpTargetDate!!, makeUpSourceDate!!) },
+        val target = makeUpTargetDate
+        val source = makeUpSourceDate
+        if (makeUpUsable && target != null && source != null) {
+            val draft = makeUpRule(editingId ?: "preview", target, source, makeUpNodes.takeIf { makeUpScope == MakeUpScope.Nodes })
+            val coursesAfter = remember(courses, target, draft, timingProfile, termStartDate, overrides, holidayCalendar) {
+                scheduledCourseOccurrencesOn(
+                    target, courses, timingProfile, termStartDate,
+                    overrides.filterNot { it.id == draft.id } + draft, holidayCalendar,
                 )
+            }
+            SettingsCard {
+                Column(Modifier.padding(16.dp).testTag("override-destination-preview"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        stringResource(R.string.settings_override_preview_destination, formatLongDate(target)),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    OverridePreviewCourses(coursesAfter)
+                }
             }
         }
         OverrideSubmitRow(
@@ -261,19 +285,20 @@ internal fun TemporaryOverrideSettingsSection(
                 val target = makeUpTargetDate ?: return@OverrideSubmitRow
                 val source = makeUpSourceDate ?: return@OverrideSubmitRow
                 onUpsert(
-                    TemporaryScheduleOverride(
-                        id = editingId ?: UUID.randomUUID().toString(),
-                        type = TemporaryScheduleOverrideType.MakeUp,
-                        targetDate = target.toString(),
-                        sourceDate = source.toString(),
-                        makeUpStartNode = makeUpNodes?.first?.takeIf { makeUpScope == MakeUpScope.Nodes },
-                        makeUpEndNode = makeUpNodes?.last?.takeIf { makeUpScope == MakeUpScope.Nodes },
-                    ),
+                    makeUpRule(editingId ?: UUID.randomUUID().toString(), target, source, makeUpNodes.takeIf { makeUpScope == MakeUpScope.Nodes }),
                 )
                 resetDraft()
             },
             onCancelEdit = { resetDraft() },
         )
+        SettingsCard {
+            SettingsActionRow(
+                icon = Icons.Rounded.SwapHoriz,
+                title = stringResource(R.string.settings_override_open_swap_title),
+                subtitle = stringResource(R.string.settings_override_open_swap_subtitle),
+                onClick = { onOpenCourseSwap(source, target) },
+            )
+        }
     } else {
         SettingsCard {
             SettingsActionRow(
@@ -298,12 +323,15 @@ internal fun TemporaryOverrideSettingsSection(
     SettingsSectionHeader(stringResource(R.string.settings_override_list_title, visibleRules.size))
     if (visibleRules.isEmpty()) {
         SettingsHintText(stringResource(R.string.settings_override_empty))
-    } else {
+    }
+    if (visibleRules.isNotEmpty() || overrides.isNotEmpty()) {
         SettingsCard {
             visibleRules.forEach { rule ->
                 SettingsActionRow(
                     icon = Icons.Rounded.Schedule,
-                    title = formatOverrideRange(rule),
+                    title = if (rule.type == TemporaryScheduleOverrideType.MakeUp) {
+                        stringResource(R.string.settings_override_rule_destination, formatOverrideRange(rule))
+                    } else formatOverrideRange(rule),
                     subtitle = formatOverrideSource(rule, courseTitleOf),
                     onClick = { loadForEdit(rule) },
                     trailing = {
@@ -341,8 +369,17 @@ internal fun TemporaryOverrideSettingsSection(
             PICK_MAKEUP_SOURCE -> makeUpSourceDate
             else -> cancelTargetDate
         }
-        SettingsDatePickerDialog(
+        OverrideDatePicker(
+            title = stringResource(when (target) {
+                PICK_MAKEUP_TARGET -> R.string.settings_override_target_makeup
+                PICK_MAKEUP_SOURCE -> R.string.settings_override_source_day
+                else -> R.string.settings_override_target_cancel
+            }),
             initial = initial,
+            termStart = termStartDate,
+            termWeekCount = termWeekCount,
+            weekStartDay = weekStartDay,
+            preview = preview,
             onConfirm = { picked ->
                 when (target) {
                     PICK_MAKEUP_TARGET -> makeUpTargetDate = picked
@@ -376,6 +413,15 @@ internal fun TemporaryOverrideSettingsSection(
         )
     }
 }
+
+private fun makeUpRule(id: String, target: LocalDate, source: LocalDate, nodes: NodeRange?) = TemporaryScheduleOverride(
+    id = id,
+    type = TemporaryScheduleOverrideType.MakeUp,
+    targetDate = target.toString(),
+    sourceDate = source.toString(),
+    makeUpStartNode = nodes?.first,
+    makeUpEndNode = nodes?.last,
+)
 
 /** Cancel or restore courses by ID so simultaneous courses remain independent. */
 @Composable
@@ -428,7 +474,7 @@ private fun CancelDayCourseList(
                 period,
                 time,
                 course.location.takeIf { it.isNotBlank() },
-            ).joinToString(" · ")
+            ).joinToString("  ")
             val toggle: () -> Unit = {
                 when {
                     !cancelled -> onApply(planCancelCourse(date, course, newId = { UUID.randomUUID().toString() }))
@@ -479,7 +525,10 @@ private fun MovedCoursesList(
             val open = expanded == key
             SettingsActionRow(
                 icon = Icons.Rounded.SwapHoriz,
-                title = day?.let(::formatShortDate) ?: stringResource(R.string.settings_invalid_date),
+                title = stringResource(
+                    R.string.settings_override_rule_destination,
+                    day?.let { formatLongDate(it) } ?: stringResource(R.string.settings_invalid_date),
+                ),
                 subtitle = stringResource(R.string.settings_override_moves_day, rules.size),
                 onClick = { expanded = if (open) null else key },
                 trailing = {
@@ -510,7 +559,7 @@ private fun MovedCourseRow(
     val from = parseIsoDate(rule.sourceDate)
     val nodes = rule.moveToNodeRange()
     val detail = if (from != null && nodes != null) {
-        stringResource(R.string.settings_override_move_item, formatShortDate(from), nodes.first, nodes.last)
+        stringResource(R.string.settings_override_move_item, formatLongDate(from), nodeSpanText(nodes.first, nodes.last))
     } else {
         stringResource(R.string.settings_override_source_invalid)
     }
@@ -572,6 +621,7 @@ private fun OverrideModeSwitch(
                 Row(
                     modifier = Modifier
                         .weight(1f)
+                        .heightIn(min = 48.dp)
                         .clip(segmentShape)
                         .background(
                             if (active) {
@@ -584,6 +634,7 @@ private fun OverrideModeSwitch(
                             onSelect(mode)
                         },
                     horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = stringResource(
@@ -625,7 +676,7 @@ private fun OverrideSubmitRow(
         Button(
             onClick = onSubmit,
             enabled = enabled,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
         ) {
             Text(
                 if (editing) stringResource(R.string.settings_override_save_edit) else addLabel,
@@ -701,16 +752,16 @@ private fun makeUpHintText(
     scope == MakeUpScope.Nodes && nodes == null -> stringResource(R.string.settings_override_node_invalid)
     scope == MakeUpScope.Nodes -> stringResource(
         R.string.settings_override_makeup_hint_nodes,
-        formatLongDate(targetDate),
+        formatLongDate(sourceDate),
         nodes!!.first,
         nodes.last,
-        formatLongDate(sourceDate),
+        formatLongDate(targetDate),
     )
 
     else -> stringResource(
         R.string.settings_override_makeup_hint,
-        formatLongDate(targetDate),
         formatLongDate(sourceDate),
+        formatLongDate(targetDate),
     )
 }
 
@@ -823,7 +874,10 @@ internal fun temporaryOverridesSubtitle(overrides: List<TemporaryScheduleOverrid
 
 @Composable
 internal fun formatOverrideSummary(rule: TemporaryScheduleOverride): String {
-    return "${formatOverrideRange(rule)} · ${formatOverrideSource(rule)}"
+    val date = formatOverrideRange(rule)
+    val label = if (rule.type == TemporaryScheduleOverrideType.CancelCourse) date
+    else stringResource(R.string.settings_override_rule_destination, date)
+    return "$label，${formatOverrideSource(rule)}"
 }
 
 @Composable

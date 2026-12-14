@@ -13,6 +13,7 @@
         domain="sharedpref"
         path="github_account.xml" />
     <exclude domain="sharedpref" path="extension_secure_config.xml" />
+    <exclude domain="file" path="extensions-v1/" />
     <exclude domain="file" path="notification-outbox/" />
     <exclude domain="file" path="plugin-home-cache/" />
     <exclude domain="sharedpref" path="notice_display_tests.xml" />

@@ -1,0 +1,34 @@
+{
+  "forms": [
+    {
+      "name": "CurSimpleNext",
+      "displayName": "$string:next",
+      "description": "$string:next_desc",
+      "src": "./ets/cards/Next.ets",
+      "uiSyntax": "arkts",
+      "window": { "designWidth": 720, "autoDesignWidth": true },
+      "isDefault": true,
+      "isDynamic": true,
+      "updateEnabled": true,
+      "scheduledUpdateTime": "00:01",
+      "updateDuration": 0,
+      "defaultDimension": "2*2",
+      "supportDimensions": ["2*2"]
+    },
+    {
+      "name": "CurSimpleToday",
+      "displayName": "$string:today",
+      "description": "$string:today_desc",
+      "src": "./ets/cards/Today.ets",
+      "uiSyntax": "arkts",
+      "window": { "designWidth": 720, "autoDesignWidth": true },
+      "isDefault": false,
+      "isDynamic": true,
+      "updateEnabled": true,
+      "scheduledUpdateTime": "00:01",
+      "updateDuration": 0,
+      "defaultDimension": "2*4",
+      "supportDimensions": ["2*4"]
+    }
+  ]
+}

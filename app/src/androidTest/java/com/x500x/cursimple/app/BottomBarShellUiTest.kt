@@ -1,16 +1,23 @@
 package com.x500x.cursimple.app
 
 import androidx.activity.compose.setContent
+import android.content.res.Configuration
+import android.os.LocaleList
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
@@ -22,7 +29,10 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
@@ -32,10 +42,10 @@ import com.x500x.cursimple.app.navigation.AppBottomBar
 import com.x500x.cursimple.app.navigation.BarTab
 import com.x500x.cursimple.app.navigation.MeScreen
 import com.x500x.cursimple.app.navigation.SidebarSettingsPage
-import com.x500x.cursimple.app.navigation.labelRes
 import com.x500x.cursimple.app.theme.ClassScheduleTheme
 import com.x500x.cursimple.core.data.DataStoreUserPreferencesRepository
 import com.x500x.cursimple.core.data.ThemeMode
+import com.x500x.cursimple.core.data.ThemeAccent
 import com.x500x.cursimple.core.data.navigation.AppLayoutSelection
 import com.x500x.cursimple.core.data.navigation.BottomBarSize
 import com.x500x.cursimple.core.data.navigation.DrawerLayout
@@ -53,6 +63,7 @@ import org.junit.Test
 import org.junit.rules.ExternalResource
 import org.junit.rules.RuleChain
 import java.io.File
+import java.util.Locale
 
 /**
  * Bottom bar shell on a dedicated emulator. Needs the layout component pushed to
@@ -150,25 +161,49 @@ class BottomBarShellUiTest {
     @Test fun labelsDoNotOverlapAtNarrowWidthAndLargeFont() {
         assumeTrue(enabled())
         val activity = compose.activity
+        val english = Configuration(activity.resources.configuration).apply { setLocales(LocaleList(Locale.ENGLISH)) }
+        val englishContext = activity.createConfigurationContext(english)
+        val dark = mutableStateOf(false)
+        val testItems = listOf(NavDestination.Schedule, NavDestination.Courses, NavDestination.Reminders, NavDestination.Components)
         compose.activityRule.scenario.onActivity {
             it.setContent {
                 val density = LocalDensity.current
-                CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1.3f)) {
-                    ClassScheduleTheme(themeMode = ThemeMode.Light) {
+                CompositionLocalProvider(
+                    LocalDensity provides Density(density.density, fontScale = 1.3f),
+                    LocalConfiguration provides english,
+                    LocalContext provides englishContext,
+                ) {
+                    ClassScheduleTheme(
+                        themeMode = if (dark.value) ThemeMode.Dark else ThemeMode.Light,
+                        themeAccent = if (dark.value) ThemeAccent.Purple else ThemeAccent.Green,
+                    ) {
                         Box(Modifier.width(320.dp)) {
-                            AppBottomBar(items = items, selected = BarTab.Me, meBadge = true, onSelect = {})
+                            AppBottomBar(items = testItems, selected = BarTab.Me, meBadge = true, onSelect = {})
                         }
                     }
                 }
             }
         }
-        val labels = items.map { "bar-tab-${it.id}" to activity.getString(it.labelRes) } +
-            ("bar-tab-me" to activity.getString(R.string.nav_me))
-        val bounds = labels.map { (tag, label) ->
-            compose.onNode(hasText(label) and hasAnyAncestor(hasTestTag(tag)), useUnmergedTree = true).getBoundsInRoot()
-        }
-        bounds.zipWithNext().forEach { (left, right) ->
-            assertTrue("labels overlap: $left / $right", left.right <= right.left)
+        val labels = listOf("schedule" to "Classes", "courses" to "List", "reminders" to "Alerts",
+            "components" to "Add‑ons", "me" to "Me")
+        for (darkMode in listOf(false, true)) {
+            compose.runOnIdle { dark.value = darkMode }
+            val bounds = labels.map { (id, label) ->
+                val node = compose.onNode(hasText(label) and hasAnyAncestor(hasTestTag("bar-tab-$id")), useUnmergedTree = true)
+                node.assertIsDisplayed()
+                val layouts = mutableListOf<TextLayoutResult>()
+                node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                assertTrue("$label was clipped",
+                    layouts.isNotEmpty() && layouts.none { layout ->
+                        layout.multiParagraph.didExceedMaxLines || (0 until layout.lineCount).any(layout::isLineEllipsized)
+                    })
+                node.getBoundsInRoot()
+            }
+            bounds.zipWithNext().forEach { (left, right) ->
+                assertTrue("labels overlap: $left / $right", left.right <= right.left)
+            }
+            val bar = compose.onNodeWithTag("bottom-bar").captureToImage().asAndroidBitmap()
+            ScreenshotCapture.save(bar, File(context.filesDir, "navigation-qa/bar-en-${if (darkMode) "dark" else "light"}.png"))
         }
     }
 

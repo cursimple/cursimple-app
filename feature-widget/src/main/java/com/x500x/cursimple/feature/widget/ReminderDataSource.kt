@@ -13,12 +13,10 @@ import com.x500x.cursimple.core.data.widget.DataStoreWidgetPreferencesRepository
 import com.x500x.cursimple.core.data.widget.WidgetThemePreferences
 import com.x500x.cursimple.core.data.widget.resolveAccent
 import com.x500x.cursimple.core.data.widget.resolveThemeMode
-import com.x500x.cursimple.core.kernel.time.BeijingTime
 import com.x500x.cursimple.core.kernel.model.DailySchedule
 import com.x500x.cursimple.core.kernel.model.allCoursesWith
 import com.x500x.cursimple.core.reminder.ReminderPlanner
 import kotlinx.coroutines.flow.first
-import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -31,6 +29,7 @@ internal data class ReminderRowData(
     val message: String,
     val countdown: String,
     val accentPrimary: Boolean,
+    val countdownAtMillis: Long? = null,
 ) {
     val stableId: Long = id.hashCode().toLong()
 }
@@ -41,6 +40,7 @@ internal data class ReminderWidgetData(
     val emptyTitle: String,
     val emptySubtitle: String?,
     val rows: List<ReminderRowData>,
+    val refreshAtMillis: Long?,
 )
 
 internal object ReminderDataSource {
@@ -78,11 +78,10 @@ internal object ReminderDataSource {
         val widgetTheme = widgetPreferencesRepository.themePreferencesFlow.first()
             .resolveAccent(userPrefs.themeAccent, userPrefs.themeCustomColorArgb)
             .resolveThemeMode(userPrefs.themeMode)
-        val zone = BeijingTime.zone
-        BeijingTime.setForcedNow(userPrefs.debugForcedDateTime)
-
-        val now = BeijingTime.nowMillis(zone)
-        val today = BeijingTime.todayIn(zone)
+        val clock = userPrefs.widgetClock()
+        val zone = clock.zone
+        val now = clock.nowMillis
+        val today = clock.today
         val termStart = resolveWidgetTermStartDate(
             termProfileRepository = termProfileRepository,
             timingProfile = timingProfile,
@@ -104,8 +103,6 @@ internal object ReminderDataSource {
                     dayPolicy = userPrefs.reminderDayPolicy(),
                 )
             }.getOrDefault(emptyList())
-                .filter { it.triggerAtMillis >= now }
-                .sortedBy { it.triggerAtMillis }
         } else emptyList()
 
         val entries = buildReminderWidgetEntries(
@@ -115,7 +112,8 @@ internal object ReminderDataSource {
             defaults = appContext.reminderWidgetTextDefaults(),
         )
 
-        val rows = entries.map { entry ->
+        val visible = entries.take(WidgetSizeClass.Expanded.reminderRows())
+        val rows = visible.map { entry ->
             val ts = Instant.ofEpochMilli(entry.triggerAtMillis).atZone(zone).toLocalDateTime()
             val isToday = ts.toLocalDate() == today
             val isSoon = (entry.triggerAtMillis - now) <= 60 * 60 * 1000L
@@ -127,6 +125,7 @@ internal object ReminderDataSource {
                 message = entry.message,
                 countdown = appContext.formatCountdown(entry.triggerAtMillis - now),
                 accentPrimary = isToday || isSoon,
+                countdownAtMillis = entry.triggerAtMillis.takeIf { !clock.simulated && it - now in 1 until DAY_MILLIS },
             )
         }
 
@@ -150,6 +149,7 @@ internal object ReminderDataSource {
             emptyTitle = emptyTitle,
             emptySubtitle = emptySubtitle,
             rows = rows,
+            refreshAtMillis = clock.nextRefresh { visible.forEach { reminder(it.triggerAtMillis) } },
         )
     }
 
@@ -165,7 +165,7 @@ internal object ReminderDataSource {
 
     private fun Context.formatCountdown(diffMillis: Long): String {
         if (diffMillis <= 0) return getString(R.string.widget_reminder_countdown_now)
-        val totalMinutes = Duration.ofMillis(diffMillis).toMinutes()
+        val totalMinutes = remainingMinutes(diffMillis)
         return when {
             totalMinutes < 60 ->
                 getString(R.string.widget_reminder_countdown_minutes, totalMinutes.toInt())

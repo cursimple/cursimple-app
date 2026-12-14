@@ -20,6 +20,7 @@ enum class LogCategory(
     Reminder("reminder", R.string.log_category_reminder, listOf("reminder.", "alarm.")),
     Widget("widget", R.string.log_category_widget, listOf("widget.")),
     Plugin("plugin", R.string.log_category_plugin, emptyList()),
+    AiImport("ai_import", R.string.log_category_ai_import, listOf("ai.")),
     General("general", R.string.log_category_general, emptyList()),
     ;
 

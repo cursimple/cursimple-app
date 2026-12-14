@@ -951,7 +951,7 @@ fun PluginWebSessionScreen(
 }
 
 @Composable
-private fun SaveLoginCredentialDialog(
+internal fun SaveLoginCredentialDialog(
     credential: WebLoginCredential,
     isUpdate: Boolean,
     onSave: () -> Unit,

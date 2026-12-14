@@ -1,5 +1,16 @@
 package com.x500x.cursimple.app
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import com.x500x.cursimple.feature.plugin.ui.AppMotion
 import com.x500x.cursimple.feature.plugin.ui.AppSearchField
 import com.x500x.cursimple.feature.plugin.ui.rememberAppHaptics
 import com.x500x.cursimple.feature.plugin.ui.pressFeedback
@@ -18,6 +29,7 @@ import android.content.Context
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.layout.Layout
@@ -29,11 +41,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -77,6 +95,21 @@ internal fun SettingsQuickTile(
     border: BorderStroke? = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
 ) {
     val press = remember { MutableInteractionSource() }
+    val motionEnabled = AppMotion.isMotionEnabled(LocalContext.current)
+    val iconContainer by animateColorAsState(
+        targetValue = if (tile.active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer,
+        animationSpec = if (motionEnabled) {
+            tween(AppMotion.SWITCH_MILLIS, easing = AppMotion.EmphasizedDecelerate)
+        } else snap(),
+        label = "settings_quick_tile_container",
+    )
+    val iconColor by animateColorAsState(
+        targetValue = if (tile.active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+        animationSpec = if (motionEnabled) {
+            tween(AppMotion.SWITCH_MILLIS, easing = AppMotion.EmphasizedDecelerate)
+        } else snap(),
+        label = "settings_quick_tile_icon",
+    )
     Surface(
         interactionSource = press,
         onClick = tile.onClick,
@@ -92,15 +125,13 @@ internal fun SettingsQuickTile(
                 modifier = Modifier
                     .size(34.dp)
                     .clip(RoundedCornerShape(17.dp))
-                    .background(
-                        if (tile.active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer,
-                    ),
+                    .background(iconContainer),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = tile.icon,
                     contentDescription = null,
-                    tint = if (tile.active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                    tint = iconColor,
                     modifier = Modifier.size(19.dp),
                 )
             }
@@ -145,25 +176,62 @@ internal object SettingsHomeLayoutStore {
 internal fun SettingsHomeLayoutToggle(layout: SettingsHomeLayout, onToggle: () -> Unit) {
     val haptics = rememberAppHaptics()
     val toGrid = layout == SettingsHomeLayout.List
+    val motionEnabled = AppMotion.isMotionEnabled(LocalContext.current)
+    val press = remember { MutableInteractionSource() }
+    val rotation = remember { Animatable(0f) }
+    var animationReady by remember { mutableStateOf(false) }
+    LaunchedEffect(layout, motionEnabled) {
+        if (!animationReady) {
+            animationReady = true
+            rotation.snapTo(0f)
+        } else if (motionEnabled) {
+            rotation.snapTo(if (toGrid) -12f else 12f)
+            rotation.animateTo(0f, tween(AppMotion.SWITCH_MILLIS, easing = AppMotion.EmphasizedDecelerate))
+        } else {
+            rotation.snapTo(0f)
+        }
+    }
     Surface(
         onClick = {
             haptics.click()
             onToggle()
         },
+        interactionSource = press,
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.size(48.dp),
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .size(38.dp)
+            .pressFeedback(press, 0.92f),
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = if (toGrid) Icons.Rounded.GridView else Icons.AutoMirrored.Rounded.ViewList,
-                contentDescription = stringResource(
-                    if (toGrid) R.string.settings_layout_to_grid else R.string.settings_layout_to_list,
-                ),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(22.dp),
-            )
+            AnimatedContent(
+                targetState = toGrid,
+                transitionSpec = {
+                    if (motionEnabled) {
+                        (fadeIn(tween(160)) + scaleIn(tween(160), initialScale = 0.9f)).togetherWith(
+                            fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.9f),
+                        )
+                    } else {
+                        androidx.compose.animation.EnterTransition.None.togetherWith(
+                            androidx.compose.animation.ExitTransition.None,
+                        )
+                    }
+                },
+                label = "settings_home_layout_icon",
+            ) { showGrid ->
+                Icon(
+                    imageVector = if (showGrid) Icons.Rounded.GridView else Icons.AutoMirrored.Rounded.ViewList,
+                    contentDescription = stringResource(
+                        if (showGrid) R.string.settings_layout_to_grid else R.string.settings_layout_to_list,
+                    ),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .size(22.dp)
+                        .graphicsLayer { rotationZ = rotation.value },
+                )
+            }
         }
     }
 }

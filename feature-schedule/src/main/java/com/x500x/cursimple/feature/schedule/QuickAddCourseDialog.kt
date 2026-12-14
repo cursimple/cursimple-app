@@ -86,13 +86,14 @@ fun QuickAddCourseDialog(
     var teacher by rememberSaveable { mutableStateOf("") }
     var weekTeachersRaw by rememberSaveable { mutableStateOf("") }
     var pickingWeekTeachers by rememberSaveable { mutableStateOf(false) }
-    // Leave new-course weeks unset rather than assuming current-to-term-end coverage.
-    var startWeekText by rememberSaveable { mutableStateOf("") }
-    var endWeekText by rememberSaveable { mutableStateOf("") }
+    var category by rememberSaveable { mutableStateOf(CourseCategory.Course) }
+    var startWeekInput by rememberSaveable { mutableStateOf<String?>(null) }
+    var endWeekInput by rememberSaveable { mutableStateOf<String?>(null) }
+    val startWeekText = startWeekInput ?: if (category == CourseCategory.Course) "1" else ""
+    val endWeekText = endWeekInput ?: if (category == CourseCategory.Course) maxWeekCount.toString() else ""
     var parity by rememberSaveable { mutableStateOf(WeekParity.All) }
     var customWeeksRaw by rememberSaveable { mutableStateOf("") }
     var pickingWeeks by rememberSaveable { mutableStateOf(false) }
-    var category by rememberSaveable { mutableStateOf(CourseCategory.Course) }
     var byClock by rememberSaveable { mutableStateOf(false) }
     val periods = remember(slotTimes, endNode) { coursePeriodSlots(slotTimes, maxOf(8, endNode)) }
     var selectedStartNode by rememberSaveable(startNode) { mutableIntStateOf(startNode) }
@@ -267,9 +268,7 @@ fun QuickAddCourseDialog(
                         enabled = false,
                         label = {
                             val slotText = if (byClock) "${formatMinuteOfDay(clockStart)}–${formatMinuteOfDay(clockEnd)}"
-                            else slotLabel
-                                ?: if (startNode == endNode) stringResource(R.string.schedule_node_single, startNode)
-                                else stringResource(R.string.schedule_node_range, startNode, endNode)
+                            else slotLabel ?: schedulePeriodText(startNode, endNode)
                             Text(
                                 if (isEventMode) stringResource(R.string.schedule_event_preset_from_slot, slotText)
                                 else slotText
@@ -412,9 +411,9 @@ fun QuickAddCourseDialog(
                                 }
                             },
                             startWeekText = startWeekText,
-                            onStartWeekChange = { startWeekText = it },
+                            onStartWeekChange = { startWeekInput = it },
                             endWeekText = endWeekText,
-                            onEndWeekChange = { endWeekText = it },
+                            onEndWeekChange = { endWeekInput = it },
                             customWeeks = customWeeks,
                             onEditCustomWeeks = { pickingWeeks = true },
                             weeks = weeks,

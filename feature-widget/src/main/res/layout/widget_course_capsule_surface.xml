@@ -72,7 +72,7 @@
                 android:src="@drawable/widget_ic_capsule_notification"
                 android:visibility="gone" />
 
-            <TextView
+            <Chronometer
                 android:id="@+id/capsule_tag"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"

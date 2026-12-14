@@ -31,6 +31,14 @@ internal class PluginPageStorage(context: Context, private val owner: String) {
         write(read() + (key to value))
     }
 
+    fun replaceIfUnchanged(key: String, expected: String, value: String): Boolean = synchronized(lock) {
+        if (value.length > MAX_STORAGE_VALUE_CHARS) throw PluginPageCodeException("storage_full")
+        val current = read()
+        if (current[key] != expected) return@synchronized false
+        if (expected != value) write(current + (key to value))
+        true
+    }
+
     fun remove(key: String) = synchronized(lock) { write(read() - key) }
 
     fun clear() = synchronized(lock) { file.delete() }

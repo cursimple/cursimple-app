@@ -52,6 +52,7 @@ class LocalReleasePreviewUiQaTest {
         }
         compose.onNodeWithContentDescription(activity.getString(R.string.main_open_drawer)).performClick()
         compose.onNodeWithText(activity.getString(R.string.screen_settings)).performClick()
+        compose.onNodeWithText(activity.getString(R.string.settings_advanced_title)).performScrollTo().performClick()
         compose.onNodeWithText(activity.getString(R.string.settings_dest_dev_data)).performScrollTo().performClick()
         compose.onNodeWithText(activity.getString(R.string.settings_dev_release_preview_title)).performScrollTo().performClick()
         compose.onNodeWithText(announcement.highlights.first().title).assertIsDisplayed()

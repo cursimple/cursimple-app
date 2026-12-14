@@ -105,7 +105,7 @@ object ScheduleIcsExporter {
         }.joinToString("").trim('-').take(40)
 }
 
-private fun icsTextLabels(context: Context): IcsTextLabels = IcsTextLabels(
+internal fun icsTextLabels(context: Context): IcsTextLabels = IcsTextLabels(
     exam = context.getString(R.string.ics_description_exam),
     teacherFormat = context.getString(R.string.ics_description_teacher),
     nodesFormat = context.getString(R.string.ics_description_nodes),

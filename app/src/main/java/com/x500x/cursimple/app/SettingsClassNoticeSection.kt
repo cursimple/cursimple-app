@@ -512,7 +512,7 @@ private fun ClassNoticeSkinSettings(
                     scope.launch {
                         ClassNoticeNotifier.notifyPreview(
                             context = app,
-                            content = ClassNoticeGateway.previewContent(app, preferences),
+                            content = ClassNoticeGateway.previewContent(app),
                             preferences = preferences,
                             theme = noticeTheme,
                         )

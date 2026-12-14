@@ -78,7 +78,7 @@ class SystemAlarmRegistryTest {
 
         val label = plan.systemAlarmLabel()
 
-        assertEquals("课表提醒 · 高等数学 · 07:45", label)
+        assertEquals("课表提醒 高等数学 07:45", label)
         assertFalse(label.contains("#"))
     }
 

@@ -6,6 +6,8 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.x500x.cursimple.core.data.AppBackupStores
+import com.x500x.cursimple.core.data.SnapshotDecoder
+import com.x500x.cursimple.core.data.storeJson
 import com.x500x.cursimple.core.data.PreferencesStoreSnapshot
 import com.x500x.cursimple.core.data.exportSnapshot
 import com.x500x.cursimple.core.data.restoreSnapshot
@@ -22,9 +24,10 @@ private val Context.pluginComponentStore by preferencesDataStore(name = "plugin_
 
 class DataStorePluginComponentRepository(
     context: Context,
-    private val json: Json = Json { ignoreUnknownKeys = true; encodeDefaults = true },
+    private val json: Json = storeJson,
 ) : PluginComponentRepository {
     private val store = context.applicationContext.pluginComponentStore
+    private val components = SnapshotDecoder(json, ListSerializer(InstalledPluginComponentRecord.serializer()))
 
     override val installedComponentsFlow: Flow<List<InstalledPluginComponentRecord>> = store.data.map { preferences ->
         preferences.decodeInstalledComponents()
@@ -68,13 +71,8 @@ class DataStorePluginComponentRepository(
         store.restoreSnapshot(snapshot)
     }
 
-    private fun Preferences.decodeInstalledComponents(): List<InstalledPluginComponentRecord> {
-        return this[KEY_INSTALLED_COMPONENTS]?.let { raw ->
-            runCatching {
-                json.decodeFromString(ListSerializer(InstalledPluginComponentRecord.serializer()), raw)
-            }.getOrDefault(emptyList())
-        }.orEmpty()
-    }
+    private fun Preferences.decodeInstalledComponents(): List<InstalledPluginComponentRecord> =
+        components.decodeOrNull(this[KEY_INSTALLED_COMPONENTS]).orEmpty()
 
     private companion object {
         val KEY_INSTALLED_COMPONENTS = stringPreferencesKey("installed_components")

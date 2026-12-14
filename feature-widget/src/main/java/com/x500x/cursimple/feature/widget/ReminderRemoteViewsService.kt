@@ -86,7 +86,7 @@ internal fun buildReminderRow(
     if (!compact) {
         row.setTextViewText(R.id.reminder_date, data.dateLabel)
         row.setTextViewText(R.id.reminder_row_message, data.message)
-        row.setTextViewText(R.id.reminder_countdown, data.countdown)
+        row.setWidgetTimer(R.id.reminder_countdown, data.countdown, data.countdownAtMillis)
     }
     row.applyWidgetTextColors(context, widgetTheme)
     return row

@@ -97,11 +97,21 @@ internal suspend fun qrImageShareIntent(context: Context, bitmap: Bitmap): Inten
     val folder = File(context.cacheDir, "images").apply { mkdirs() }
     val file = File.createTempFile("cursimple-qr-", ".png", folder)
     file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
-    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-    Intent(Intent.ACTION_SEND).apply {
+    imageShareIntent(context, listOf(file))
+}
+
+internal fun imageShareIntent(context: Context, files: List<File>): Intent {
+    val uris = files.map { FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", it) }
+    val intent = if (uris.size == 1) {
+        Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris.single())
+    } else {
+        Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+    }
+    return intent.apply {
         type = "image/png"
-        putExtra(Intent.EXTRA_STREAM, uri)
-        clipData = ClipData.newUri(context.contentResolver, file.name, uri)
+        clipData = ClipData.newUri(context.contentResolver, files.first().name, uris.first()).also { clip ->
+            uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
+        }
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
 }

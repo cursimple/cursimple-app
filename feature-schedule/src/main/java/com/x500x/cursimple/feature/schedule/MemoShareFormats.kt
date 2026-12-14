@@ -88,7 +88,7 @@ internal fun memoShareMarkdown(doc: MemoShareDocument, documentPaths: Map<String
     doc.entries.forEachIndexed { index, entry ->
         if (index > 0) append("\n---\n\n")
         append("#".repeat(noteLevel)).append(' ').append(entry.title).append('\n')
-        if (entry.metaLabels.isNotEmpty()) append('\n').append('*').append(entry.metaLabels.joinToString(" · ")).append("*\n")
+        if (entry.metaLabels.isNotEmpty()) append('\n').append('*').append(entry.metaLabels.joinToString("  ")).append("*\n")
         val body = entry.body.trim('\n').trimEnd()
         if (body.isNotBlank()) {
             append('\n')
@@ -125,7 +125,7 @@ internal fun memoSharePlainText(doc: MemoShareDocument): String = buildString {
     doc.entries.forEachIndexed { index, entry ->
         if (index > 0) append("\n──────────\n\n")
         append(if (doc.single) entry.title else "【${entry.title}】").append('\n')
-        if (entry.metaLabels.isNotEmpty()) append(entry.metaLabels.joinToString(" · ")).append('\n')
+        if (entry.metaLabels.isNotEmpty()) append(entry.metaLabels.joinToString("  ")).append('\n')
         val blocks = parseMemoBlocks(entry.body.trimEnd())
         if (entry.body.isNotBlank() && blocks.isNotEmpty()) {
             append('\n')
@@ -188,7 +188,7 @@ internal fun memoDocxDocumentXml(doc: MemoShareDocument, accentArgb: Int): Strin
     doc.entries.forEach { entry ->
         paragraph(style = if (doc.single) "Title" else "Heading1", runs = listOf(MemoInlineRun(entry.title)))
         if (entry.metaLabels.isNotEmpty()) {
-            paragraph(runs = listOf(MemoInlineRun(entry.metaLabels.joinToString(" · "))), color = MUTED_HEX, size = 18)
+            paragraph(runs = listOf(MemoInlineRun(entry.metaLabels.joinToString("  "))), color = MUTED_HEX, size = 18)
         }
         parseMemoBlocks(entry.body.trimEnd()).forEach { block ->
             when (block) {

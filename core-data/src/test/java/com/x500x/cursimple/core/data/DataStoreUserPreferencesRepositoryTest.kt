@@ -11,6 +11,7 @@ import com.x500x.cursimple.core.data.DataStoreUserPreferencesRepository.Companio
 import com.x500x.cursimple.core.data.DataStoreUserPreferencesRepository.Companion.removeAllSettings
 import com.x500x.cursimple.core.data.DataStoreUserPreferencesRepository.Companion.removeScheduleAppearanceAndDisplay
 import com.x500x.cursimple.core.data.DataStoreUserPreferencesRepository.Companion.updateCustomCourseColor
+import com.x500x.cursimple.core.data.DataStoreUserPreferencesRepository.Companion.writeUpdateNotice
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -18,6 +19,26 @@ import org.junit.Test
 
 class DataStoreUserPreferencesRepositoryTest {
     private val colorsKey = stringPreferencesKey("schedule_custom_course_colors")
+
+    @Test
+    fun `a late beta result cannot set or clear the stable update notice`() {
+        val prefs = mutablePreferencesOf()
+        val code = intPreferencesKey("update_notice_version_code")
+        val name = stringPreferencesKey("update_notice_version_name")
+
+        prefs.writeUpdateNotice(51, "1.1.0-beta.1", expectedBetaChannel = true)
+        assertEquals(null, prefs[code])
+        assertEquals(null, prefs[name])
+
+        prefs.writeUpdateNotice(50, "1.0.2", expectedBetaChannel = false)
+        prefs.writeUpdateNotice(null, expectedBetaChannel = true)
+        assertEquals(50, prefs[code])
+        assertEquals("1.0.2", prefs[name])
+
+        prefs.writeUpdateNotice(null, expectedBetaChannel = false)
+        assertEquals(null, prefs[code])
+        assertEquals(null, prefs[name])
+    }
 
     @Test
     fun `JSON colors preserve legal course ids and unsigned ARGB values`() {

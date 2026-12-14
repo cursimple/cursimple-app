@@ -1,0 +1,33 @@
+{
+  "module": {
+    "name": "entry",
+    "type": "entry",
+    "mainElement": "EntryAbility",
+    "deviceTypes": ["phone", "tablet"],
+    "deliveryWithInstall": true,
+    "pages": "$profile:main_pages",
+    "abilities": [
+      {
+        "name": "EntryAbility",
+        "srcEntry": "./ets/EntryAbility.ets",
+        "icon": "$media:app_icon",
+        "label": "$string:app_name",
+        "startWindowIcon": "$media:app_icon",
+        "startWindowBackground": "$color:surface",
+        "exported": true,
+        "skills": [
+          { "entities": ["entity.system.home"], "actions": ["ohos.want.action.home"] }
+        ]
+      }
+    ],
+    "extensionAbilities": [
+      {
+        "name": "CourseFormAbility",
+        "srcEntry": "./ets/CourseFormAbility.ets",
+        "label": "$string:app_name",
+        "type": "form",
+        "metadata": [{ "name": "ohos.extension.form", "resource": "$profile:form_config" }]
+      }
+    ]
+  }
+}

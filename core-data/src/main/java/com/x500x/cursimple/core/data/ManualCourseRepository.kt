@@ -30,3 +30,9 @@ interface ManualCourseRepository {
     suspend fun clearDeletedCourses()
     suspend fun replaceAll(courses: List<CourseItem>)
 }
+
+/** Select the courses an append would add without replacing an existing manual record. */
+fun newRecognizedCourses(current: List<CourseItem>, proposed: List<CourseItem>): List<CourseItem> {
+    val ids = current.mapTo(hashSetOf(), CourseItem::id)
+    return proposed.filter { ids.add(it.id) }
+}

@@ -86,7 +86,7 @@ internal object SettingsQuickStore {
     private const val PREFS = "settings_ui"
     private const val KEY = "quick_ids"
 
-    val DEFAULT_IDS = listOf("theme_mode", "theme_accent", "background", "current_week", "class_notice", "widget")
+    val DEFAULT_IDS = listOf("theme_mode", "theme_accent", "background", "current_week", "ai_import", "widget")
 
     fun load(context: Context): List<String> =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
@@ -302,7 +302,12 @@ internal fun SettingsQuickSection(
             } else {
                 QuickTilesLayout(state = state, tiles = shown)
             }
-            AnimatedVisibility(visible = addingFromBelow || removing, enter = AppMotion.revealEnter, exit = AppMotion.revealExit) {
+            val quickMotionOn = AppMotion.isMotionEnabled(androidx.compose.ui.platform.LocalContext.current)
+            AnimatedVisibility(
+                visible = addingFromBelow || removing,
+                enter = if (quickMotionOn) AppMotion.revealEnter else androidx.compose.animation.EnterTransition.None,
+                exit = if (quickMotionOn) AppMotion.revealExit else androidx.compose.animation.ExitTransition.None,
+            ) {
                 Text(
                     text = stringResource(
                         when {

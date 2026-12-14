@@ -2,6 +2,7 @@ package com.x500x.cursimple.feature.schedule
 
 import com.x500x.cursimple.feature.plugin.ui.AppCircleIconButton
 import com.x500x.cursimple.feature.plugin.ui.AppOutlinedButton
+import com.x500x.cursimple.feature.plugin.ui.pressFeedback
 import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -628,7 +629,7 @@ private fun NextAlarmCard(
                             color = onContainer,
                         )
                         Text(
-                            text = alarmDayHeader(date, LocalDate.now(zone)) + " · " +
+                            text = alarmDayHeader(date, LocalDate.now(zone)) + " " +
                                 context.systemAlarmRecordTitle(next),
                             style = MaterialTheme.typography.bodyLarge,
                             color = onContainer,
@@ -1146,13 +1147,27 @@ fun ReminderExpandableSection(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val rotation by animateFloatAsState(if (expanded) 180f else 0f, tween(200), label = "expand")
+    val motionEnabled = com.x500x.cursimple.feature.plugin.ui.AppMotion.isMotionEnabled(
+        androidx.compose.ui.platform.LocalContext.current,
+    )
+    val haptics = com.x500x.cursimple.feature.plugin.ui.rememberAppHaptics()
+    val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val rotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = if (motionEnabled) tween(200) else androidx.compose.animation.core.snap(),
+        label = "expand",
+    )
     val state = stringResource(if (expanded) R.string.schedule_state_expanded else R.string.schedule_state_collapsed)
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Surface(
-            onClick = { onExpandedChange(!expanded) },
+            onClick = {
+                haptics.click()
+                onExpandedChange(!expanded)
+            },
+            interactionSource = press,
             modifier = Modifier
                 .fillMaxWidth()
+                .let { mod -> with(mod) { pressFeedback(press) } }
                 .semantics { stateDescription = state },
             shape = RoundedCornerShape(22.dp),
             color = MaterialTheme.colorScheme.surface,
@@ -1179,8 +1194,8 @@ fun ReminderExpandableSection(
         }
         AnimatedVisibility(
             visible = expanded,
-            enter = expandVertically(tween(250)) + fadeIn(tween(200)),
-            exit = shrinkVertically(tween(200)) + fadeOut(tween(150)),
+            enter = if (motionEnabled) expandVertically(tween(250)) + fadeIn(tween(200)) else androidx.compose.animation.EnterTransition.None,
+            exit = if (motionEnabled) shrinkVertically(tween(200)) + fadeOut(tween(150)) else androidx.compose.animation.ExitTransition.None,
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
         }
@@ -1229,5 +1244,5 @@ private fun alarmDayHeader(date: LocalDate, today: LocalDate): String {
         today.plusDays(1) -> stringResource(R.string.schedule_day_tomorrow)
         else -> "${date.monthValue}/${date.dayOfMonth}"
     }
-    return "$day · $weekday"
+    return "$day $weekday"
 }

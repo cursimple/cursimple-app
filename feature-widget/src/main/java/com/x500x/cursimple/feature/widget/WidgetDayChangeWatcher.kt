@@ -4,17 +4,15 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import com.x500x.cursimple.core.reminder.logging.ReminderLogger
+import com.x500x.cursimple.core.reminder.permission.canScheduleExactAlarms
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
-/**
- * Runtime date, clock and unlock broadcasts supplement midnight refresh. Unlock refreshes only
- * stale rendering; Android 8+ requires dynamic registration.
- */
 object WidgetDayChangeWatcher {
 
     @Volatile
@@ -26,10 +24,9 @@ object WidgetDayChangeWatcher {
         val app = context.applicationContext
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_DATE_CHANGED)
-            addAction(Intent.ACTION_TIME_CHANGED)
-            addAction(Intent.ACTION_TIMEZONE_CHANGED)
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_USER_PRESENT)
+            if (!canScheduleExactAlarms(app)) addAction(Intent.ACTION_TIME_TICK)
         }
         runCatching {
             ContextCompat.registerReceiver(app, Receiver(), filter, ContextCompat.RECEIVER_NOT_EXPORTED)
@@ -41,19 +38,13 @@ object WidgetDayChangeWatcher {
 
     private class Receiver : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            if (!WidgetBoundaryRefreshScheduler.mayBeDue(System.currentTimeMillis())) return
             val app = context.applicationContext
-            val dayChanged = intent.action == Intent.ACTION_DATE_CHANGED ||
-                intent.action == Intent.ACTION_TIME_CHANGED ||
-                intent.action == Intent.ACTION_TIMEZONE_CHANGED
+            if (intent.action == Intent.ACTION_TIME_TICK && app.getSystemService(PowerManager::class.java)?.isInteractive != true) return
             val pending = goAsync()
             CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
                 try {
-                    val stale = ScheduleWidgetDataSource.lastRenderedTodayIso
-                        ?.let { it != widgetTodayIso(app) }
-                        ?: false
-                    if (dayChanged || stale) {
-                        ScheduleWidgetUpdater.refreshAll(app)
-                    }
+                    ScheduleWidgetUpdater.refreshDue(app)
                 } catch (error: Throwable) {
                     ReminderLogger.warn(
                         "widget.day_change_watcher.refresh_failure",

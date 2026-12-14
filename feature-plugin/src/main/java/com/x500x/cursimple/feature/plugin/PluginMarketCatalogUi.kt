@@ -1,11 +1,23 @@
 package com.x500x.cursimple.feature.plugin
 
 import com.x500x.cursimple.feature.plugin.ui.AppInfoBlock
+import com.x500x.cursimple.feature.plugin.ui.AppMotion
+import com.x500x.cursimple.feature.plugin.ui.pressFeedback
 import com.x500x.cursimple.feature.plugin.ui.rememberAppHaptics
 import android.text.format.Formatter
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -13,6 +25,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -27,7 +40,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -40,20 +52,28 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -61,6 +81,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
@@ -71,6 +92,117 @@ import com.x500x.cursimple.core.plugin.market.github.MarketSourceCheck
 import com.x500x.cursimple.feature.plugin.ui.AppAlertDialog
 import com.x500x.cursimple.feature.plugin.ui.AppDialogPrimaryButton
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+
+@Composable
+internal fun MarketCatalogTabBar(
+    tab: MarketCatalogTab,
+    onSelectTab: (MarketCatalogTab) -> Unit,
+    installedCount: Int = 0,
+    marketCount: Int = 0,
+    indicatorOffset: Float? = null,
+    modifier: Modifier = Modifier,
+) {
+    val motionEnabled = AppMotion.isMotionEnabled(LocalContext.current)
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val haptics = rememberAppHaptics()
+    val selectedIndex = MarketCatalogTab.entries.indexOf(tab).coerceAtLeast(0)
+    val animatedPosition by animateFloatAsState(
+        targetValue = selectedIndex.toFloat(),
+        animationSpec = if (motionEnabled) {
+            spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
+        } else snap(),
+        label = "catalog_indicator",
+    )
+    val indicatorPosition = (indicatorOffset ?: animatedPosition)
+        .coerceIn(0f, (MarketCatalogTab.entries.size - 1).toFloat())
+    val indicatorColor = MaterialTheme.colorScheme.primary
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp)
+                .drawBehind {
+                    val count = MarketCatalogTab.entries.size
+                    val gap = 4.dp.toPx()
+                    val itemWidth = (size.width - gap * (count - 1)) / count
+                    val visualPosition = if (rtl) (count - 1) - indicatorPosition else indicatorPosition
+                    val x = visualPosition * (itemWidth + gap)
+                    drawRoundRect(
+                        color = indicatorColor,
+                        topLeft = Offset(x, 0f),
+                        size = Size(itemWidth, size.height),
+                        cornerRadius = CornerRadius(size.height / 2f),
+                    )
+                },
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            MarketCatalogTab.entries.forEach { item ->
+                val baseLabel = stringResource(
+                    if (item == MarketCatalogTab.Installed) R.string.plugin_catalog_installed
+                    else R.string.plugin_catalog_market,
+                )
+                val count = if (item == MarketCatalogTab.Installed) installedCount else marketCount
+                val picked = item == tab
+                val tabContentColor by animateColorAsState(
+                    targetValue = if (picked) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    animationSpec = if (motionEnabled) tween(180, easing = AppMotion.EmphasizedDecelerate) else snap(),
+                    label = "catalog_tab_content",
+                )
+                val badgeColor by animateColorAsState(
+                    targetValue = if (picked) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.22f)
+                    else MaterialTheme.colorScheme.surfaceVariant,
+                    animationSpec = if (motionEnabled) tween(180, easing = AppMotion.EmphasizedDecelerate) else snap(),
+                    label = "catalog_badge",
+                )
+                Surface(
+                    onClick = { haptics.click(); onSelectTab(item) },
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        .testTag("catalog-${item.name.lowercase()}")
+                        .semantics { selected = picked; role = Role.Tab },
+                    shape = RoundedCornerShape(50),
+                    color = Color.Transparent,
+                    contentColor = tabContentColor,
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = baseLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (picked) FontWeight.SemiBold else FontWeight.Medium,
+                        )
+                        if (count > 0) {
+                            Spacer(Modifier.width(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = badgeColor,
+                                contentColor = tabContentColor,
+                            ) {
+                                Text(
+                                    text = count.toString(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -86,75 +218,32 @@ internal fun MarketCatalogControls(
     onRefresh: () -> Unit,
     installedCount: Int = 0,
     marketCount: Int = 0,
+    updatableCount: Int = 0,
+    onStartBatchUpdate: (() -> Unit)? = null,
+    showTabs: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
+    val motionEnabled = AppMotion.isMotionEnabled(LocalContext.current)
+    val haptics = rememberAppHaptics()
+    val refreshRotation = if (motionEnabled && isRefreshingReleases) {
+        val transition = rememberInfiniteTransition(label = "catalog_refresh")
+        val rotation by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing)),
+            label = "catalog_refresh_rotation",
+        )
+        rotation
+    } else 0f
+
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Surface(
-            shape = RoundedCornerShape(50),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-        ) {
-            Row(Modifier.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                val haptics = rememberAppHaptics()
-                MarketCatalogTab.entries.forEach { item ->
-                    val baseLabel = stringResource(
-                        if (item == MarketCatalogTab.Installed) R.string.plugin_catalog_installed
-                        else R.string.plugin_catalog_market,
-                    )
-                    val count = if (item == MarketCatalogTab.Installed) installedCount else marketCount
-                    val picked = item == tab
-                    val tabBgColor by animateColorAsState(
-                        targetValue = if (picked) MaterialTheme.colorScheme.primary else Color.Transparent,
-                        animationSpec = tween(200, easing = FastOutSlowInEasing),
-                        label = "CatalogTabBg",
-                    )
-                    val tabContentColor by animateColorAsState(
-                        targetValue = if (picked) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        animationSpec = tween(200, easing = FastOutSlowInEasing),
-                        label = "CatalogTabContent",
-                    )
-                    Surface(
-                        onClick = { haptics.click(); onSelectTab(item) },
-                        modifier = Modifier.weight(1f).heightIn(min = 40.dp)
-                            .testTag("catalog-${item.name.lowercase()}")
-                            .semantics { selected = picked; role = Role.Tab },
-                        shape = RoundedCornerShape(50),
-                        color = tabBgColor,
-                        contentColor = tabContentColor,
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = baseLabel,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = if (picked) FontWeight.SemiBold else FontWeight.Medium,
-                            )
-                            if (count > 0) {
-                                Spacer(Modifier.width(6.dp))
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = if (picked) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.22f)
-                                    else MaterialTheme.colorScheme.surfaceVariant,
-                                    contentColor = if (picked) MaterialTheme.colorScheme.onPrimary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                                ) {
-                                    Text(
-                                        text = count.toString(),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+        if (showTabs) {
+            MarketCatalogTabBar(
+                tab = tab,
+                onSelectTab = onSelectTab,
+                installedCount = installedCount,
+                marketCount = marketCount,
+            )
         }
         AppSearchField(
             query = query,
@@ -198,13 +287,48 @@ internal fun MarketCatalogControls(
                 containerColor = Color.Transparent,
                 borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
             ) {
-                Icon(Icons.Rounded.Refresh, contentDescription = stringResource(R.string.plugin_market_action_refresh), modifier = Modifier.size(20.dp))
+                Icon(
+                    Icons.Rounded.Refresh,
+                    contentDescription = stringResource(R.string.plugin_market_action_refresh),
+                    modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = refreshRotation },
+                )
+            }
+            if (tab == MarketCatalogTab.Installed && updatableCount > 0 && onStartBatchUpdate != null) {
+                Button(
+                    onClick = {
+                        haptics.click()
+                        onStartBatchUpdate()
+                    },
+                    enabled = !isLoading,
+                    modifier = Modifier
+                        .height(38.dp)
+                        .testTag("plugin-batch-update-button"),
+                    shape = RoundedCornerShape(19.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                ) {
+                    Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.plugin_batch_update_entry_count, updatableCount),
+                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                    )
+                }
             }
         }
         AnimatedVisibility(
             visible = isLoading || isRefreshingReleases,
-            enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
-            exit = shrinkVertically(tween(180, easing = FastOutSlowInEasing)) + fadeOut(tween(140)),
+            enter = if (motionEnabled) {
+                expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(180))
+            } else EnterTransition.None,
+            exit = if (motionEnabled) {
+                shrinkVertically(tween(180, easing = FastOutSlowInEasing)) + fadeOut(tween(140))
+            } else ExitTransition.None,
         ) {
             LinearProgressIndicator(
                 modifier = Modifier
@@ -259,14 +383,37 @@ internal fun MarketStatusBadge(label: String, attention: Boolean = false, neutra
 }
 
 @Composable
-internal fun MarketItemSurface(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
+internal fun MarketItemSurface(
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
+    val interactions = remember { MutableInteractionSource() }
+    val haptics = rememberAppHaptics()
+    val surfaceModifier = modifier.fillMaxWidth().then(
+        if (onClick != null) Modifier.pressFeedback(interactions) else Modifier,
+    )
+    val body: @Composable () -> Unit = {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { content() }
+    }
+    if (onClick != null) {
+        Surface(
+            onClick = { haptics.click(); onClick() },
+            interactionSource = interactions,
+            modifier = surfaceModifier,
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            content = body,
+        )
+    } else {
+        Surface(
+            modifier = surfaceModifier,
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            content = body,
+        )
     }
 }
 
@@ -289,12 +436,12 @@ internal fun MarketDetailTopBar(title: String, onBack: () -> Unit) {
         )
         IconButton(
             onClick = onBack,
-            modifier = Modifier.align(Alignment.CenterStart).size(44.dp).testTag("detail-back"),
+            modifier = Modifier.align(Alignment.CenterStart).minimumInteractiveComponentSize().size(38.dp).testTag("detail-back"),
         ) {
             Icon(
                 Icons.AutoMirrored.Rounded.ArrowBack,
                 contentDescription = stringResource(R.string.plugin_action_back),
-                modifier = Modifier.size(22.dp),
+                modifier = Modifier.size(20.dp),
             )
         }
     }
@@ -340,9 +487,13 @@ internal fun MarketInfoBlock(
 /** Collapsible technical section header: icon chip, title, summary and a chevron. */
 @Composable
 internal fun MarketDetailsToggle(expanded: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val interactions = remember { MutableInteractionSource() }
+    val haptics = rememberAppHaptics()
+    val rotation = AppMotion.chevronRotation(expanded)
     Surface(
-        onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
+        onClick = { haptics.click(); onClick() },
+        interactionSource = interactions,
+        modifier = modifier.fillMaxWidth().pressFeedback(interactions),
         shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -386,10 +537,10 @@ internal fun MarketDetailsToggle(expanded: Boolean, onClick: () -> Unit, modifie
                 )
             }
             Icon(
-                if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                Icons.Rounded.ExpandMore,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = rotation },
             )
         }
     }
@@ -425,7 +576,13 @@ internal fun MarketDownloadOverlay(
                 val downloadedLabel = Formatter.formatShortFileSize(context, downloaded)
                 if (total != null) {
                     val fraction = (downloaded.toDouble() / total).coerceIn(0.0, 1.0).toFloat()
-                    LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                    val motionEnabled = AppMotion.isMotionEnabled(context)
+                    val animatedFraction by animateFloatAsState(
+                        targetValue = fraction,
+                        animationSpec = if (motionEnabled) tween(240, easing = AppMotion.EmphasizedDecelerate) else snap(),
+                        label = "download_progress",
+                    )
+                    LinearProgressIndicator(progress = { animatedFraction }, modifier = Modifier.fillMaxWidth())
                     Text(
                         stringResource(R.string.plugin_download_bytes_total, downloadedLabel, Formatter.formatShortFileSize(context, total)),
                         style = MaterialTheme.typography.bodySmall,

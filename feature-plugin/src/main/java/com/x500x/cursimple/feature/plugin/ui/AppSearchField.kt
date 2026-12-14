@@ -1,6 +1,17 @@
 package com.x500x.cursimple.feature.plugin.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -32,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,14 +70,26 @@ fun AppSearchField(
     label: String? = null,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val motionEnabled = AppMotion.isMotionEnabled(LocalContext.current)
+    val colorSpec = if (motionEnabled) tween<androidx.compose.ui.graphics.Color>(150, easing = AppMotion.EmphasizedDecelerate) else snap()
+    val borderColor by animateColorAsState(
+        targetValue = if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+        animationSpec = colorSpec,
+        label = "search_border",
+    )
+    val searchIconColor by animateColorAsState(
+        targetValue = if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = colorSpec,
+        label = "search_icon",
+    )
+    val clearInteractions = remember { MutableInteractionSource() }
+    val haptics = rememberAppHaptics()
+
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(cornerRadius),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            borderWidth,
-            if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-        ),
+        border = BorderStroke(borderWidth, borderColor),
     ) {
         Row(
             modifier = Modifier
@@ -74,7 +98,7 @@ fun AppSearchField(
                 .then(if (label != null) Modifier.padding(vertical = 7.dp) else Modifier),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Rounded.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+            Icon(Icons.Rounded.Search, null, tint = searchIconColor, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 if (label != null) {
@@ -110,17 +134,38 @@ fun AppSearchField(
                     decorationBox = { inner ->
                         Box(contentAlignment = Alignment.CenterStart) {
                             if (query.isEmpty()) {
-                                Text(hint, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                                Text(
+                                    hint,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                             inner()
                         }
                     },
                 )
             }
-            if (query.isNotEmpty()) {
-                IconButton(onClick = { onQueryChange(""); onClear() }, modifier = clearModifier) {
+            AnimatedVisibility(
+                visible = query.isNotEmpty(),
+                enter = if (motionEnabled) {
+                    fadeIn(tween(150, easing = AppMotion.EmphasizedDecelerate)) +
+                        scaleIn(tween(180, easing = AppMotion.EmphasizedDecelerate), initialScale = 0.8f)
+                } else EnterTransition.None,
+                exit = if (motionEnabled) {
+                    fadeOut(tween(100)) + scaleOut(tween(120), targetScale = 0.8f)
+                } else ExitTransition.None,
+            ) {
+                IconButton(
+                    onClick = {
+                        haptics.click()
+                        onQueryChange("")
+                        onClear()
+                    },
+                    interactionSource = clearInteractions,
+                    modifier = clearModifier.pressFeedback(clearInteractions, 0.92f),
+                ) {
                     Surface(
                         shape = CircleShape,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -132,9 +177,8 @@ fun AppSearchField(
                         }
                     }
                 }
-            } else {
-                Spacer(Modifier.width(8.dp))
             }
+            if (query.isEmpty()) Spacer(Modifier.width(8.dp))
         }
     }
 }

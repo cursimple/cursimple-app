@@ -1,27 +1,33 @@
 package com.x500x.cursimple.app.util
 
+import com.x500x.cursimple.core.kernel.logging.DiagnosticRedaction
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.os.Process
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.StringWriter
 import java.io.Writer
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import java.io.BufferedReader
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import com.x500x.cursimple.R
 
 object LogExporter {
+    private val exportFiles = Mutex()
 
     /**
      * Export current-process logcat to cache/logs and return a share Intent; null on failure.
      */
     suspend fun exportRecentLogs(context: Context): Intent? = withContext(Dispatchers.IO) {
-        val file = collectLogs(context) ?: return@withContext null
+        val file = exportFiles.withLock { collectLogs(context) } ?: return@withContext null
         val uri = FileProvider.getUriForFile(
             context,
             "${context.packageName}.fileprovider",
@@ -38,13 +44,27 @@ object LogExporter {
     }
 
     suspend fun clearLogs(context: Context): Boolean = withContext(Dispatchers.IO) {
-        AppDiagnosticsLogger.info("log.clear.manual.start")
-        clearLogFiles(context.cacheDir)
+        exportFiles.withLock {
+            runCatching {
+                DiagnosticsStorage.afterPendingWrites {
+                    DiagnosticsStorage.closeJournals(context.cacheDir)
+                    clearLogFiles(context.cacheDir)
+                }
+            }.getOrDefault(false)
+        }
     }
 
     suspend fun clearExpiredLogs(context: Context): Boolean = withContext(Dispatchers.IO) {
         AppDiagnosticsLogger.info("log.cleanup.periodic.start")
-        val cleared = cleanupExpiredLogFiles(context.cacheDir)
+        val cleared = exportFiles.withLock {
+            runCatching {
+                DiagnosticsStorage.afterPendingWrites {
+                    if (!LogCleanupScheduler.isEnabled(context)) return@afterPendingWrites true
+                    DiagnosticsStorage.trim(context.cacheDir)
+                    cleanupExpiredExports(context.cacheDir)
+                }
+            }.getOrDefault(false)
+        }
         AppDiagnosticsLogger.info("log.cleanup.periodic.finish", mapOf("succeeded" to cleared))
         cleared
     }
@@ -52,33 +72,32 @@ object LogExporter {
     private fun collectLogs(context: Context): File? = runCatching {
         AppDiagnosticsLogger.info("log.export.start")
         val dir = File(context.cacheDir, "logs").apply { mkdirs() }
-        val timestamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-        val target = File(dir, "app-log-$timestamp.txt")
-
+        val timestamp = java.time.Instant.now().toString()
         val pid = Process.myPid().toString()
-        val process = ProcessBuilder(logcatCommand(pid)).redirectErrorStream(true).start()
-
-        target.bufferedWriter().use { writer ->
-            writer.appendLine("# CurSimple log dump")
-            writer.appendLine("# pid=$pid time=$timestamp")
-            writer.appendLine("# device=${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
-            writer.appendLine("# android=${android.os.Build.VERSION.RELEASE} (sdk=${android.os.Build.VERSION.SDK_INT})")
-            writer.appendLine("# app=${context.packageName} version=${com.x500x.cursimple.BuildConfig.VERSION_NAME} (${com.x500x.cursimple.BuildConfig.VERSION_CODE})")
-            writer.appendLine("# notice_diagnostics=receipt-v2")
-            writer.appendLine("# includes app and plugin diagnostics")
-            writer.appendLine("# Scope: app process and app-owned notification records; SystemUI logs are not included.")
-            appendNoticeTests(writer, context)
-            appendAppDiagnostics(writer, AppDiagnosticsFileSink.appDiagnosticsFile(context))
-            appendPluginDiagnostics(writer, PluginFileLogSink.pluginDiagnosticsFile(context))
-            writer.appendLine()
-            writer.appendLine("# ----")
-            writer.appendLine("# Logcat")
-            process.inputStream.bufferedReader().useLines { lines ->
-                lines.forEach { writer.appendLine(it) }
+        val target = File.createTempFile("app-log-", ".txt", dir)
+        try {
+            target.bufferedWriter().use { writer ->
+                writer.appendLine("# CurSimple log dump")
+                writer.appendLine("# pid=$pid time=$timestamp")
+                writer.appendLine("# device=${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
+                writer.appendLine("# android=${android.os.Build.VERSION.RELEASE} (sdk=${android.os.Build.VERSION.SDK_INT})")
+                writer.appendLine("# app=${context.packageName} version=${com.x500x.cursimple.BuildConfig.VERSION_NAME} (${com.x500x.cursimple.BuildConfig.VERSION_CODE})")
+                writer.appendLine("# notice_diagnostics=receipt-v2")
+                writer.appendLine("# includes app and plugin diagnostics")
+                writer.appendLine("# Scope: app process and app-owned notification records; SystemUI logs are not included.")
+                appendNoticeTests(writer, context)
+                appendAppDiagnostics(writer, AppDiagnosticsFileSink.appDiagnosticsFile(context))
+                appendPluginDiagnostics(writer, PluginFileLogSink.pluginDiagnosticsFile(context))
+                writer.appendLine()
+                writer.appendLine("# ----")
+                writer.appendLine("# Logcat")
+                appendLogcat(writer, pid)
             }
+        } catch (failure: Exception) {
+            target.delete()
+            throw failure
         }
-        val exitCode = process.waitFor()
-        AppDiagnosticsLogger.info("log.export.finish", mapOf("file" to target.name, "logcatExitCode" to exitCode))
+        AppDiagnosticsLogger.info("log.export.finish", mapOf("bytes" to target.length()))
         target
     }.onFailure {
         AppDiagnosticsLogger.error("log.export.failure", error = it)
@@ -91,14 +110,44 @@ object LogExporter {
             "--pid=$pid",
             "-v",
             "time",
+            "-t",
+            "3000",
         )
+    }
+
+    private fun appendLogcat(writer: Writer, pid: String) {
+        val process = try {
+            ProcessBuilder(logcatCommand(pid)).redirectErrorStream(true).start()
+        } catch (_: java.io.IOException) {
+            writer.appendLine("# Logcat is unavailable on this device.")
+            return
+        }
+        val readOutput = FutureTask {
+            val output = StringWriter()
+            process.inputStream.bufferedReader().use { copySafeLines(it, output, MAX_SECTION_CHARS) }
+            output.toString()
+        }
+        try {
+            Thread(readOutput, "cursimple-logcat-export").apply {
+                isDaemon = true
+                start()
+            }
+            writer.append(readOutput.get(4, TimeUnit.SECONDS))
+        } catch (_: TimeoutException) {
+            writer.appendLine("# Logcat collection timed out.")
+        } catch (_: ExecutionException) {
+            writer.appendLine("# Logcat is unavailable on this device.")
+        } finally {
+            readOutput.cancel(true)
+            process.destroy()
+        }
     }
 
     internal fun appendNoticeTests(writer: Writer, context: Context) {
         writer.appendLine()
         writer.appendLine("# Notification display snapshot at ${System.currentTimeMillis()}")
         com.x500x.cursimple.app.notice.NoticeDisplayTarget.entries.forEach { target ->
-            runCatching { writer.appendLine(com.x500x.cursimple.app.notice.NoticeDisplayTests.report(context, target)) }
+            runCatching { writer.appendLine(DiagnosticRedaction.text(com.x500x.cursimple.app.notice.NoticeDisplayTests.report(context, target))) }
                 .onFailure { writer.appendLine("# $target snapshot unavailable: ${it.javaClass.simpleName}") }
             writer.appendLine()
         }
@@ -131,13 +180,25 @@ object LogExporter {
         writer.appendLine()
         writer.appendLine("# ----")
         writer.appendLine("# $title")
-        if (!logFile.isFile || logFile.length() == 0L) {
+        val entries = runCatching { DiagnosticsStorage.recent(logFile, MAX_DIAGNOSTIC_CHARS) }.getOrElse {
+            writer.appendLine("# App-owned diagnostics temporarily unavailable.")
+            return
+        }
+        if (entries.isEmpty()) {
             writer.appendLine("# $missingMessage")
             return
         }
-        logFile.bufferedReader().useLines { lines ->
-            lines.forEach { writer.appendLine(it) }
+        entries.forEach { writer.append(DiagnosticRedaction.text(it)) }
+    }
+
+    private fun copySafeLines(reader: BufferedReader, writer: Writer, limit: Int) {
+        var remaining = limit
+        while (remaining > 0) {
+            val line = reader.readLine() ?: return
+            writer.appendLine(DiagnosticRedaction.text(line).take(remaining))
+            remaining -= line.length + 1
         }
+        writer.appendLine("# Section length limit reached.")
     }
 
     internal fun clearLogFiles(cacheDir: File): Boolean = runCatching {
@@ -150,34 +211,23 @@ object LogExporter {
         exportedLogsCleared && appLogsCleared && pluginLogsCleared
     }.getOrDefault(false)
 
-    internal fun cleanupExpiredLogFiles(
+    internal fun cleanupExpiredExports(
         cacheDir: File,
         nowMillis: Long = System.currentTimeMillis(),
-        retentionMillis: Long = LOG_RETENTION_MILLIS,
     ): Boolean = runCatching {
-        val targets = listOf(
-            File(cacheDir, "logs"),
-            File(cacheDir, AppDiagnosticsFileSink.LOG_DIR_NAME),
-            File(cacheDir, PluginFileLogSink.LOG_DIR_NAME),
-        )
-        targets.forEach { target ->
-            if (target.isDirectory) {
-                target.walkBottomUp()
-                    .filter { it.isFile && isExpired(it, nowMillis, retentionMillis) }
-                    .forEach { it.delete() }
-                target.walkBottomUp()
-                    .filter { it.isDirectory && it.listFiles()?.isEmpty() == true }
-                    .forEach { it.delete() }
-            } else if (target.isFile && isExpired(target, nowMillis, retentionMillis)) {
-                target.delete()
+        val exports = File(cacheDir, "logs")
+        if (!exports.exists()) return@runCatching true
+        val files = exports.listFiles() ?: return@runCatching false
+        var success = true
+        files.forEach { file ->
+            if (file.isFile && nowMillis - file.lastModified() >= EXPORT_RETENTION_MILLIS && !file.delete()) {
+                success = false
             }
         }
-        true
+        success
     }.getOrDefault(false)
 
-    private fun isExpired(file: File, nowMillis: Long, retentionMillis: Long): Boolean {
-        return nowMillis - file.lastModified() >= retentionMillis
-    }
-
-    private val LOG_RETENTION_MILLIS = TimeUnit.DAYS.toMillis(3)
+    private val EXPORT_RETENTION_MILLIS = TimeUnit.DAYS.toMillis(3)
+    private const val MAX_DIAGNOSTIC_CHARS = 4 * 1024 * 1024
+    private const val MAX_SECTION_CHARS = 768 * 1024
 }

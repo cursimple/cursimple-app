@@ -179,7 +179,7 @@ class CourseLibraryManagementUiTest {
     @Test
     fun eventSourceChoicesShareTheCourseFiltersHorizontalPillLayout() {
         showLibrary(MutableStateFlow(listOf(pluginEvent)))
-        val courseFilter = compose.onNodeWithText("By weekday").fetchSemanticsNode().boundsInRoot
+        val courseFilter = compose.onNodeWithTag("course-filter-ByWeekday").fetchSemanticsNode().boundsInRoot
         compose.onNodeWithText("Events ", substring = true).performClick()
 
         val sourceRow = listOf("Plugin", "UserCreated", "all", "clear")
@@ -263,6 +263,7 @@ class CourseLibraryManagementUiTest {
             val factory = ScheduleViewModelFactory(
                 appContext = context,
                 scheduleRepository = container.scheduleRepository,
+                scheduleImports = container.scheduleImports,
                 pluginManager = container.pluginManager,
                 reminderCoordinator = container.reminderCoordinator,
                 manualCourseRepository = container.manualCourseRepository,

@@ -20,6 +20,7 @@ import com.x500x.cursimple.core.data.ClassNoticePreferences
 import com.x500x.cursimple.core.data.ClassNoticeSkin
 import com.x500x.cursimple.core.reminder.logging.ReminderLogger
 import com.x500x.cursimple.core.reminder.permission.VendorRom
+import com.x500x.cursimple.core.reminder.permission.canScheduleExactAlarms
 
 /**
  * Inspect channels, promotion and vendor status together. Stable English field names keep
@@ -97,6 +98,13 @@ object ClassNoticeDiagnostics {
 
             add("notifications.enabled" to NotificationManagerCompat.from(app).areNotificationsEnabled().toString())
             add("permission.post_notifications" to postPermissionState(app))
+            add("permission.exact_alarm" to canScheduleExactAlarms(app).toString())
+            add("pref.advance_minutes" to preferences.advanceMinutes.toString())
+            ClassNoticeScheduler.lastWakeup(app)?.let { (trigger, received) ->
+                add("class_alarm.last_trigger_ms" to trigger.toString())
+                add("class_alarm.last_received_ms" to received.toString())
+                add("class_alarm.last_delay_ms" to (received - trigger).toString())
+            }
             listOf(ClassNoticeNotifier.CHANNEL_ID, ClassNoticeNotifier.CHANNEL_ID_QUIET).forEach { id ->
                 addAll(channelState(manager, id))
             }

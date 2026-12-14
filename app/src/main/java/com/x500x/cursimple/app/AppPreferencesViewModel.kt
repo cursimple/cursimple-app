@@ -153,6 +153,34 @@ class AppPreferencesViewModel(
         }
     }
 
+    fun setScheduleBannerEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.setScheduleBannerEnabled(enabled) }
+    }
+
+    fun setScheduleBannerUpcomingClassEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.setScheduleBannerUpcomingClassEnabled(enabled) }
+    }
+
+    fun setScheduleBannerUpcomingClassMinutes(minutes: Int) {
+        viewModelScope.launch { repository.setScheduleBannerUpcomingClassMinutes(minutes) }
+    }
+
+    fun setScheduleBannerFestivalsEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.setScheduleBannerFestivalsEnabled(enabled) }
+    }
+
+    fun setScheduleBannerSolarTermsEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.setScheduleBannerSolarTermsEnabled(enabled) }
+    }
+
+    fun setScheduleBannerDailyTipsEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.setScheduleBannerDailyTipsEnabled(enabled) }
+    }
+
+    fun dismissScheduleBanner(date: LocalDate, bannerId: String) {
+        viewModelScope.launch { repository.dismissScheduleBanner(date, bannerId) }
+    }
+
     fun setClassNoticeAdvanceMinutes(minutes: Int) {
         viewModelScope.launch {
             repository.setClassNoticeAdvanceMinutes(minutes)
@@ -542,12 +570,12 @@ class AppPreferencesViewModel(
         viewModelScope.launch { repository.setMutedUpdateVersionCode(versionCode) }
     }
 
-    fun setUpdateNotice(versionCode: Int, versionName: String) {
-        viewModelScope.launch { repository.setUpdateNotice(versionCode, versionName) }
+    fun setUpdateNotice(versionCode: Int, versionName: String, checkedBetaChannel: Boolean) {
+        viewModelScope.launch { repository.setUpdateNotice(versionCode, versionName, checkedBetaChannel) }
     }
 
-    fun clearUpdateNotice() {
-        viewModelScope.launch { repository.clearUpdateNotice() }
+    fun clearUpdateNotice(checkedBetaChannel: Boolean) {
+        viewModelScope.launch { repository.clearUpdateNotice(checkedBetaChannel) }
     }
 
     fun setPluginRegistryRepo(repo: String) {

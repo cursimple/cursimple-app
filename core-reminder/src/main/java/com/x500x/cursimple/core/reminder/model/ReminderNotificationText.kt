@@ -2,6 +2,7 @@ package com.x500x.cursimple.core.reminder.model
 
 import android.content.Context
 import com.x500x.cursimple.core.kernel.model.ClassSlotTime
+import com.x500x.cursimple.core.kernel.model.formatScheduleNumberRange
 import com.x500x.cursimple.core.kernel.model.weekdayNameRes
 import com.x500x.cursimple.core.reminder.R
 import kotlinx.serialization.SerialName
@@ -74,12 +75,16 @@ fun Context.reminderNotificationMessageText(message: ReminderNotificationMessage
 private fun Context.reminderNotificationNodesText(message: ReminderNotificationMessage): String {
     val label = message.slotLabel.trim()
     if (label.isEmpty()) {
-        return getString(R.string.reminder_notification_nodes, message.startNode, message.endNode)
+        return if (message.startNode == message.endNode) {
+            getString(R.string.reminder_notification_node, message.startNode)
+        } else {
+            getString(R.string.reminder_notification_nodes, message.startNode, message.endNode)
+        }
     }
     return getString(
         R.string.reminder_notification_nodes_labeled,
         label,
-        "${message.startNode}-${message.endNode}",
+        formatScheduleNumberRange(message.startNode, message.endNode),
     )
 }
 
@@ -107,8 +112,8 @@ fun ReminderNotificationMessage.stableText(): String {
     val date = "${month}月${dayOfMonth}日"
     val weekday = stableWeekdayName(dayOfWeek)
     val timeRange = "$startTime-$endTime"
-    val nodes = "第$startNode-${endNode}节"
-    return "$date $weekday $timeRange · $nodes · ${location.ifBlank { "待定教室" }}"
+    val nodes = "第${formatScheduleNumberRange(startNode, endNode)}节"
+    return "$date $weekday $timeRange $nodes ${location.ifBlank { "待定教室" }}"
 }
 
 private fun Context.weekdayText(dayOfWeek: Int): String =

@@ -450,7 +450,7 @@ fun ReminderPlan.toAppAlarmRecord(
 fun ReminderPlan.systemAlarmLabel(): String {
     val trigger = Instant.ofEpochMilli(triggerAtMillis).atZone(BeijingTime.zone)
     val time = "${trigger.hour.toString().padStart(2, '0')}:${trigger.minute.toString().padStart(2, '0')}"
-    return "课表提醒 · $title · $time"
+    return "课表提醒 $title $time"
 }
 
 enum class AlarmDispatchChannel {

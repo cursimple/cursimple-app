@@ -3,6 +3,7 @@
 package com.x500x.cursimple.app
 
 import com.x500x.cursimple.feature.plugin.ui.AppMotion
+import com.x500x.cursimple.feature.plugin.ui.AppMotion.sharedAxisX
 import com.x500x.cursimple.feature.plugin.ui.AppOutlinedButton
 import com.x500x.cursimple.feature.plugin.ui.AppOutlinedTextField
 import com.x500x.cursimple.core.data.MAX_TIME_COLUMN_WIDTH_DP
@@ -61,6 +62,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
@@ -79,7 +81,6 @@ import androidx.compose.material.icons.rounded.Brightness7
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Dashboard
@@ -92,7 +93,6 @@ import androidx.compose.material.icons.rounded.ViewWeek
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.BatterySaver
-import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Delete
@@ -152,8 +152,8 @@ import kotlin.math.roundToInt
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TimePicker
-import androidx.compose.material3.rememberTimePickerState
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
@@ -162,15 +162,14 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -179,6 +178,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -193,6 +194,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalFocusManager
 import com.x500x.cursimple.R
 import com.x500x.cursimple.app.download.MirrorDownloader
 import com.x500x.cursimple.app.download.mirrorDownloaderLabels
@@ -224,9 +227,6 @@ import com.x500x.cursimple.core.data.MIN_AI_IMPORT_TIMEOUT_SECONDS
 import com.x500x.cursimple.core.data.adaptScheduleBackgroundColorArgb
 import com.x500x.cursimple.core.data.adaptScheduleForegroundColorArgb
 import com.x500x.cursimple.core.data.coerceAiImportTimeoutSeconds
-import com.x500x.cursimple.app.reminder.AlarmDiagnostics
-import com.x500x.cursimple.app.reminder.AlarmDiagnosticsReport
-import com.x500x.cursimple.core.reminder.logging.ReminderLogger
 import com.x500x.cursimple.core.reminder.permission.AlarmSettingsIntents
 import com.x500x.cursimple.core.reminder.permission.canScheduleExactAlarms
 import com.x500x.cursimple.core.reminder.permission.canUseFullScreenIntent
@@ -234,11 +234,12 @@ import com.x500x.cursimple.core.reminder.permission.hasNotificationPermission
 import com.x500x.cursimple.core.reminder.permission.isIgnoringBatteryOptimizations
 import com.x500x.cursimple.core.reminder.permission.launchFirstAvailableSetting
 import com.x500x.cursimple.app.reminder.AutoSilenceController
+import com.x500x.cursimple.app.util.DiagnosticJournal
 import com.x500x.cursimple.app.util.LogCategories
 import com.x500x.cursimple.app.util.LogCategory
+import com.x500x.cursimple.app.util.LogCleanupScheduler
 import com.x500x.cursimple.app.util.LogExporter
 import com.x500x.cursimple.app.webdav.WebDavConfig
-import com.x500x.cursimple.app.notice.ClassNoticeDiagnostics
 import com.x500x.cursimple.app.notice.ClassNoticeNotifier
 import com.x500x.cursimple.app.notice.ClassNoticeOverlay
 import com.x500x.cursimple.core.data.ClassNoticeAnimation
@@ -271,24 +272,32 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.material3.Checkbox
+import com.x500x.cursimple.feature.plugin.ui.AppDialogTone
 import com.x500x.cursimple.feature.widget.WidgetCatalog
 import com.x500x.cursimple.core.reminder.permission.MiuiPermissions
 import com.x500x.cursimple.feature.plugin.ui.AppAlertDialog
+import com.x500x.cursimple.feature.plugin.ui.AppDialogDangerButton
 import com.x500x.cursimple.feature.plugin.ui.AppDialogPrimaryButton
 import com.x500x.cursimple.feature.plugin.ui.AppDialogSecondaryButton
+import com.x500x.cursimple.app.ai.AiConnectionTestState
+import com.x500x.cursimple.app.ai.AiConnectionTestStatus
+import com.x500x.cursimple.app.ai.AiEndpointOrigin
+import com.x500x.cursimple.app.ai.AiImportConfig
+import com.x500x.cursimple.app.ai.AiImportPreset
+import com.x500x.cursimple.app.ai.AiModelDraftField
+import com.x500x.cursimple.app.ai.AiScheduleImportClient
+import com.x500x.cursimple.app.ai.aiEndpointOrNull
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Link
 
-private enum class SettingsDestination {
+enum class SettingsDestination(val diagnostic: Boolean = false) {
     Root,
     ScheduleData,
     TemporaryOverrides,
@@ -319,48 +328,28 @@ private enum class SettingsDestination {
     Sidebar,
     LocalBackup,
     WebDav,
-    AiImport,
     Permissions,
-    DevTime,
-    DevNotice,
-    DevNoticeAod,
-    DevNoticeIsland,
-    DevNoticeCenter,
-    DevAlarm,
-    DevLogs,
-    DevData,
-}
-
-enum class SettingsDestinationKey {
-    LocalBackup,
-    WebDav,
-    AiImport,
-    ScheduleBackground,
-    ScheduleStyle,
-    WidgetBackground,
-
-    TemporaryOverrides,
-
-    /** Open permission setup from the force-stop explanation. */
-    Permissions,
+    DevHome(diagnostic = true),
+    DevTime(diagnostic = true),
+    DevNotice(diagnostic = true),
+    DevNoticeAod(diagnostic = true),
+    DevNoticeIsland(diagnostic = true),
+    DevNoticeCenter(diagnostic = true),
+    DevAlarm(diagnostic = true),
+    DevLogs(diagnostic = true),
+    DevData(diagnostic = true),
 }
 
 enum class SettingsReturnTargetKey {
     ImportExport,
 }
 
-private fun SettingsDestinationKey.toDestination(): SettingsDestination = when (this) {
-    SettingsDestinationKey.LocalBackup -> SettingsDestination.LocalBackup
-    SettingsDestinationKey.WebDav -> SettingsDestination.WebDav
-    SettingsDestinationKey.AiImport -> SettingsDestination.AiImport
-    SettingsDestinationKey.ScheduleBackground -> SettingsDestination.ScheduleBackground
-    SettingsDestinationKey.ScheduleStyle -> SettingsDestination.ScheduleAppearance
-    SettingsDestinationKey.WidgetBackground -> SettingsDestination.WidgetBackground
-    SettingsDestinationKey.TemporaryOverrides -> SettingsDestination.TemporaryOverrides
-    SettingsDestinationKey.Permissions -> SettingsDestination.Permissions
-}
-
 private fun SettingsDestination.parentChain(): List<SettingsDestination> = when (this) {
+    SettingsDestination.DevNoticeAod, SettingsDestination.DevNoticeIsland, SettingsDestination.DevNoticeCenter ->
+        listOf(SettingsDestination.DevHome, SettingsDestination.DevNotice)
+    SettingsDestination.DevTime, SettingsDestination.DevNotice, SettingsDestination.DevAlarm,
+    SettingsDestination.DevLogs, SettingsDestination.DevData -> listOf(SettingsDestination.DevHome)
+
     SettingsDestination.StyleCards,
     SettingsDestination.StyleCourseText,
     SettingsDestination.StyleHeader,
@@ -536,6 +525,8 @@ private fun settingsSearchEntries(
     onPickAppLanguage: () -> Unit,
     onReplayFirstRunGuide: () -> Unit,
     onResetAll: () -> Unit,
+    onOpenAiImport: () -> Unit,
+    onOpenScheduleMcp: () -> Unit,
 ): List<SettingsSearchEntry> {
     val quick = stringResource(R.string.settings_group_quick)
     val schedule = stringResource(R.string.settings_group_schedule)
@@ -834,6 +825,7 @@ private fun settingsSearchEntries(
         listOf(
             stringResource(R.string.settings_widget_home_title),
             stringResource(R.string.settings_widget_open_app_title),
+            stringResource(R.string.settings_widget_open_today_in_day_view),
         ),
         words(stringResource(R.string.settings_search_kw_widget)),
     )
@@ -919,7 +911,8 @@ private fun settingsSearchEntries(
         listOf(stringResource(R.string.settings_sidebar_shortcuts), stringResource(R.string.settings_sidebar_restore_drawer)),
         words("侧边栏 側邊欄 菜单 選單 导航 導覽 底栏 底边栏 布局 版面 sidebar drawer menu navigation layout"),
     )
-    page(SettingsDestination.AiImport, Icons.Rounded.ImageSearch, stringResource(R.string.settings_dest_ai_import), data, emptyList())
+    entries += SettingsSearchEntry(Icons.Rounded.ImageSearch, stringResource(R.string.settings_dest_ai_import), data, onClick = onOpenAiImport)
+    entries += SettingsSearchEntry(Icons.Rounded.Link, stringResource(R.string.schedule_mcp_title), data, onClick = onOpenScheduleMcp)
     entries += SettingsSearchEntry(Icons.Rounded.Language, stringResource(R.string.settings_language), general, onClick = onPickAppLanguage)
     entries += SettingsSearchEntry(
         Icons.Rounded.Explore,
@@ -934,7 +927,7 @@ private fun settingsSearchEntries(
 data class SettingsTopBar(val title: String, val onBack: (() -> Unit)?)
 
 @Composable
-private fun SettingsDestination.title(): String = when (this) {
+internal fun SettingsDestination.title(): String = when (this) {
     SettingsDestination.Root -> stringResource(R.string.settings_dest_root)
     SettingsDestination.ScheduleData -> stringResource(R.string.settings_dest_schedule_data)
     SettingsDestination.TemporaryOverrides -> stringResource(R.string.settings_dest_temporary_overrides)
@@ -965,8 +958,8 @@ private fun SettingsDestination.title(): String = when (this) {
     SettingsDestination.Sidebar -> stringResource(R.string.settings_sidebar_title)
     SettingsDestination.LocalBackup -> stringResource(R.string.ie_local_backup_title)
     SettingsDestination.WebDav -> "WebDAV"
-    SettingsDestination.AiImport -> stringResource(R.string.settings_dest_ai_import)
     SettingsDestination.Permissions -> stringResource(R.string.settings_dest_permissions)
+    SettingsDestination.DevHome -> stringResource(R.string.settings_advanced_title)
     SettingsDestination.DevTime -> stringResource(R.string.settings_dest_dev_time)
     SettingsDestination.DevNotice -> stringResource(R.string.settings_dest_dev_notice)
     SettingsDestination.DevNoticeAod -> stringResource(R.string.notice_test_aod)
@@ -1004,10 +997,6 @@ fun AppSettingsRoute(
     webDavUrl: String,
     webDavUsername: String,
     webDavPassword: String,
-    aiImportApiUrl: String,
-    aiImportApiKey: String,
-    aiImportModel: String,
-    aiImportTimeoutSeconds: Int,
     advancedToolsEnabled: Boolean,
     debugForcedDateTime: LocalDateTime?,
     onPickThemeMode: () -> Unit,
@@ -1105,6 +1094,7 @@ fun AppSettingsRoute(
     onWidgetFrostedGlassEnabledChange: (Boolean) -> Unit = {},
     onWidgetThemeModeChange: (com.x500x.cursimple.core.data.widget.WidgetThemeMode) -> Unit = {},
     onWidgetOpenAppOnDoubleClickChange: (Boolean) -> Unit,
+    onOpenTodayWidgetInDayViewChange: (Boolean) -> Unit = {},
     onWidgetShowEventsChange: (Boolean) -> Unit = {},
     onAppTimeZoneChange: (String?) -> Unit,
     onPluginSourcesChange: (List<String>) -> Unit,
@@ -1120,22 +1110,28 @@ fun AppSettingsRoute(
     onRestoreAppBackup: suspend (AppBackupPayload) -> Unit,
     onWebDavSettingsChange: (String, String, String) -> Unit,
     onTestWebDavSettings: suspend (WebDavConfig) -> Result<Unit>,
-    onAiImportSettingsChange: (String, String, String, Int) -> Unit,
+    onOpenAiImport: () -> Unit,
+    onOpenScheduleMcp: () -> Unit,
     onSetAdvancedTools: (Boolean) -> Unit,
     onSetDebugForcedDateTime: (LocalDateTime?) -> Unit,
     onExportScheduleMetadata: () -> Unit,
     onResetScheduleAppearanceAndDisplay: () -> Unit,
     onResetAllSettings: () -> Unit,
     onReplayFirstRunGuide: () -> Unit,
-    openDestination: SettingsDestinationKey? = null,
+    openDestination: SettingsDestination? = null,
     onOpenDestinationConsumed: () -> Unit = {},
     returnTarget: SettingsReturnTargetKey? = null,
     onReturnTargetReady: () -> Unit = {},
-    onOpenCourseSwap: (LocalDate, LocalDate) -> Unit = { _, _ -> },
+    /** True when opened directly to a subpage from another screen so Back returns to that caller. */
+    hasHostReturnTarget: Boolean = false,
+    /** Incremented by the host when re-selecting Settings directly to return to the settings root. */
+    resetRootNonce: Int = 0,
+    onOpenCourseSwap: (source: LocalDate?, destination: LocalDate?) -> Unit = { _, _ -> },
     courseTitleOf: (String) -> String? = { null },
     /** All timetable courses used by the selected-day cancellation picker. */
     scheduleCourses: List<CourseItem> = emptyList(),
     scheduleTimingProfile: TermTimingProfile? = null,
+    scheduleTermWeekCount: Int = 20,
     onApplyCancelPlan: (CancelCoursePlan) -> Unit = {},
     /** Reports the subpage title and back action so the app bar can replace the menu button. */
     onTopBarChange: (SettingsTopBar?) -> Unit = {},
@@ -1143,34 +1139,23 @@ fun AppSettingsRoute(
 ) {
     val context = LocalContext.current
     val scrollState = rememberScrollState()
+    val diagnosticMenuScroll = rememberScrollState()
+    val noticeMenuScroll = rememberScrollState()
     var backStack by rememberSaveable { mutableStateOf(listOf(SettingsDestination.Root.name)) }
     var settingsReturnReady by rememberSaveable { mutableStateOf(false) }
-    val destination = SettingsDestination.valueOf(backStack.last())
+    val requestedPage = SettingsDestination.valueOf(backStack.last())
+    val destination = if (requestedPage.diagnostic && !advancedToolsEnabled) SettingsDestination.Root else requestedPage
     var settingsQuery by rememberSaveable { mutableStateOf("") }
     var homeLayout by remember { mutableStateOf(SettingsHomeLayoutStore.load(context)) }
     val homeGrid = homeLayout == SettingsHomeLayout.Grid
-    // Restore the root-page scroll offset after visiting subpages.
-    var rootScrollOffset by rememberSaveable { mutableIntStateOf(0) }
     var navDirection by remember { mutableIntStateOf(1) }
     fun navigate(next: SettingsDestination) {
-        if (destination == SettingsDestination.Root) rootScrollOffset = scrollState.value
+        if (destination == next || (next.diagnostic && !advancedToolsEnabled)) return
         navDirection = 1
         backStack = backStack + next.name
     }
-    LaunchedEffect(destination) {
-        if (destination == SettingsDestination.Root) {
-            val target = rootScrollOffset
-            withTimeoutOrNull(ROOT_SCROLL_RESTORE_TIMEOUT_MS) {
-                snapshotFlow { scrollState.maxValue }.first { it >= target }
-            }
-            scrollState.scrollTo(target)
-        } else {
-            scrollState.scrollTo(0)
-        }
-    }
     fun savedDestinationConfigComplete(): Boolean = when (destination) {
         SettingsDestination.WebDav -> WebDavConfig(webDavUrl, webDavUsername, webDavPassword).isComplete
-        SettingsDestination.AiImport -> aiImportApiUrl.isNotBlank() && aiImportApiKey.isNotBlank()
         else -> false
     }
     fun goBack() {
@@ -1180,20 +1165,27 @@ fun AppSettingsRoute(
         }
     }
     fun handleBack() {
-        if (
-            returnTarget == SettingsReturnTargetKey.ImportExport &&
-            (settingsReturnReady || savedDestinationConfigComplete())
-        ) {
+        if (returnTarget == SettingsReturnTargetKey.ImportExport && (settingsReturnReady || savedDestinationConfigComplete())) {
             onReturnTargetReady()
         } else {
             goBack()
         }
     }
+    LaunchedEffect(requestedPage, advancedToolsEnabled) {
+        if (requestedPage.diagnostic && !advancedToolsEnabled) {
+            navDirection = -1
+            backStack = listOf(SettingsDestination.Root.name)
+        }
+    }
     androidx.compose.runtime.LaunchedEffect(openDestination) {
-        val requested = openDestination?.toDestination() ?: return@LaunchedEffect
+        val requested = openDestination ?: return@LaunchedEffect
+        if (requested.diagnostic && !advancedToolsEnabled) {
+            onOpenDestinationConsumed()
+            return@LaunchedEffect
+        }
         navDirection = 1
         backStack = buildList {
-            if (!requested.isStandaloneEntry()) {
+            if (!hasHostReturnTarget && !requested.isStandaloneEntry()) {
                 add(SettingsDestination.Root.name)
                 requested.parentChain().forEach { add(it.name) }
             }
@@ -1201,6 +1193,16 @@ fun AppSettingsRoute(
         }
         settingsReturnReady = false
         onOpenDestinationConsumed()
+    }
+    var lastResetNonce by rememberSaveable { mutableIntStateOf(resetRootNonce) }
+    androidx.compose.runtime.LaunchedEffect(resetRootNonce) {
+        if (resetRootNonce != lastResetNonce) {
+            lastResetNonce = resetRootNonce
+            if (openDestination == null) {
+                navDirection = -1
+                backStack = listOf(SettingsDestination.Root.name)
+            }
+        }
     }
     BackHandler(enabled = backStack.size > 1) {
         handleBack()
@@ -1238,6 +1240,8 @@ fun AppSettingsRoute(
             onPickAppLanguage = onPickAppLanguage,
             onReplayFirstRunGuide = onReplayFirstRunGuide,
             onResetAll = { showResetAllSettingsConfirm = true },
+            onOpenAiImport = onOpenAiImport,
+            onOpenScheduleMcp = onOpenScheduleMcp,
         )
     } else {
         emptyList()
@@ -1371,8 +1375,8 @@ fun AppSettingsRoute(
             SettingsQuickItem("ai_import", dataGroup, SettingsQuickTileSpec(
                 icon = Icons.Rounded.ImageSearch,
                 title = stringResource(R.string.settings_dest_ai_import),
-                value = aiImportSettingsSubtitle(aiImportApiUrl, aiImportModel),
-                onClick = { navigate(SettingsDestination.AiImport) },
+                value = stringResource(R.string.settings_quick_ai_import_value),
+                onClick = onOpenAiImport,
             )),
             SettingsQuickItem("language", generalGroup, SettingsQuickTileSpec(
                 icon = Icons.Rounded.Language,
@@ -1391,13 +1395,19 @@ fun AppSettingsRoute(
         emptyList()
     }
 
+    val motionEnabled = AppMotion.isMotionEnabled(context)
+    val rtl = LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
     Box(modifier = modifier.fillMaxSize()) {
         CompositionLocalProvider(
             LocalSettingsQuickDrag provides quickDrag.takeIf { destination == SettingsDestination.Root },
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
             // The style preview stays put while pages slide below it, so every change can be watched live.
-            if (destination.showsSchedulePreview()) {
+            AnimatedVisibility(
+                visible = destination.showsSchedulePreview(),
+                enter = if (motionEnabled) AppMotion.revealEnter else androidx.compose.animation.EnterTransition.None,
+                exit = if (motionEnabled) AppMotion.revealExit else androidx.compose.animation.ExitTransition.None,
+            ) {
                 ScheduleAppearancePreview(
                     scheduleTextStyle = scheduleTextStyle,
                     scheduleCardStyle = scheduleCardStyle,
@@ -1416,12 +1426,18 @@ fun AppSettingsRoute(
                 targetState = destination,
                 transitionSpec = {
                     val forward = navDirection >= 0
-                    AppMotion.sharedAxisX(forward)
+                    sharedAxisX(forward, motionEnabled, rtl)
                 },
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().clipToBounds(),
                 label = "SettingsDestinationTransition",
             ) { currentDest ->
-                val pageScrollState = if (currentDest == SettingsDestination.Root) scrollState else rememberScrollState()
+                if (currentDest.diagnostic && !advancedToolsEnabled) return@AnimatedContent
+                val pageScrollState = when (currentDest) {
+                    SettingsDestination.Root -> scrollState
+                    SettingsDestination.DevHome -> diagnosticMenuScroll
+                    SettingsDestination.DevNotice -> noticeMenuScroll
+                    else -> rememberScrollState()
+                }
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1430,6 +1446,7 @@ fun AppSettingsRoute(
                     Column(
                         modifier = Modifier
                             .weight(1f)
+                            .fillMaxWidth()
                             .then(
                                 if (currentDest == SettingsDestination.Root) {
                                     Modifier.onGloballyPositioned { quickDrag.viewport = it.boundsInRoot() }
@@ -1464,17 +1481,36 @@ fun AppSettingsRoute(
                                     SettingsHomeLayoutStore.save(context, homeLayout)
                                 }
                             }
-                            if (settingsQuery.isNotBlank()) {
-                                SettingsSearchResults(
-                                    entries = searchEntries,
-                                    query = settingsQuery,
-                                    onPick = { entry ->
-                                        settingsQuery = ""
-                                        entry.onClick()
-                                    },
-                                )
-                            } else {
-                                SettingsQuickSection(state = quickDrag, items = quickItems)
+                            AnimatedContent(
+                                targetState = settingsQuery.isNotBlank(),
+                                transitionSpec = {
+                                    if (motionEnabled) {
+                                        fadeIn(tween(180, easing = AppMotion.EmphasizedDecelerate)).togetherWith(
+                                            fadeOut(tween(120, easing = AppMotion.EmphasizedAccelerate)),
+                                        )
+                                    } else {
+                                        androidx.compose.animation.EnterTransition.None.togetherWith(
+                                            androidx.compose.animation.ExitTransition.None,
+                                        )
+                                    }
+                                },
+                                label = "settings_search_results",
+                            ) { showingSearch ->
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    if (showingSearch) {
+                                        SettingsSearchResults(
+                                            entries = searchEntries,
+                                            query = settingsQuery,
+                                            onPick = { entry ->
+                                                settingsQuery = ""
+                                                entry.onClick()
+                                            },
+                                        )
+                                    } else {
+                                        SettingsQuickSection(state = quickDrag, items = quickItems)
 
                                 SettingsCardGroup(stringResource(R.string.settings_group_schedule), tiles = homeGrid) {
                                     SettingsActionRow(
@@ -1591,9 +1627,15 @@ fun AppSettingsRoute(
                                     SettingsActionRow(
                                         icon = Icons.Rounded.ImageSearch,
                                         title = stringResource(R.string.settings_dest_ai_import),
-                                        subtitle = aiImportSettingsSubtitle(aiImportApiUrl, aiImportModel),
-                                        onClick = { navigate(SettingsDestination.AiImport) },
+                                        subtitle = stringResource(R.string.settings_ai_import_chat_entry),
+                                        onClick = onOpenAiImport,
                                         quickId = "ai_import",
+                                    )
+                                    SettingsActionRow(
+                                        icon = Icons.Rounded.Link,
+                                        title = stringResource(R.string.schedule_mcp_title),
+                                        subtitle = stringResource(R.string.schedule_mcp_entry),
+                                        onClick = onOpenScheduleMcp,
                                     )
                                 }
 
@@ -1619,12 +1661,22 @@ fun AppSettingsRoute(
                                         onClick = onReplayFirstRunGuide,
                                         quickId = "guide",
                                     )
+                                    if (advancedToolsEnabled) {
+                                        SettingsActionRow(
+                                            icon = Icons.Rounded.BugReport,
+                                            title = stringResource(R.string.settings_advanced_title),
+                                            subtitle = stringResource(R.string.settings_advanced_subtitle),
+                                            onClick = { navigate(SettingsDestination.DevHome) },
+                                        )
+                                    }
                                     SettingsActionRow(
                                         icon = Icons.Rounded.Restore,
                                         title = stringResource(R.string.settings_reset_all_title),
                                         subtitle = stringResource(R.string.settings_reset_all_subtitle),
                                         onClick = { showResetAllSettingsConfirm = true },
                                     )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1638,11 +1690,11 @@ fun AppSettingsRoute(
                                         val fmt = DateTimeFormatter.ofPattern("yyyy/M/d")
                                         val week = LocalContext.current.termWeekText(termWeekLabel(currentWeekIndex))
                                         val source = if (isTermStartFromPlugin(termStartUserDecided, termStartDate)) {
-                                            " · " + stringResource(R.string.settings_term_start_from_plugin)
+                                            "，" + stringResource(R.string.settings_term_start_from_plugin)
                                         } else {
                                             ""
                                         }
-                                        "${fmt.format(it)} · $week$source"
+                                        "${fmt.format(it)} $week$source"
                                     } ?: stringResource(R.string.settings_term_start_unset),
                                     onClick = onPickTermStartDate,
                                     trailing = if (termStartDate != null) {
@@ -1684,6 +1736,8 @@ fun AppSettingsRoute(
                                 timingProfile = scheduleTimingProfile,
                                 holidayCalendar = holidayCalendar,
                                 termStartDate = termStartDate,
+                                termWeekCount = scheduleTermWeekCount,
+                                weekStartDay = scheduleDisplay.weekStartDay,
                                 onApplyCancelPlan = onApplyCancelPlan,
                             )
                         }
@@ -1758,13 +1812,13 @@ fun AppSettingsRoute(
                                 SettingsActionRow(
                                     icon = Icons.Rounded.TextFields,
                                     title = stringResource(R.string.settings_subgroup_course_text),
-                                    subtitle = "${scheduleTextStyle.courseTextSizeSp}sp · ${formatRgbHex(scheduleTextStyle.courseTextColorArgb.toInt())}",
+                                    subtitle = "${scheduleTextStyle.courseTextSizeSp}sp  ${formatRgbHex(scheduleTextStyle.courseTextColorArgb.toInt())}",
                                     onClick = { navigate(SettingsDestination.StyleCourseText) },
                                 )
                                 SettingsActionRow(
                                     icon = Icons.Rounded.ViewWeek,
                                     title = stringResource(R.string.settings_header_style),
-                                    subtitle = "${scheduleTextStyle.headerTextSizeSp}sp · ${formatRgbHex(scheduleTextStyle.headerTextColorArgb.toInt())}",
+                                    subtitle = "${scheduleTextStyle.headerTextSizeSp}sp  ${formatRgbHex(scheduleTextStyle.headerTextColorArgb.toInt())}",
                                     onClick = { navigate(SettingsDestination.StyleHeader) },
                                 )
                                 SettingsActionRow(
@@ -1779,7 +1833,7 @@ fun AppSettingsRoute(
                                 SettingsActionRow(
                                     icon = Icons.Rounded.Quiz,
                                     title = stringResource(R.string.settings_subgroup_exam_text),
-                                    subtitle = "${scheduleTextStyle.examTextSizeSp}sp · ${formatRgbHex(scheduleTextStyle.examTextColorArgb.toInt())}",
+                                    subtitle = "${scheduleTextStyle.examTextSizeSp}sp  ${formatRgbHex(scheduleTextStyle.examTextColorArgb.toInt())}",
                                     onClick = { navigate(SettingsDestination.StyleExamText) },
                                 )
                                 SettingsActionRow(
@@ -2018,6 +2072,16 @@ fun AppSettingsRoute(
                             }
                         }
 
+                        SettingsDestination.DevHome -> AdvancedToolsSection(
+                            debugForcedDateTime = debugForcedDateTime,
+                            onDisable = {
+                                navDirection = -1
+                                backStack = listOf(SettingsDestination.Root.name)
+                                onSetAdvancedTools(false)
+                            },
+                            onNavigate = ::navigate,
+                        )
+
                         SettingsDestination.DevTime -> {
                             AdvancedTimeSection(
                                 debugForcedDateTime = debugForcedDateTime,
@@ -2026,18 +2090,18 @@ fun AppSettingsRoute(
                         }
 
                         SettingsDestination.DevNotice -> {
-                            if (advancedToolsEnabled) NoticeDisplayTestEntries { target ->
+                            NoticeDisplayTestEntries { target ->
                                 navigate(when (target) {
                                     com.x500x.cursimple.app.notice.NoticeDisplayTarget.Aod -> SettingsDestination.DevNoticeAod
                                     com.x500x.cursimple.app.notice.NoticeDisplayTarget.Island -> SettingsDestination.DevNoticeIsland
                                     com.x500x.cursimple.app.notice.NoticeDisplayTarget.Center -> SettingsDestination.DevNoticeCenter
                                 })
                             }
-                            if (advancedToolsEnabled) ClassNoticeTestRows(classNotice)
+                            ClassNoticeTestRows(classNotice)
                         }
 
                         SettingsDestination.DevNoticeAod, SettingsDestination.DevNoticeIsland, SettingsDestination.DevNoticeCenter -> {
-                            if (advancedToolsEnabled) NoticeDisplayTestSection(when (destination) {
+                            NoticeDisplayTestSection(when (currentDest) {
                                 SettingsDestination.DevNoticeAod -> com.x500x.cursimple.app.notice.NoticeDisplayTarget.Aod
                                 SettingsDestination.DevNoticeIsland -> com.x500x.cursimple.app.notice.NoticeDisplayTarget.Island
                                 else -> com.x500x.cursimple.app.notice.NoticeDisplayTarget.Center
@@ -2045,7 +2109,7 @@ fun AppSettingsRoute(
                         }
 
                         SettingsDestination.DevAlarm -> {
-                            if (advancedToolsEnabled) AlarmTestSection()
+                            AlarmTestSection()
                         }
 
                         SettingsDestination.DevLogs -> {
@@ -2449,6 +2513,15 @@ SettingsSwitchRow(
                                     checked = widgetThemePreferences.openAppOnDoubleClickEnabled,
                                     onCheckedChange = onWidgetOpenAppOnDoubleClickChange,
                                 )
+                                if (widgetThemePreferences.openAppOnDoubleClickEnabled) {
+                                    SettingsSwitchRow(
+                                        icon = Icons.Rounded.CalendarMonth,
+                                        title = stringResource(R.string.settings_widget_open_today_in_day_view),
+                                        subtitle = stringResource(R.string.settings_widget_open_today_in_day_view_subtitle),
+                                        checked = widgetThemePreferences.openTodayWidgetInDayView,
+                                        onCheckedChange = onOpenTodayWidgetInDayViewChange,
+                                    )
+                                }
                                 SettingsSwitchRow(
                                     icon = Icons.AutoMirrored.Rounded.EventNote,
                                     title = stringResource(R.string.settings_widget_show_events_title),
@@ -2551,17 +2624,6 @@ SettingsSwitchRow(
                             WebDavAutoBackupPanel(configComplete = WebDavConfig(webDavUrl, webDavUsername, webDavPassword).isComplete)
                         }
 
-                        SettingsDestination.AiImport -> {
-                            AiImportSettingsSection(
-                                apiUrl = aiImportApiUrl,
-                                apiKey = aiImportApiKey,
-                                model = aiImportModel,
-                                timeoutSeconds = aiImportTimeoutSeconds,
-                                onSave = onAiImportSettingsChange,
-                                onSaved = { complete -> settingsReturnReady = complete },
-                            )
-                        }
-
                         SettingsDestination.Permissions -> {
                             PermissionsSection(
                                 classNotice = classNotice,
@@ -2617,14 +2679,6 @@ SettingsSwitchRow(
                         )
                     }
 
-                    if (advancedToolsEnabled && currentDest == SettingsDestination.Root && settingsQuery.isBlank()) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        AdvancedToolsSection(
-                            debugForcedDateTime = debugForcedDateTime,
-                            onSetAdvancedTools = onSetAdvancedTools,
-                            onNavigate = ::navigate,
-                        )
-                    }
                 }
             }
             }
@@ -2873,13 +2927,14 @@ internal fun SettingsRadioRow(
     subtitle: String?,
     selected: Boolean,
     onSelect: () -> Unit,
+    modifier: Modifier = Modifier,
     /** Optional visual at the row's end, e.g. a colour palette preview. */
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val accent = MaterialTheme.colorScheme.primary
     val shape = RoundedCornerShape(14.dp)
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(shape)
             .background(
@@ -3095,7 +3150,12 @@ private fun SettingsDividedRows(
 @Composable
 internal fun SettingsReveal(visible: Boolean, content: @Composable () -> Unit) {
     val inCard = LocalSettingsRowInCard.current
-    AnimatedVisibility(visible = visible, enter = AppMotion.revealEnter, exit = AppMotion.revealExit) {
+    val motionEnabled = AppMotion.isMotionEnabled(LocalContext.current)
+    AnimatedVisibility(
+        visible = visible,
+        enter = if (motionEnabled) AppMotion.revealEnter else androidx.compose.animation.EnterTransition.None,
+        exit = if (motionEnabled) AppMotion.revealExit else androidx.compose.animation.ExitTransition.None,
+    ) {
         if (inCard) {
             SettingsDividedRows(liftable = false, content = content)
         } else {
@@ -3608,73 +3668,8 @@ internal fun PermissionsSection(
     }
 }
 
-/** Load DataStore diagnostics asynchronously and show a loading state. */
-@Composable
-private fun AlarmDiagnosticsDialog(onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    val report by produceState<AlarmDiagnosticsReport?>(initialValue = null, context) {
-        value = withContext(Dispatchers.IO) { AlarmDiagnostics.collect(context) }
-    }
-    AppAlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(22.dp)) },
-        title = { Text(stringResource(R.string.settings_alarm_diagnostics_title)) },
-        text = {
-            Column(
-                modifier = Modifier
-                    .heightIn(max = 420.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    stringResource(R.string.settings_alarm_diagnostics_intro),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                val lines = report?.lines
-                if (lines == null) {
-                    Text(
-                        stringResource(R.string.settings_alarm_diagnostics_loading),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                } else {
-                    lines.forEach { (label, value) ->
-                        Text(
-                            text = "$label: $value",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            AppDialogPrimaryButton(onClick = onDismiss) { Text(stringResource(R.string.settings_close)) }
-        },
-        dismissButton = {
-            val current = report
-            AppDialogSecondaryButton(
-                enabled = current != null,
-                onClick = {
-                    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
-                    clipboard?.setPrimaryClip(
-                        android.content.ClipData.newPlainText(
-                            "cursimple-alarm-diagnostics",
-                            current?.asText().orEmpty(),
-                        ),
-                    )
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.settings_alarm_diagnostics_copied),
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                },
-            ) { Text(stringResource(R.string.settings_alarm_diagnostics_copy)) }
-        },
-    )
-}
-
 /** Current permission-page status. */
-private data class AppPermissionState(
+internal data class AppPermissionState(
     val notification: Boolean,
     val exactAlarm: Boolean,
     val fullScreenIntent: Boolean,
@@ -3692,7 +3687,7 @@ private data class AppPermissionState(
     val miuiShortcut: Boolean?,
 )
 
-private fun readPermissionState(context: Context): AppPermissionState {
+internal fun readPermissionState(context: Context): AppPermissionState {
     return AppPermissionState(
         notification = hasNotificationPermission(context),
         exactAlarm = canScheduleExactAlarms(context),
@@ -4115,15 +4110,6 @@ private fun webDavSettingsSubtitle(url: String, username: String): String {
     }
 }
 
-@Composable
-private fun aiImportSettingsSubtitle(apiUrl: String, model: String): String {
-    return when {
-        apiUrl.isBlank() -> stringResource(R.string.settings_ai_import_subtitle_none)
-        model.isNotBlank() -> stringResource(R.string.settings_ai_import_subtitle_model, model)
-        else -> stringResource(R.string.settings_ai_import_subtitle_configured)
-    }
-}
-
 /** Weekly automatic backup to the saved WebDAV, with how many copies to keep and a "back up now" button. */
 @Composable
 private fun WebDavAutoBackupPanel(configComplete: Boolean) {
@@ -4302,47 +4288,82 @@ private fun WebDavSettingsSection(
 }
 
 @Composable
-private fun AiImportSettingsSection(
+internal fun AiImportSettingsSection(
     apiUrl: String,
     apiKey: String,
     model: String,
     timeoutSeconds: Int,
     onSave: (String, String, String, Int) -> Unit,
     onSaved: (Boolean) -> Unit = {},
+    showPanelTitle: Boolean = true,
+    client: AiScheduleImportClient = remember { AiScheduleImportClient() },
 ) {
     val context = LocalContext.current
-    var apiUrlDraft by rememberSaveable(apiUrl) { mutableStateOf(apiUrl) }
+    val focusManager = LocalFocusManager.current
+    val scope = rememberCoroutineScope()
+    val defaultPreset = AiImportPreset.default.takeIf { apiUrl.isBlank() && apiKey.isBlank() && model.isBlank() }
+    var apiUrlDraft by rememberSaveable(apiUrl) { mutableStateOf(defaultPreset?.endpoint ?: apiUrl) }
     var apiKeyDraft by rememberSaveable(apiKey) { mutableStateOf(apiKey) }
-    var modelDraft by rememberSaveable(model) { mutableStateOf(model) }
+    var modelDraft by rememberSaveable(model) { mutableStateOf(defaultPreset?.model ?: model) }
     var timeoutDraft by rememberSaveable(timeoutSeconds) {
         mutableStateOf(coerceAiImportTimeoutSeconds(timeoutSeconds).toString())
     }
+    var choosingPreset by rememberSaveable { mutableStateOf(false) }
+    val endpoint = remember(apiUrlDraft) { aiEndpointOrNull(apiUrlDraft) }
+    val preset = remember(endpoint) { endpoint?.let(AiImportPreset::forEndpoint) }
+    val invalidAddress = apiUrlDraft.isNotBlank() && endpoint == null
+    val draftConfig = AiImportConfig(apiUrlDraft, apiKeyDraft, modelDraft, timeoutSeconds)
+    var testState by remember(draftConfig, timeoutDraft) { mutableStateOf<AiConnectionTestState>(AiConnectionTestState.Idle) }
 
-    SettingsEditorPanel(title = stringResource(R.string.settings_ai_import_panel_title)) {
+    fun changeAddress(address: String) {
+        val currentOrigin = aiEndpointOrNull(apiUrlDraft)?.let(AiEndpointOrigin::from)
+        val nextOrigin = aiEndpointOrNull(address)?.let(AiEndpointOrigin::from)
+        if (currentOrigin != nextOrigin) {
+            apiKeyDraft = ""
+            modelDraft = ""
+        }
+        apiUrlDraft = address
+    }
+
+    SettingsEditorPanel(title = if (showPanelTitle) stringResource(R.string.settings_ai_import_panel_title) else null) {
+        SettingsActionRow(
+            icon = Icons.Rounded.Tune,
+            title = stringResource(R.string.settings_ai_provider),
+            subtitle = stringResource(preset?.labelRes ?: R.string.settings_ai_provider_custom),
+            onClick = {
+                focusManager.clearFocus()
+                choosingPreset = true
+            },
+        )
         AppOutlinedTextField(
             value = apiUrlDraft,
-            onValueChange = { apiUrlDraft = it },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
+            onValueChange = { changeAddress(it.replace("\n", "").replace("\r", "")) },
+            modifier = Modifier.fillMaxWidth().testTag("ai-settings-url"),
+            maxLines = 3,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
+            isError = invalidAddress,
             label = { Text(stringResource(R.string.settings_ai_import_api_url_label)) },
-            placeholder = { Text("https://api.openai.com/v1/chat/completions") },
-            supportingText = { Text(stringResource(R.string.settings_ai_import_url_hint)) },
+            placeholder = { Text("https://api.example.com/v1") },
+            supportingText = {
+                Text(stringResource(if (invalidAddress) R.string.settings_ai_address_invalid else R.string.settings_ai_import_url_hint))
+            },
         )
         AppOutlinedTextField(
             value = apiKeyDraft,
             onValueChange = { apiKeyDraft = it },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().testTag("ai-settings-key"),
+            enabled = endpoint != null,
             singleLine = true,
             label = { Text(stringResource(R.string.settings_ai_import_key_label)) },
-            placeholder = { Text("sk-...") },
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
         )
-        AppOutlinedTextField(
-            value = modelDraft,
-            onValueChange = { modelDraft = it },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            label = { Text(stringResource(R.string.settings_ai_import_model_label)) },
-            placeholder = { Text("gpt-4o-mini") },
+        AiModelDraftField(
+            config = draftConfig,
+            client = client,
+            onModelChange = { modelDraft = it },
+            modifier = Modifier.testTag("ai-settings-model"),
+            supportingText = { Text(stringResource(R.string.settings_ai_model_needs_vision)) },
         )
         AppOutlinedTextField(
             value = timeoutDraft,
@@ -4363,38 +4384,120 @@ private fun AiImportSettingsSection(
             },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         )
+        fun runSettingsConnectionTest() {
+            if (invalidAddress || endpoint == null || apiKeyDraft.isBlank() ||
+                testState is AiConnectionTestState.Testing
+            ) return
+            val normalizedTimeout = coerceAiImportTimeoutSeconds(
+                timeoutDraft.toIntOrNull() ?: DEFAULT_AI_IMPORT_TIMEOUT_SECONDS,
+            )
+            val probeConfig = AiImportConfig(
+                apiUrl = apiUrlDraft.trim(),
+                apiKey = apiKeyDraft.trim(),
+                model = modelDraft.trim(),
+                timeoutSeconds = normalizedTimeout,
+            )
+            testState = AiConnectionTestState.Testing
+            scope.launch {
+                testState = try {
+                    AiConnectionTestState.Success(client.testConnection(probeConfig))
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    AiConnectionTestState.Failed(failure)
+                }
+            }
+        }
+        AppOutlinedButton(
+            enabled = !invalidAddress && endpoint != null && apiKeyDraft.isNotBlank() &&
+                testState !is AiConnectionTestState.Testing,
+            onClick = ::runSettingsConnectionTest,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("ai-settings-test-connection"),
+        ) {
+            Text(stringResource(R.string.settings_test_connection))
+        }
+        AiConnectionTestStatus(
+            state = testState,
+            onRetry = ::runSettingsConnectionTest,
+        )
         Button(
+            enabled = !invalidAddress,
             onClick = {
                 val normalizedTimeout = coerceAiImportTimeoutSeconds(
                     timeoutDraft.toIntOrNull() ?: DEFAULT_AI_IMPORT_TIMEOUT_SECONDS,
                 )
                 timeoutDraft = normalizedTimeout.toString()
                 onSave(apiUrlDraft, apiKeyDraft, modelDraft, normalizedTimeout)
-                onSaved(apiUrlDraft.isNotBlank() && apiKeyDraft.isNotBlank())
+                onSaved(endpoint != null && apiKeyDraft.isNotBlank())
                 Toast.makeText(
                     context,
                     context.getString(R.string.settings_toast_ai_import_saved),
                     Toast.LENGTH_SHORT,
                 ).show()
             },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         ) {
             Text(stringResource(R.string.settings_save))
         }
+    }
+
+    if (choosingPreset) {
+        AppAlertDialog(
+            onDismissRequest = { choosingPreset = false },
+            modifier = Modifier.widthIn(max = 400.dp).testTag("ai-provider-dialog"),
+            title = { Text(stringResource(R.string.settings_ai_provider)) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AiImportPreset.entries.forEach { option ->
+                        SettingsRadioRow(
+                            title = stringResource(option.labelRes),
+                            subtitle = null,
+                            selected = option == preset,
+                            onSelect = {
+                                changeAddress(option.endpoint)
+                                modelDraft = option.model
+                                choosingPreset = false
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        )
+                    }
+                    SettingsRadioRow(
+                        title = stringResource(R.string.settings_ai_provider_custom),
+                        subtitle = stringResource(R.string.settings_ai_provider_custom_hint),
+                        selected = preset == null,
+                        onSelect = {
+                            if (preset != null) {
+                                changeAddress("")
+                                modelDraft = ""
+                            }
+                            choosingPreset = false
+                        },
+                    )
+                }
+            },
+            confirmButton = {
+                AppDialogSecondaryButton(onClick = { choosingPreset = false }) {
+                    Text(stringResource(R.string.settings_close))
+                }
+            },
+        )
     }
 }
 
 @Composable
 private fun SettingsEditorPanel(
-    title: String,
+    title: String?,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     SettingsCard(dividerStart = 16.dp) {
         Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
+            if (title != null) Text(
                 text = title,
                 style = MaterialTheme.typography.titleSmall.copy(
                     fontSize = 14.sp,
@@ -4410,43 +4513,17 @@ private fun SettingsEditorPanel(
 
 /** Developer tools are grouped into subpages. */
 @Composable
-private fun AdvancedToolsSection(
+internal fun AdvancedToolsSection(
     debugForcedDateTime: LocalDateTime?,
-    onSetAdvancedTools: (Boolean) -> Unit,
+    onDisable: () -> Unit,
     onNavigate: (SettingsDestination) -> Unit,
 ) {
     val context = LocalContext.current
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Icon(
-                imageVector = Icons.Rounded.Code,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp),
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Text(
-                text = stringResource(R.string.settings_advanced_title),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-        Text(
-            text = stringResource(R.string.settings_advanced_subtitle),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+    SettingsCardGroup(stringResource(R.string.diagnostics_tests)) {
         SettingsActionRow(
-            icon = Icons.Rounded.CalendarMonth,
+            icon = Icons.Rounded.AccessTime,
             title = stringResource(R.string.settings_dest_dev_time),
-            subtitle = if (debugForcedDateTime != null) {
-                stringResource(
-                    R.string.settings_dev_time_forced,
-                    DateTimeFormatter.ofPattern("yyyy/M/d EEEE HH:mm").format(debugForcedDateTime),
-                )
-            } else {
-                stringResource(R.string.settings_dev_time_real)
-            },
+            subtitle = debugTimeLabel(debugForcedDateTime),
             onClick = { onNavigate(SettingsDestination.DevTime) },
         )
         SettingsActionRow(
@@ -4461,24 +4538,28 @@ private fun AdvancedToolsSection(
             subtitle = stringResource(R.string.settings_dev_hub_alarm_subtitle),
             onClick = { onNavigate(SettingsDestination.DevAlarm) },
         )
+    }
+    SettingsCardGroup(stringResource(R.string.diagnostics_data)) {
         SettingsActionRow(
-            icon = Icons.Rounded.Code,
+            icon = Icons.AutoMirrored.Rounded.EventNote,
             title = stringResource(R.string.settings_dest_dev_logs),
             subtitle = stringResource(R.string.settings_dev_hub_logs_subtitle),
             onClick = { onNavigate(SettingsDestination.DevLogs) },
         )
         SettingsActionRow(
-            icon = Icons.Rounded.Download,
+            icon = Icons.Rounded.FolderOpen,
             title = stringResource(R.string.settings_dest_dev_data),
             subtitle = stringResource(R.string.settings_dev_hub_data_subtitle),
             onClick = { onNavigate(SettingsDestination.DevData) },
         )
-        AdvancedActionRow(
-            icon = Icons.Rounded.BugReport,
+    }
+    SettingsCard {
+        SettingsActionRow(
+            icon = Icons.Rounded.VisibilityOff,
             title = stringResource(R.string.settings_advanced_disable_title),
             subtitle = stringResource(R.string.settings_dev_disable_subtitle),
             onClick = {
-                onSetAdvancedTools(false)
+                onDisable()
                 Toast.makeText(
                     context,
                     context.getString(R.string.settings_toast_advanced_off),
@@ -4490,68 +4571,51 @@ private fun AdvancedToolsSection(
 }
 
 @Composable
-private fun AdvancedTimeSection(
+private fun debugTimeLabel(time: LocalDateTime?): String = if (time == null) {
+    stringResource(R.string.settings_dev_time_real)
+} else {
+    stringResource(R.string.settings_dev_time_forced, DateTimeFormatter.ofPattern("yyyy/M/d HH:mm").format(time))
+}
+
+@Composable
+internal fun AdvancedTimeSection(
     debugForcedDateTime: LocalDateTime?,
     onSetDebugForcedDateTime: (LocalDateTime?) -> Unit,
 ) {
     val context = LocalContext.current
-    var pendingForcedDate by rememberSaveable { mutableStateOf<LocalDate?>(null) }
-    var showForcedDatePicker by rememberSaveable { mutableStateOf(false) }
-    var showForcedTimePicker by rememberSaveable { mutableStateOf(false) }
-
-    AdvancedActionRow(
-        icon = Icons.Rounded.CalendarMonth,
-        title = stringResource(R.string.settings_dev_time_title),
-        subtitle = if (debugForcedDateTime != null) {
-            stringResource(
-                R.string.settings_dev_time_forced,
-                DateTimeFormatter.ofPattern("yyyy/M/d EEEE HH:mm").format(debugForcedDateTime),
+    var editing by rememberSaveable { mutableStateOf(false) }
+    SettingsCardGroup(stringResource(R.string.diagnostics_clock)) {
+        SettingsActionRow(
+            icon = Icons.Rounded.CalendarMonth,
+            title = stringResource(R.string.settings_dev_time_title),
+            subtitle = debugTimeLabel(debugForcedDateTime),
+            onClick = { editing = true },
+        )
+        if (debugForcedDateTime != null) {
+            SettingsActionRow(
+                icon = Icons.Rounded.Restore,
+                title = stringResource(R.string.settings_dev_time_restore_title),
+                subtitle = stringResource(R.string.settings_dev_time_restore_subtitle),
+                onClick = {
+                    onSetDebugForcedDateTime(null)
+                    Toast.makeText(context, R.string.settings_toast_dev_time_restored, Toast.LENGTH_SHORT).show()
+                },
             )
-        } else {
-            stringResource(R.string.settings_dev_time_real)
-        },
-        onClick = {
-            pendingForcedDate = debugForcedDateTime?.toLocalDate() ?: BeijingTime.today()
-            showForcedDatePicker = true
-        },
+        }
+    }
+    Text(
+        stringResource(R.string.diagnostics_clock_hint),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 4.dp),
     )
-    if (debugForcedDateTime != null) {
-        AdvancedActionRow(
-            icon = Icons.Rounded.Restore,
-            title = stringResource(R.string.settings_dev_time_restore_title),
-            subtitle = stringResource(R.string.settings_dev_time_restore_subtitle),
-            onClick = {
-                onSetDebugForcedDateTime(null)
-                Toast.makeText(
-                    context,
-                    context.getString(R.string.settings_toast_dev_time_restored),
-                    Toast.LENGTH_SHORT,
-                ).show()
-            },
-        )
-    }
-
-    if (showForcedDatePicker) {
-        SettingsDatePickerDialog(
-            initial = pendingForcedDate ?: debugForcedDateTime?.toLocalDate() ?: BeijingTime.today(),
-            onConfirm = { date ->
-                pendingForcedDate = date
-                showForcedDatePicker = false
-                showForcedTimePicker = true
-            },
-            onDismiss = { showForcedDatePicker = false },
-        )
-    }
-
-    if (showForcedTimePicker) {
-        val baseDate = pendingForcedDate ?: debugForcedDateTime?.toLocalDate() ?: BeijingTime.today()
-        ForcedTimePickerDialog(
-            initial = debugForcedDateTime?.toLocalTime() ?: LocalTime.of(8, 0),
-            onDismiss = { showForcedTimePicker = false },
-            onConfirm = { time ->
-                val combined = LocalDateTime.of(baseDate, time)
+    if (editing) {
+        DiagnosticTimeSheet(
+            initial = debugForcedDateTime ?: BeijingTime.today().atTime(8, 0),
+            onDismiss = { editing = false },
+            onConfirm = { combined ->
                 onSetDebugForcedDateTime(combined)
-                showForcedTimePicker = false
+                editing = false
                 Toast.makeText(
                     context,
                     context.getString(
@@ -4567,23 +4631,40 @@ private fun AdvancedTimeSection(
 }
 
 @Composable
-private fun AdvancedLogsSection() {
+internal fun AdvancedLogsSection() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var autoCleanup by remember(context) { mutableStateOf(LogCleanupScheduler.isEnabled(context)) }
+    var confirmClear by rememberSaveable { mutableStateOf(false) }
+    var exporting by remember { mutableStateOf(false) }
+    var clearing by remember { mutableStateOf(false) }
+    var showPluginLog by rememberSaveable { mutableStateOf(false) }
     var enabledCategories by remember(context) {
         mutableStateOf(LogCategory.entries.filter { LogCategories.isEnabled(context, it) }.toSet())
     }
     var showLogCategories by rememberSaveable { mutableStateOf(false) }
-    AdvancedActionRow(
-        icon = Icons.Rounded.Tune,
-        title = stringResource(R.string.settings_dev_log_categories_title),
-        subtitle = stringResource(
-            R.string.settings_dev_log_categories_subtitle,
-            enabledCategories.size,
-            LogCategory.entries.size,
-        ),
-        onClick = { showLogCategories = true },
-    )
+    SettingsCardGroup(stringResource(R.string.diagnostics_recording)) {
+        SettingsSwitchRow(
+            icon = Icons.Rounded.History,
+            title = stringResource(R.string.settings_dev_log_auto_cleanup_title),
+            subtitle = if (autoCleanup) {
+                stringResource(R.string.settings_dev_log_auto_cleanup_on, DiagnosticJournal.MAX_ENTRIES)
+            } else {
+                stringResource(R.string.settings_dev_log_auto_cleanup_off)
+            },
+            checked = autoCleanup,
+            onCheckedChange = { enabled ->
+                LogCleanupScheduler.setEnabled(context, enabled)
+                autoCleanup = enabled
+            },
+        )
+        SettingsActionRow(
+            icon = Icons.Rounded.Tune,
+            title = stringResource(R.string.settings_dev_log_categories_title),
+            subtitle = stringResource(R.string.settings_dev_log_categories_subtitle, enabledCategories.size, LogCategory.entries.size),
+            onClick = { showLogCategories = true },
+        )
+    }
     if (showLogCategories) {
         LogCategoriesDialog(
             enabled = enabledCategories,
@@ -4594,70 +4675,82 @@ private fun AdvancedLogsSection() {
             onDismiss = { showLogCategories = false },
         )
     }
-    AdvancedActionRow(
-        icon = Icons.Rounded.Download,
-        title = stringResource(R.string.settings_dev_export_logs_title),
-        subtitle = stringResource(R.string.settings_dev_export_logs_subtitle),
-        onClick = {
-            scope.launch {
-                val intent = LogExporter.exportRecentLogs(context)
-                if (intent != null) {
-                    runCatching {
-                        val chooser = Intent.createChooser(
-                            intent,
-                            context.getString(R.string.settings_dev_export_logs_title),
-                        ).apply {
-                            clipData = intent.clipData
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    SettingsCardGroup(stringResource(R.string.diagnostics_view_export)) {
+        SettingsActionRow(
+            icon = Icons.Rounded.Extension,
+            title = stringResource(R.string.settings_dev_plugin_log_title),
+            subtitle = stringResource(R.string.settings_dev_plugin_log_subtitle),
+            onClick = { showPluginLog = true },
+        )
+        SettingsActionRow(
+            icon = Icons.Rounded.Download,
+            title = stringResource(R.string.settings_dev_export_logs_title),
+            subtitle = stringResource(if (exporting) R.string.diagnostics_exporting else R.string.settings_dev_export_logs_subtitle),
+            trailing = if (exporting) ({ CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) }) else null,
+            onClick = {
+                if (!exporting && !clearing) {
+                    exporting = true
+                    scope.launch {
+                        try {
+                            shareDiagnosticLogs(context)
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            Toast.makeText(context, R.string.settings_toast_export_logs_failed, Toast.LENGTH_SHORT).show()
+                        } finally {
+                            exporting = false
                         }
-                        context.startActivity(chooser)
-                    }.onFailure {
-                        Toast.makeText(
-                            context,
-                            context.getString(R.string.settings_toast_share_failed, it.message.toString()),
-                            Toast.LENGTH_SHORT,
-                        ).show()
                     }
-                } else {
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.settings_toast_export_logs_failed),
-                        Toast.LENGTH_SHORT,
-                    ).show()
                 }
-            }
-        },
-    )
-    AdvancedActionRow(
-        icon = Icons.Rounded.Delete,
-        title = stringResource(R.string.settings_dev_clear_logs_title),
-        subtitle = stringResource(R.string.settings_dev_clear_logs_subtitle),
-        onClick = {
-            scope.launch {
-                if (LogExporter.clearLogs(context)) {
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.settings_toast_logs_cleared),
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                } else {
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.settings_toast_clear_logs_failed),
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                }
-            }
-        },
-    )
-    var showPluginLog by rememberSaveable { mutableStateOf(false) }
-    AdvancedActionRow(
-        icon = Icons.Rounded.Code,
-        title = stringResource(R.string.settings_dev_plugin_log_title),
-        subtitle = stringResource(R.string.settings_dev_plugin_log_subtitle),
-        onClick = { showPluginLog = true },
-    )
+            },
+        )
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+        AppOutlinedButton(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            enabled = !clearing && !exporting,
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+            onClick = { confirmClear = true },
+        ) {
+            if (clearing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            else Icon(Icons.Rounded.Delete, null, Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.settings_dev_clear_logs_title))
+        }
+        Text(
+            stringResource(R.string.settings_dev_clear_logs_subtitle),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.align(Alignment.CenterHorizontally),
+        )
+    }
+    if (confirmClear) {
+        AppAlertDialog(
+            onDismissRequest = { confirmClear = false },
+            tone = AppDialogTone.Danger,
+            title = { Text(stringResource(R.string.settings_dev_clear_logs_title)) },
+            text = { Text(stringResource(R.string.settings_dev_clear_logs_confirm)) },
+            confirmButton = {
+                AppDialogDangerButton(onClick = {
+                    confirmClear = false
+                    clearing = true
+                    scope.launch {
+                        val message = if (LogExporter.clearLogs(context)) {
+                            R.string.settings_toast_logs_cleared
+                        } else {
+                            R.string.settings_toast_clear_logs_failed
+                        }
+                        clearing = false
+                        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                    }
+                }) { Text(stringResource(R.string.settings_clear_all)) }
+            },
+            dismissButton = {
+                AppDialogSecondaryButton(onClick = { confirmClear = false }) { Text(stringResource(R.string.settings_cancel)) }
+            },
+        )
+    }
     if (showPluginLog) {
         androidx.compose.ui.window.Dialog(
             onDismissRequest = { showPluginLog = false },
@@ -4675,74 +4768,46 @@ private fun AdvancedLogsSection() {
     }
 }
 
-@Composable
-private fun LogCategoriesDialog(
-    enabled: Set<LogCategory>,
-    onToggle: (LogCategory, Boolean) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    AppAlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Rounded.BugReport, contentDescription = null, modifier = Modifier.size(22.dp)) },
-        title = { Text(stringResource(R.string.settings_dev_log_categories_title)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    stringResource(R.string.settings_dev_log_categories_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                LogCategory.entries.forEach { category ->
-                    val checked = category in enabled
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .toggleable(
-                                value = checked,
-                                role = Role.Checkbox,
-                                onValueChange = { onToggle(category, it) },
-                            ),
-                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                    ) {
-                        Checkbox(checked = checked, onCheckedChange = null)
-                        Text(
-                            text = stringResource(category.labelRes),
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            AppDialogPrimaryButton(onClick = onDismiss) { Text(stringResource(R.string.settings_close)) }
-        },
-    )
+private suspend fun shareDiagnosticLogs(context: android.content.Context) {
+    val intent = LogExporter.exportRecentLogs(context)
+    if (intent == null) {
+        Toast.makeText(context, R.string.settings_toast_export_logs_failed, Toast.LENGTH_SHORT).show()
+        return
+    }
+    runCatching {
+        context.startActivity(Intent.createChooser(intent, context.getString(R.string.settings_dev_export_logs_title)).apply {
+            clipData = intent.clipData
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        })
+    }.onFailure {
+        Toast.makeText(context, context.getString(R.string.settings_toast_share_failed, it.message.toString()), Toast.LENGTH_SHORT).show()
+    }
 }
 
 @Composable
-private fun AdvancedDataSection(
+internal fun AdvancedDataSection(
     privateFilesProviderEnabled: Boolean,
     onPrivateFilesProviderEnabledChange: (Boolean) -> Unit,
     onExportScheduleMetadata: () -> Unit,
 ) {
-    SettingsSwitchRow(
-        icon = Icons.Rounded.FolderOpen,
-        title = stringResource(R.string.settings_dev_files_title),
-        subtitle = if (privateFilesProviderEnabled) {
-            stringResource(R.string.settings_dev_files_on)
-        } else {
-            stringResource(R.string.settings_dev_files_off)
-        },
-        checked = privateFilesProviderEnabled,
-        onCheckedChange = onPrivateFilesProviderEnabledChange,
-    )
-    AdvancedActionRow(
-        icon = Icons.Rounded.Schedule,
-        title = stringResource(R.string.settings_dev_export_metadata_title),
-        subtitle = stringResource(R.string.settings_dev_export_metadata_subtitle),
-        onClick = onExportScheduleMetadata,
-    )
-    ReleaseAnnouncementPreviewRow()
+    SettingsCardGroup(stringResource(R.string.diagnostics_file_access)) {
+        SettingsSwitchRow(
+            icon = Icons.Rounded.FolderOpen,
+            title = stringResource(R.string.settings_dev_files_title),
+            subtitle = stringResource(if (privateFilesProviderEnabled) R.string.settings_dev_files_on else R.string.settings_dev_files_off),
+            checked = privateFilesProviderEnabled,
+            onCheckedChange = onPrivateFilesProviderEnabledChange,
+        )
+    }
+    SettingsCardGroup(stringResource(R.string.diagnostics_export_preview)) {
+        SettingsActionRow(
+            icon = Icons.Rounded.Download,
+            title = stringResource(R.string.settings_dev_export_metadata_title),
+            subtitle = stringResource(R.string.settings_dev_export_metadata_subtitle),
+            onClick = onExportScheduleMetadata,
+        )
+        ReleaseAnnouncementPreviewRow()
+    }
 }
 
 /** Load private preview drafts first, then debug assets; resolve images locally. */
@@ -4754,7 +4819,7 @@ private fun ReleaseAnnouncementPreviewRow() {
     var loading by remember { mutableStateOf(false) }
     val previewDirName = com.x500x.cursimple.app.update.RELEASE_PREVIEW_DIR
     val missingMessage = stringResource(R.string.settings_dev_release_preview_missing, previewDirName)
-    AdvancedActionRow(
+    SettingsActionRow(
         icon = Icons.Rounded.NewReleases,
         title = stringResource(R.string.settings_dev_release_preview_title),
         subtitle = if (loading) stringResource(R.string.update_announcement_loading)
@@ -4779,49 +4844,6 @@ private fun ReleaseAnnouncementPreviewRow() {
             onDismiss = { preview = null },
         )
     }
-}
-
-@Composable
-private fun AdvancedActionRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit,
-) {
-    SettingsActionRow(
-        icon = icon,
-        title = title,
-        subtitle = subtitle,
-        onClick = onClick,
-    )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ForcedTimePickerDialog(
-    initial: LocalTime,
-    onDismiss: () -> Unit,
-    onConfirm: (LocalTime) -> Unit,
-) {
-    val state = rememberTimePickerState(
-        initialHour = initial.hour,
-        initialMinute = initial.minute,
-        is24Hour = true,
-    )
-    AppAlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Rounded.AccessTime, contentDescription = null, modifier = Modifier.size(22.dp)) },
-        title = { Text(stringResource(R.string.settings_dev_time_picker_title)) },
-        text = { TimePicker(state = state) },
-        confirmButton = {
-            AppDialogPrimaryButton(onClick = { onConfirm(LocalTime.of(state.hour, state.minute)) }) {
-                Text(stringResource(R.string.settings_confirm))
-            }
-        },
-        dismissButton = {
-            AppDialogSecondaryButton(onClick = onDismiss) { Text(stringResource(R.string.settings_cancel)) }
-        },
-    )
 }
 
 @Composable
@@ -4895,11 +4917,12 @@ internal fun SettingsActionRow(
 internal fun SettingsSwitchRow(
     icon: ImageVector,
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     val inCard = LocalSettingsRowInCard.current
+    val haptics = rememberAppHaptics()
     val shape = if (inCard) RectangleShape else RoundedCornerShape(16.dp)
     Surface(
         modifier = Modifier
@@ -4908,7 +4931,10 @@ internal fun SettingsSwitchRow(
             .toggleable(
                 value = checked,
                 role = Role.Switch,
-                onValueChange = onCheckedChange,
+                onValueChange = {
+                    haptics.click()
+                    onCheckedChange(it)
+                },
             ),
         color = if (inCard) Color.Transparent else MaterialTheme.colorScheme.surface,
         shape = shape,
@@ -4923,7 +4949,7 @@ internal fun SettingsSwitchRow(
             Spacer(modifier = Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 SettingsRowTitle(title)
-                SettingsRowSubtitle(subtitle)
+                if (subtitle != null) SettingsRowSubtitle(subtitle)
             }
             Spacer(modifier = Modifier.width(8.dp))
             Switch(
@@ -5520,7 +5546,15 @@ internal fun SettingsHintText(text: String) {
  * Developer previews can force overlay or system delivery independently of the selected skin.
  */
 @Composable
-private fun ClassNoticeTestRows(classNotice: ClassNoticePreferences) {
+internal fun ClassNoticeTestRows(classNotice: ClassNoticePreferences) {
+    NoticeDiagnosticSettings(classNotice, showLiveSettings = true)
+    SettingsCardGroup(stringResource(R.string.diagnostics_quick_tests)) {
+        QuickNoticeTests(classNotice)
+    }
+}
+
+@Composable
+private fun QuickNoticeTests(classNotice: ClassNoticePreferences) {
     val noticeTheme = com.x500x.cursimple.app.notice.NoticeTheme.current()
     val context = LocalContext.current
     fun warnIfBlocked(preferences: ClassNoticePreferences) {
@@ -5532,39 +5566,7 @@ private fun ClassNoticeTestRows(classNotice: ClassNoticePreferences) {
             ).show()
         }
     }
-    // Diagnostics distinguish vendor notification layers and link to relevant system controls.
-    var showDiagnostics by remember { mutableStateOf(false) }
-    AdvancedActionRow(
-        icon = Icons.Rounded.BugReport,
-        title = stringResource(R.string.settings_dev_notice_diagnostics_title),
-        subtitle = stringResource(R.string.settings_dev_notice_diagnostics_subtitle),
-        onClick = { showDiagnostics = true },
-    )
-    if (showDiagnostics) {
-        ClassNoticeDiagnosticsDialog(classNotice, onDismiss = { showDiagnostics = false })
-    }
-    val channelId = ClassNoticeNotifier.channelIdFor(classNotice)
-    AdvancedActionRow(
-        icon = Icons.Rounded.Tune,
-        title = stringResource(R.string.settings_dev_notice_channel_settings_title),
-        subtitle = stringResource(R.string.settings_dev_notice_channel_settings_subtitle, channelId),
-        onClick = {
-            ClassNoticeNotifier.ensureChannel(context)
-            context.openClassNoticeSettings(channelId)
-        },
-    )
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
-        AdvancedActionRow(
-            icon = Icons.Rounded.CenterFocusStrong,
-            title = stringResource(R.string.settings_dev_notice_promotion_settings_title),
-            subtitle = stringResource(R.string.settings_dev_notice_promotion_settings_subtitle),
-            onClick = {
-                ClassNoticeNotifier.ensureChannel(context)
-                context.openIslandSettings(channelId)
-            },
-        )
-    }
-    AdvancedActionRow(
+    SettingsActionRow(
         icon = Icons.Rounded.NotificationsActive,
         title = stringResource(R.string.settings_dev_notice_test_title),
         subtitle = stringResource(R.string.settings_dev_notice_test_subtitle),
@@ -5573,7 +5575,7 @@ private fun ClassNoticeTestRows(classNotice: ClassNoticePreferences) {
             ClassNoticeNotifier.notifyPreview(context, classNotice, noticeTheme)
         },
     )
-    AdvancedActionRow(
+    SettingsActionRow(
         icon = Icons.Rounded.Layers,
         title = stringResource(R.string.settings_dev_notice_overlay_title),
         subtitle = stringResource(R.string.settings_dev_notice_overlay_subtitle),
@@ -5591,8 +5593,8 @@ private fun ClassNoticeTestRows(classNotice: ClassNoticePreferences) {
             }
         },
     )
-    AdvancedActionRow(
-        icon = Icons.Rounded.Notifications,
+    SettingsActionRow(
+        icon = Icons.Rounded.Dashboard,
         title = stringResource(R.string.settings_dev_notice_system_title),
         subtitle = stringResource(R.string.settings_dev_notice_system_subtitle),
         onClick = {
@@ -5601,7 +5603,7 @@ private fun ClassNoticeTestRows(classNotice: ClassNoticePreferences) {
             ClassNoticeNotifier.notifyPlainTest(context, forced, noticeTheme)
         },
     )
-    AdvancedActionRow(
+    SettingsActionRow(
         icon = Icons.Rounded.Notifications,
         title = stringResource(R.string.settings_dev_notice_plain_title),
         subtitle = stringResource(R.string.settings_dev_notice_plain_subtitle),
@@ -5611,8 +5613,8 @@ private fun ClassNoticeTestRows(classNotice: ClassNoticePreferences) {
             ClassNoticeNotifier.notifyPlainTest(context, forced, noticeTheme)
         },
     )
-    AdvancedActionRow(
-        icon = Icons.Rounded.NotificationsActive,
+    SettingsActionRow(
+        icon = Icons.Rounded.Alarm,
         title = stringResource(R.string.settings_dev_notice_sound_title),
         subtitle = stringResource(R.string.settings_dev_notice_sound_subtitle),
         onClick = {
@@ -5622,71 +5624,3 @@ private fun ClassNoticeTestRows(classNotice: ClassNoticePreferences) {
         },
     )
 }
-
-/** Read cross-process notification diagnostics on IO and include the report in logs. */
-@Composable
-internal fun ClassNoticeDiagnosticsDialog(preferences: ClassNoticePreferences, onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    val lines by produceState<List<Pair<String, String>>?>(initialValue = null, context, preferences) {
-        value = withContext(Dispatchers.IO) {
-            ClassNoticeDiagnostics.report(context, preferences).also { report ->
-                ReminderLogger.info("class_notice.diagnostics.report", report.toMap())
-            }
-        }
-    }
-    AppAlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Rounded.BugReport, contentDescription = null, modifier = Modifier.size(22.dp)) },
-        title = { Text(stringResource(R.string.settings_dev_notice_diagnostics_title)) },
-        text = {
-            Column(
-                modifier = Modifier
-                    .heightIn(max = 420.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    stringResource(R.string.settings_dev_notice_diagnostics_intro),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                val current = lines
-                if (current == null) {
-                    Text(
-                        stringResource(R.string.settings_alarm_diagnostics_loading),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                } else {
-                    current.forEach { (key, value) ->
-                        Text(text = "$key: $value", style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            AppDialogPrimaryButton(onClick = onDismiss) { Text(stringResource(R.string.settings_close)) }
-        },
-        dismissButton = {
-            val current = lines
-            AppDialogSecondaryButton(
-                enabled = current != null,
-                onClick = {
-                    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
-                    clipboard?.setPrimaryClip(
-                        android.content.ClipData.newPlainText(
-                            "cursimple-class-notice-diagnostics",
-                            current?.let(ClassNoticeDiagnostics::asText).orEmpty(),
-                        ),
-                    )
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.settings_dev_notice_diagnostics_copied),
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                },
-            ) { Text(stringResource(R.string.settings_dev_notice_diagnostics_copy)) }
-        },
-    )
-}
-
-private const val ROOT_SCROLL_RESTORE_TIMEOUT_MS = 500L

@@ -49,7 +49,9 @@ object AppLocale {
         runCatching { wrap(context, current(context)) }.getOrDefault(context)
 
     fun wrap(context: Context, language: AppLanguage): Context {
-        val locale = language.toLocale() ?: return context
+        val locale = language.toLocale() ?: return context.also {
+            Locale.setDefault(it.resources.configuration.locales[0])
+        }
         val configuration = Configuration(context.resources.configuration)
         Locale.setDefault(locale)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {

@@ -1,0 +1,31 @@
+{
+  "string": [
+    { "name": "next", "value": "下一節課" },
+    { "name": "next_desc", "value": "查看正在上或即將開始的課程和教室" },
+    { "name": "today", "value": "今日課表" },
+    { "name": "today_desc", "value": "查看今天還沒結束的課程" },
+    { "name": "live", "value": "上課中" },
+    { "name": "connect", "value": "點這裡匯入課表" },
+    { "name": "free", "value": "今天沒有待上的課了" },
+    { "name": "finished", "value": "已匯入的課程都已結束" },
+    { "name": "refresh", "value": "重新整理" },
+    { "name": "manage", "value": "課簡桌面卡片" },
+    { "name": "instructions", "value": "在課簡的「桌面小工具」說明裡匯出鴻蒙卡片資料，再選擇已儲存的 JSON 檔案。課表變動後請重新匯入。時間依本機時區顯示。" },
+    { "name": "choose", "value": "選擇課表檔案" },
+    { "name": "total", "value": "共 %d 節課，最多顯示 3 節" },
+    { "name": "add_next", "value": "新增「下一節課」到桌面" },
+    { "name": "add_today", "value": "新增「今日課表」到桌面" },
+    { "name": "add_manually", "value": "請在桌面開啟服務卡片，搜尋「課簡」並選擇要新增的卡片。" },
+    { "name": "replace", "value": "確認後，此裝置上的課簡卡片將改用這份課表。" },
+    { "name": "apply", "value": "確認匯入" },
+    { "name": "cancel", "value": "取消" },
+    { "name": "clear", "value": "清除卡片資料" },
+    { "name": "clear_detail", "value": "僅清除這些卡片儲存的課表，保留原課表和匯出檔案。" },
+    { "name": "invalid", "value": "無法讀取。請選擇課簡匯出的鴻蒙卡片檔案，大小不超過 1 MB。" },
+    { "name": "updated", "value": "已將更新傳送到 %d 張卡片。" },
+    { "name": "ready", "value": "課表已儲存在本機，可以新增桌面卡片了。" },
+    { "name": "cleared", "value": "已清除卡片資料。" },
+    { "name": "save_failed", "value": "無法修改本機資料，請檢查可用儲存空間後再試。" },
+    { "name": "failed", "value": "未能更新全部卡片，請稍後重試。" }
+  ]
+}

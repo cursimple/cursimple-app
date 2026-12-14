@@ -163,6 +163,10 @@ fun TermManagementScreen(
     }
     val isLongSpan = maxSpanWeeks > 16
 
+    val motionEnabled = com.x500x.cursimple.feature.plugin.ui.AppMotion.isMotionEnabled(
+        androidx.compose.ui.platform.LocalContext.current,
+    )
+    val haptics = com.x500x.cursimple.feature.plugin.ui.rememberAppHaptics()
     Scaffold(
         modifier = modifier.fillMaxSize(),
         topBar = {
@@ -170,7 +174,10 @@ fun TermManagementScreen(
                 title = {
                     AnimatedContent(
                         targetState = selecting,
-                        transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(180)) },
+                        transitionSpec = {
+                            if (motionEnabled) fadeIn(tween(180)) togetherWith fadeOut(tween(180))
+                            else androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+                        },
                         label = "TermTopBarTitle",
                     ) { isSelecting ->
                         Text(
@@ -184,7 +191,13 @@ fun TermManagementScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = { if (selecting) leaveSelection() else onBack() }) {
+                    com.x500x.cursimple.feature.plugin.ui.AppCircleIconButton(
+                        onClick = {
+                            haptics.click()
+                            if (selecting) leaveSelection() else onBack()
+                        },
+                        modifier = Modifier.padding(start = 8.dp, end = 8.dp),
+                    ) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.term_mgmt_back))
                     }
                 },
@@ -216,13 +229,28 @@ fun TermManagementScreen(
                             }
                         }
                     } else {
-                        if (state.terms.size > 1) {
-                            IconButton(onClick = { selecting = true }) {
-                                Icon(Icons.Rounded.Merge, contentDescription = stringResource(R.string.term_merge_action))
+                        Row(
+                            modifier = Modifier.padding(end = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (state.terms.size > 1) {
+                                com.x500x.cursimple.feature.plugin.ui.AppCircleIconButton(
+                                    onClick = {
+                                        haptics.click()
+                                        selecting = true
+                                    },
+                                ) {
+                                    Icon(Icons.Rounded.Merge, contentDescription = stringResource(R.string.term_merge_action))
+                                }
                             }
-                        }
-                        IconButton(onClick = { showCreateSheet = true }) {
-                            Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.term_mgmt_create))
+                            com.x500x.cursimple.feature.plugin.ui.AppCircleIconButton(
+                                onClick = {
+                                    haptics.click()
+                                    showCreateSheet = true
+                                },
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.term_mgmt_create))
+                            }
                         }
                     }
                 },
@@ -234,8 +262,8 @@ fun TermManagementScreen(
         bottomBar = {
             AnimatedVisibility(
                 visible = selecting,
-                enter = slideInVertically { it } + fadeIn(),
-                exit = slideOutVertically { it } + fadeOut(),
+                enter = if (motionEnabled) slideInVertically { it } + fadeIn() else androidx.compose.animation.EnterTransition.None,
+                exit = if (motionEnabled) slideOutVertically { it } + fadeOut() else androidx.compose.animation.ExitTransition.None,
             ) {
                 SelectionBar(
                     hint = stringResource(R.string.term_merge_select_hint),
@@ -539,6 +567,10 @@ private fun TermRow(
     onArchive: () -> Unit = {},
     canArchive: Boolean = false,
 ) {
+    val motionEnabled = com.x500x.cursimple.feature.plugin.ui.AppMotion.isMotionEnabled(
+        androidx.compose.ui.platform.LocalContext.current,
+    )
+    val haptics = com.x500x.cursimple.feature.plugin.ui.rememberAppHaptics()
     val isHighlighted = if (selecting) selected else active
     val containerColor by animateColorAsState(
         targetValue = when {
@@ -547,7 +579,7 @@ private fun TermRow(
             active -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
             else -> MaterialTheme.colorScheme.surface
         },
-        animationSpec = tween(220),
+        animationSpec = if (motionEnabled) tween(220) else androidx.compose.animation.core.snap(),
         label = "TermRowContainerColor",
     )
     val borderColor by animateColorAsState(
@@ -557,7 +589,7 @@ private fun TermRow(
             active -> MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
             else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
         },
-        animationSpec = tween(220),
+        animationSpec = if (motionEnabled) tween(220) else androidx.compose.animation.core.snap(),
         label = "TermRowBorderColor",
     )
     val onContainer = if (isHighlighted) MaterialTheme.colorScheme.onPrimaryContainer
@@ -570,6 +602,7 @@ private fun TermRow(
             .pressFeedback(press)
             .clip(RoundedCornerShape(20.dp))
             .clickable(interactionSource = press, indication = LocalIndication.current) {
+                haptics.click()
                 if (selecting) onToggle() else if (!active) onActivate()
             },
         color = containerColor,

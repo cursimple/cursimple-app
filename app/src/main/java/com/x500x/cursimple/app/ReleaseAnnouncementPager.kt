@@ -33,6 +33,7 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -222,7 +223,7 @@ private fun ReleaseAnnouncementScreen(
                 onClick = {
                     scope.launch { pagerState.animateScrollToPage((pagerState.currentPage - 1 + pageCount) % pageCount) }
                 },
-                modifier = Modifier.size(48.dp),
+                modifier = Modifier.minimumInteractiveComponentSize().size(38.dp),
                 shape = CircleShape,
                 colors = IconButtonDefaults.filledTonalIconButtonColors(
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -232,7 +233,7 @@ private fun ReleaseAnnouncementScreen(
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = stringResource(R.string.update_announcement_prev),
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.size(20.dp),
                 )
             }
             PageDots(
@@ -242,7 +243,7 @@ private fun ReleaseAnnouncementScreen(
             )
             FilledTonalIconButton(
                 onClick = { scope.launch { pagerState.animateScrollToPage((pagerState.currentPage + 1) % pageCount) } },
-                modifier = Modifier.size(48.dp),
+                modifier = Modifier.minimumInteractiveComponentSize().size(38.dp),
                 shape = CircleShape,
                 colors = IconButtonDefaults.filledTonalIconButtonColors(
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -252,7 +253,7 @@ private fun ReleaseAnnouncementScreen(
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
                     contentDescription = stringResource(R.string.update_announcement_next),
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }
@@ -435,9 +436,10 @@ private fun ReleaseImageViewer(
                     .align(Alignment.TopEnd)
                     .systemBarsPadding()
                     .padding(8.dp)
-                    .size(44.dp),
+                    .minimumInteractiveComponentSize()
+                    .size(38.dp),
             ) {
-                Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.update_announcement_dismiss), tint = Color.White)
+                Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.update_announcement_dismiss), tint = Color.White, modifier = Modifier.size(20.dp))
             }
         }
     }

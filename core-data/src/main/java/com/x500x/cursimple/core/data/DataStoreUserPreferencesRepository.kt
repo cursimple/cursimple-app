@@ -49,10 +49,11 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 
 private val Context.userPreferencesDataStore: DataStore<Preferences> by preferencesDataStore(name = "user_preferences")
+private val defaultScheduleBanner = ScheduleBannerPreferences()
 
 class DataStoreUserPreferencesRepository(
     context: Context,
-    private val json: Json = Json { ignoreUnknownKeys = true; encodeDefaults = true },
+    private val json: Json = storeJson,
 ) : UserPreferencesRepository {
     private val appContext = context.applicationContext
     private val store = appContext.userPreferencesDataStore
@@ -94,6 +95,8 @@ class DataStoreUserPreferencesRepository(
             scheduleBackground = prefs.toScheduleBackground(),
             scheduleDisplay = prefs.toScheduleDisplay(),
             scheduleEventReminder = prefs.toEventReminderPreferences(),
+            scheduleBanner = prefs.toScheduleBannerPreferences(),
+            dismissedScheduleBanners = prefs.toDismissedScheduleBanners(),
             scheduleCustomColorsAdaptToTheme = prefs[KEY_SCHEDULE_CUSTOM_COLORS_ADAPT_TO_THEME] ?: true,
             enabledPluginIds = prefs[KEY_ENABLED_PLUGIN_IDS].orEmpty().toSet(),
             temporaryScheduleOverrides = decodeTemporaryScheduleOverrides(
@@ -298,6 +301,44 @@ class DataStoreUserPreferencesRepository(
     override suspend fun setScheduleEventReminderAdvanceMinutes(minutes: Int) {
         store.edit { prefs ->
             prefs[KEY_EVENT_REMINDER_ADVANCE_MINUTES] = EventReminderPreferences.coerceAdvanceMinutes(minutes)
+        }
+    }
+
+    override suspend fun setScheduleBannerEnabled(enabled: Boolean) {
+        store.edit { prefs -> prefs[KEY_SCHEDULE_BANNER_ENABLED] = enabled }
+    }
+
+    override suspend fun setScheduleBannerUpcomingClassEnabled(enabled: Boolean) {
+        store.edit { prefs -> prefs[KEY_SCHEDULE_BANNER_UPCOMING_CLASS_ENABLED] = enabled }
+    }
+
+    override suspend fun setScheduleBannerUpcomingClassMinutes(minutes: Int) {
+        store.edit { prefs ->
+            prefs[KEY_SCHEDULE_BANNER_UPCOMING_CLASS_MINUTES] =
+                ScheduleBannerPreferences.coerceUpcomingMinutes(minutes)
+        }
+    }
+
+    override suspend fun setScheduleBannerFestivalsEnabled(enabled: Boolean) {
+        store.edit { prefs -> prefs[KEY_SCHEDULE_BANNER_FESTIVALS_ENABLED] = enabled }
+    }
+
+    override suspend fun setScheduleBannerSolarTermsEnabled(enabled: Boolean) {
+        store.edit { prefs -> prefs[KEY_SCHEDULE_BANNER_SOLAR_TERMS_ENABLED] = enabled }
+    }
+
+    override suspend fun setScheduleBannerDailyTipsEnabled(enabled: Boolean) {
+        store.edit { prefs -> prefs[KEY_SCHEDULE_BANNER_DAILY_TIPS_ENABLED] = enabled }
+    }
+
+    override suspend fun dismissScheduleBanner(date: LocalDate, bannerId: String) {
+        if (bannerId.isBlank()) return
+        val dateText = date.toString()
+        store.edit { prefs ->
+            val current = prefs.toDismissedScheduleBanners()
+            val updatedIds = if (current.date == dateText) current.ids + bannerId else setOf(bannerId)
+            prefs[KEY_SCHEDULE_BANNER_DISMISSED_DATE] = dateText
+            prefs[KEY_SCHEDULE_BANNER_DISMISSED_IDS] = updatedIds
         }
     }
 
@@ -678,8 +719,7 @@ class DataStoreUserPreferencesRepository(
     override suspend fun setBetaUpdatesEnabled(enabled: Boolean) {
         store.edit { prefs ->
             if ((prefs[KEY_BETA_UPDATES_ENABLED] ?: false) != enabled) {
-                prefs.remove(KEY_UPDATE_NOTICE_VERSION_CODE)
-                prefs.remove(KEY_UPDATE_NOTICE_VERSION_NAME)
+                prefs.writeUpdateNotice(versionCode = null)
             }
             prefs[KEY_BETA_UPDATES_ENABLED] = enabled
         }
@@ -726,18 +766,12 @@ class DataStoreUserPreferencesRepository(
         }
     }
 
-    override suspend fun setUpdateNotice(versionCode: Int, versionName: String) {
-        store.edit { prefs ->
-            prefs[KEY_UPDATE_NOTICE_VERSION_CODE] = versionCode
-            prefs[KEY_UPDATE_NOTICE_VERSION_NAME] = versionName
-        }
+    override suspend fun setUpdateNotice(versionCode: Int, versionName: String, expectedBetaChannel: Boolean?) {
+        store.edit { it.writeUpdateNotice(versionCode, versionName, expectedBetaChannel) }
     }
 
-    override suspend fun clearUpdateNotice() {
-        store.edit { prefs ->
-            prefs.remove(KEY_UPDATE_NOTICE_VERSION_CODE)
-            prefs.remove(KEY_UPDATE_NOTICE_VERSION_NAME)
-        }
+    override suspend fun clearUpdateNotice(expectedBetaChannel: Boolean?) {
+        store.edit { it.writeUpdateNotice(versionCode = null, expectedBetaChannel = expectedBetaChannel) }
     }
 
     override suspend fun setMutedUpdateVersionCode(versionCode: Int?) {
@@ -940,17 +974,20 @@ class DataStoreUserPreferencesRepository(
     }
 
     override suspend fun upsertTemporaryScheduleOverride(override: TemporaryScheduleOverride) {
-        store.edit { prefs ->
-            val current = decodeTemporaryScheduleOverrides(prefs[KEY_TEMPORARY_SCHEDULE_OVERRIDES_JSON])
-                .filterNot { it.id == override.id }
-            prefs[KEY_TEMPORARY_SCHEDULE_OVERRIDES_JSON] = json.encodeToString(current + override)
-        }
+        editTemporaryScheduleOverrides { current -> current.filterNot { it.id == override.id } + override }
     }
 
     override suspend fun removeTemporaryScheduleOverride(id: String) {
+        editTemporaryScheduleOverrides { current -> current.filterNot { it.id == id } }
+    }
+
+    suspend fun editTemporaryScheduleOverrides(
+        edit: (List<TemporaryScheduleOverride>) -> List<TemporaryScheduleOverride>,
+    ) {
         store.edit { prefs ->
-            val next = decodeTemporaryScheduleOverrides(prefs[KEY_TEMPORARY_SCHEDULE_OVERRIDES_JSON])
-                .filterNot { it.id == id }
+            val current = decodeTemporaryScheduleOverrides(prefs[KEY_TEMPORARY_SCHEDULE_OVERRIDES_JSON])
+            val next = edit(current)
+            if (next == current) return@edit
             if (next.isEmpty()) {
                 prefs.remove(KEY_TEMPORARY_SCHEDULE_OVERRIDES_JSON)
             } else {
@@ -1223,6 +1260,24 @@ class DataStoreUserPreferencesRepository(
             ),
         )
 
+    private fun Preferences.toScheduleBannerPreferences(): ScheduleBannerPreferences =
+        defaultScheduleBanner.copy(
+            enabled = this[KEY_SCHEDULE_BANNER_ENABLED] ?: defaultScheduleBanner.enabled,
+            upcomingClassEnabled = this[KEY_SCHEDULE_BANNER_UPCOMING_CLASS_ENABLED] ?: defaultScheduleBanner.upcomingClassEnabled,
+            upcomingClassMinutes = ScheduleBannerPreferences.coerceUpcomingMinutes(
+                this[KEY_SCHEDULE_BANNER_UPCOMING_CLASS_MINUTES] ?: defaultScheduleBanner.upcomingClassMinutes,
+            ),
+            festivalsEnabled = this[KEY_SCHEDULE_BANNER_FESTIVALS_ENABLED] ?: defaultScheduleBanner.festivalsEnabled,
+            solarTermsEnabled = this[KEY_SCHEDULE_BANNER_SOLAR_TERMS_ENABLED] ?: defaultScheduleBanner.solarTermsEnabled,
+            dailyTipsEnabled = this[KEY_SCHEDULE_BANNER_DAILY_TIPS_ENABLED] ?: defaultScheduleBanner.dailyTipsEnabled,
+        )
+
+    private fun Preferences.toDismissedScheduleBanners(): DismissedScheduleBanners =
+        DismissedScheduleBanners(
+            date = this[KEY_SCHEDULE_BANNER_DISMISSED_DATE].orEmpty(),
+            ids = this[KEY_SCHEDULE_BANNER_DISMISSED_IDS].orEmpty(),
+        )
+
     private fun Preferences.toAutoSilencePreferences(): AutoSilencePreferences = AutoSilencePreferences(
         enabled = this[KEY_AUTO_SILENCE_ENABLED] ?: false,
         mode = this[KEY_AUTO_SILENCE_MODE]
@@ -1405,6 +1460,23 @@ class DataStoreUserPreferencesRepository(
         val KEY_UPDATE_NOTICE_VERSION_CODE = intPreferencesKey("update_notice_version_code")
         val KEY_UPDATE_NOTICE_VERSION_NAME = stringPreferencesKey("update_notice_version_name")
         val KEY_MUTED_UPDATE_VERSION_CODE = intPreferencesKey("muted_update_version_code")
+
+        /** Check the channel in the same transaction that saves or clears the badge. */
+        internal fun MutablePreferences.writeUpdateNotice(
+            versionCode: Int?,
+            versionName: String = "",
+            expectedBetaChannel: Boolean? = null,
+        ) {
+            if (expectedBetaChannel != null && expectedBetaChannel != (this[KEY_BETA_UPDATES_ENABLED] ?: false)) return
+            if (versionCode == null) {
+                remove(KEY_UPDATE_NOTICE_VERSION_CODE)
+                remove(KEY_UPDATE_NOTICE_VERSION_NAME)
+            } else {
+                this[KEY_UPDATE_NOTICE_VERSION_CODE] = versionCode
+                this[KEY_UPDATE_NOTICE_VERSION_NAME] = versionName
+            }
+        }
+
         val KEY_PLUGIN_REGISTRY_REPO = stringPreferencesKey("plugin_registry_repo")
         val KEY_PLUGIN_SOURCES = stringPreferencesKey("plugin_sources")
         val KEY_COMPONENT_SOURCES = stringPreferencesKey("component_sources")
@@ -1432,6 +1504,14 @@ class DataStoreUserPreferencesRepository(
         val KEY_SCHEDULE_DISPLAY_COURSE_END_WARNING_ENABLED = booleanPreferencesKey("schedule_display_course_end_warning_enabled")
         val KEY_EVENT_REMINDER_ENABLED = booleanPreferencesKey("event_reminder_enabled")
         val KEY_EVENT_REMINDER_ADVANCE_MINUTES = intPreferencesKey("event_reminder_advance_minutes")
+        val KEY_SCHEDULE_BANNER_ENABLED = booleanPreferencesKey("schedule_banner_enabled")
+        val KEY_SCHEDULE_BANNER_UPCOMING_CLASS_ENABLED = booleanPreferencesKey("schedule_banner_upcoming_class_enabled")
+        val KEY_SCHEDULE_BANNER_UPCOMING_CLASS_MINUTES = intPreferencesKey("schedule_banner_upcoming_class_minutes")
+        val KEY_SCHEDULE_BANNER_FESTIVALS_ENABLED = booleanPreferencesKey("schedule_banner_festivals_enabled")
+        val KEY_SCHEDULE_BANNER_SOLAR_TERMS_ENABLED = booleanPreferencesKey("schedule_banner_solar_terms_enabled")
+        val KEY_SCHEDULE_BANNER_DAILY_TIPS_ENABLED = booleanPreferencesKey("schedule_banner_daily_tips_enabled")
+        val KEY_SCHEDULE_BANNER_DISMISSED_DATE = stringPreferencesKey("schedule_banner_dismissed_date")
+        val KEY_SCHEDULE_BANNER_DISMISSED_IDS = stringSetPreferencesKey("schedule_banner_dismissed_ids")
         val KEY_SCHEDULE_DISPLAY_COURSE_END_WARNING_MODE = stringPreferencesKey("schedule_display_course_end_warning_mode")
         val KEY_CLASS_NOTICE_EVENING_BRIEFING_ENABLED = booleanPreferencesKey("class_notice_evening_briefing_enabled")
         val KEY_CLASS_NOTICE_EVENING_BRIEFING_HOUR = intPreferencesKey("class_notice_evening_briefing_hour")
@@ -1500,6 +1580,14 @@ class DataStoreUserPreferencesRepository(
             remove(KEY_AI_IMPORT_MODEL)
             remove(KEY_AI_IMPORT_TIMEOUT_SECONDS)
             remove(KEY_HOLIDAY_CALENDAR_BUILT_IN_ENABLED)
+            remove(KEY_SCHEDULE_BANNER_ENABLED)
+            remove(KEY_SCHEDULE_BANNER_UPCOMING_CLASS_ENABLED)
+            remove(KEY_SCHEDULE_BANNER_UPCOMING_CLASS_MINUTES)
+            remove(KEY_SCHEDULE_BANNER_FESTIVALS_ENABLED)
+            remove(KEY_SCHEDULE_BANNER_SOLAR_TERMS_ENABLED)
+            remove(KEY_SCHEDULE_BANNER_DAILY_TIPS_ENABLED)
+            remove(KEY_SCHEDULE_BANNER_DISMISSED_DATE)
+            remove(KEY_SCHEDULE_BANNER_DISMISSED_IDS)
             removeScheduleAppearanceAndDisplay()
         }
 

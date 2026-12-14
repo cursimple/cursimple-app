@@ -1,0 +1,31 @@
+{
+  "string": [
+    { "name": "next", "value": "下一节课" },
+    { "name": "next_desc", "value": "查看正在上或即将开始的课程和教室" },
+    { "name": "today", "value": "今日课表" },
+    { "name": "today_desc", "value": "查看今天还没结束的课程" },
+    { "name": "live", "value": "上课中" },
+    { "name": "connect", "value": "点这里导入课表" },
+    { "name": "free", "value": "今天没有待上的课了" },
+    { "name": "finished", "value": "已导入的课程都已结束" },
+    { "name": "refresh", "value": "刷新" },
+    { "name": "manage", "value": "课简桌面卡片" },
+    { "name": "instructions", "value": "在课简的「桌面小组件」帮助里导出鸿蒙卡片数据，再选择保存的 JSON 文件。课表变动后请重新导入。时间按本机时区显示。" },
+    { "name": "choose", "value": "选择课表文件" },
+    { "name": "total", "value": "共 %d 节课，最多展示 3 节" },
+    { "name": "add_next", "value": "添加「下一节课」到桌面" },
+    { "name": "add_today", "value": "添加「今日课表」到桌面" },
+    { "name": "add_manually", "value": "请在桌面打开服务卡片，搜索「课简」并选择要添加的卡片。" },
+    { "name": "replace", "value": "确认后，这台设备上的课简卡片将改用这份课表。" },
+    { "name": "apply", "value": "确认导入" },
+    { "name": "cancel", "value": "取消" },
+    { "name": "clear", "value": "清除卡片数据" },
+    { "name": "clear_detail", "value": "仅清除这些卡片保存的课表，保留原课表和导出文件。" },
+    { "name": "invalid", "value": "无法读取。请选择课简导出的鸿蒙卡片文件，大小不超过 1 MB。" },
+    { "name": "updated", "value": "已向 %d 张卡片发送更新。" },
+    { "name": "ready", "value": "课表已保存在本机，可以添加桌面卡片了。" },
+    { "name": "cleared", "value": "已清除卡片数据。" },
+    { "name": "save_failed", "value": "无法修改本机数据，请检查可用存储空间后重试。" },
+    { "name": "failed", "value": "未能更新全部卡片，请稍后重试。" }
+  ]
+}

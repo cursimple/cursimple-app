@@ -27,6 +27,7 @@ internal data class ExtensionDownload(
     val mime: String,
     val size: Long,
     val savedAt: Long,
+    val owner: String? = null,
 )
 
 /**
@@ -43,6 +44,8 @@ internal class ExtensionDownloads(context: Context, pluginId: String) {
     suspend fun list(): List<ExtensionDownload> = withContext(Dispatchers.IO) {
         lock.withLock { read().filter { fileOf(it).isFile }.sortedByDescending { it.savedAt } }
     }
+
+    suspend fun visibleTo(owner: String?): List<ExtensionDownload> = list().filter { it.owner == null || it.owner == owner }
 
     suspend fun find(url: String): ExtensionDownload? = list().firstOrNull { it.url == url }
 
@@ -67,18 +70,39 @@ internal class ExtensionDownloads(context: Context, pluginId: String) {
         }
     }
 
-    suspend fun delete(id: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun delete(id: String, owner: String? = null): Boolean = withContext(Dispatchers.IO) {
         lock.withLock {
             val all = read()
-            val entry = all.firstOrNull { it.id == id } ?: return@withLock false
+            val entry = all.firstOrNull { it.id == id && (it.owner == null || it.owner == owner) } ?: return@withLock false
             fileOf(entry).delete()
             write(all - entry)
             true
         }
     }
 
-    suspend fun file(id: String): Pair<ExtensionDownload, File> {
-        val entry = list().firstOrNull { it.id == id } ?: throw IOException("文件已被删除")
+    suspend fun saveGenerated(owner: String, key: String, name: String, mime: String, source: File): ExtensionDownload =
+        withContext(Dispatchers.IO) {
+            lock.withLock {
+                val all = read()
+                val id = idOf("generated:$owner:$key")
+                val previous = all.firstOrNull { it.id == id }
+                val entry = ExtensionDownload(id, name, "", mime, source.length(), System.currentTimeMillis(), owner)
+                dir.mkdirs()
+                val partial = File.createTempFile("export-", ".part", dir)
+                try {
+                    source.copyTo(partial, overwrite = true)
+                    check(partial.renameTo(fileOf(entry))) { "无法保存导出的文件" }
+                    write(all.filterNot { it.id == id } + entry)
+                    previous?.let(::fileOf)?.takeIf { it != fileOf(entry) }?.delete()
+                    entry
+                } finally {
+                    partial.delete()
+                }
+            }
+        }
+
+    suspend fun file(id: String, owner: String? = null): Pair<ExtensionDownload, File> {
+        val entry = visibleTo(owner).firstOrNull { it.id == id } ?: throw IOException("文件已被删除或不可访问")
         return entry to fileOf(entry)
     }
 
@@ -107,6 +131,13 @@ internal fun openExtensionFile(context: Context, file: File, mime: String) {
         Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
     )
+}
+
+internal fun shareExtensionFile(context: Context, file: File, mime: String) {
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    val send = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
 
 /**

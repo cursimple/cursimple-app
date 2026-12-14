@@ -64,6 +64,20 @@ class ScheduleEventTest {
     }
 
     @Test
+    fun parsedFieldsStayOffTheWireAndFollowEdits() {
+        val picked = base.copy(weekDates = listOf("2026-10-13", "not-a-date", "2026-09-29"))
+        val json = kotlinx.serialization.json.Json
+        val raw = json.encodeToString(ScheduleEvent.serializer(), picked)
+        assertFalse("pickedDates" in raw || "localDate" in raw || "startLocalTime" in raw || "lastDate" in raw)
+        val restored = json.decodeFromString(ScheduleEvent.serializer(), raw)
+        assertEquals(listOf(LocalDate.parse("2026-09-29"), LocalDate.parse("2026-10-13")), restored.pickedDates)
+        assertTrue(restored.occursOn(LocalDate.parse("2026-10-13")))
+        val changed = restored.copy(startTime = "09:05", weekDates = emptyList())
+        assertEquals(545, changed.startMinute)
+        assertFalse(changed.occursOn(LocalDate.parse("2026-10-13")))
+    }
+
+    @Test
     fun invalidTimes_neverShow() {
         assertFalse(base.copy(endTime = "10:30").occursOn(LocalDate.of(2026, 9, 29)))
         assertFalse(base.copy(startTime = "25:00").occursOn(LocalDate.of(2026, 9, 29)))

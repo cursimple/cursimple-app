@@ -299,9 +299,13 @@ object SystemCalendarExporter {
         if (course.teacher.isNotBlank()) {
             parts.add(getString(R.string.calendar_event_teacher, course.teacher))
         }
-        parts.add(
-            getString(R.string.calendar_event_nodes, course.time.startNode, course.time.endNode),
-        )
+        val startNode = course.time.startNode
+        val endNode = course.time.endNode
+        parts.add(if (startNode == endNode) {
+            getString(R.string.calendar_event_node, startNode)
+        } else {
+            getString(R.string.calendar_event_nodes, startNode, endNode)
+        })
         slotLabel?.let { parts.add(getString(R.string.calendar_event_slot, it)) }
         return parts.joinToString("\n")
     }

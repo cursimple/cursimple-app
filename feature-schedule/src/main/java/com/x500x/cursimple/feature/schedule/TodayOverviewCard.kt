@@ -1,6 +1,8 @@
 package com.x500x.cursimple.feature.schedule
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,7 +30,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -43,6 +47,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flow
 import java.time.LocalTime
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import com.x500x.cursimple.feature.plugin.ui.AppMotion
 import com.x500x.cursimple.feature.plugin.ui.pressFeedback
 
 internal enum class TodayItemStatus { Done, Current, Pending, Unknown }
@@ -114,8 +119,20 @@ internal fun TodayOverviewCard(
     modifier: Modifier = Modifier,
 ) {
     val active = state.current != null
-    val container = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
-    val content = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+    val motionEnabled = AppMotion.isMotionEnabled(LocalContext.current)
+    val colorSpec = if (motionEnabled) {
+        tween<Color>(AppMotion.SWITCH_MILLIS, easing = AppMotion.EmphasizedDecelerate)
+    } else snap()
+    val container by animateColorAsState(
+        targetValue = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+        animationSpec = colorSpec,
+        label = "today_overview_container",
+    )
+    val content by animateColorAsState(
+        targetValue = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+        animationSpec = colorSpec,
+        label = "today_overview_content",
+    )
     val muted = content.copy(alpha = 0.72f)
     val focus = state.current ?: state.next
     val body: @Composable () -> Unit = {
@@ -143,7 +160,13 @@ internal fun TodayOverviewCard(
                 }
             }
             if (state.current != null) {
-                val progress by animateFloatAsState(state.currentProgress, tween(600), label = "today-progress")
+                val progress by animateFloatAsState(
+                    targetValue = state.currentProgress,
+                    animationSpec = if (motionEnabled) {
+                        tween(600, easing = AppMotion.EmphasizedDecelerate)
+                    } else snap(),
+                    label = "today-progress",
+                )
                 LinearProgressIndicator(
                     progress = { progress },
                     modifier = Modifier.fillMaxWidth().height(6.dp),
@@ -167,7 +190,13 @@ internal fun TodayOverviewCard(
                     }
                     if (hasCountdown) TodayCountdownChip(state)
                     if (state.conflicts.isNotEmpty()) {
-                        TodayChip(stringResource(R.string.schedule_today_conflict_short, state.conflicts.size), MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
+                        TodayChip(
+                            pluralStringResource(
+                                R.plurals.schedule_today_conflict_short, state.conflicts.size, state.conflicts.size,
+                            ),
+                            MaterialTheme.colorScheme.errorContainer,
+                            MaterialTheme.colorScheme.onErrorContainer,
+                        )
                     }
                     nextBrief?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)) }
                 }
@@ -200,7 +229,14 @@ internal fun TodayChip(text: String, container: Color, content: Color) {
 @Composable
 private fun TodayProgressRing(done: Int, total: Int, color: Color, track: Color, textColor: Color) {
     val target = if (total == 0) 0f else done.toFloat() / total
-    val progress by animateFloatAsState(target, tween(700), label = "today-ring")
+    val motionEnabled = AppMotion.isMotionEnabled(LocalContext.current)
+    val progress by animateFloatAsState(
+        targetValue = target,
+        animationSpec = if (motionEnabled) {
+            tween(700, easing = AppMotion.EmphasizedDecelerate)
+        } else snap(),
+        label = "today-ring",
+    )
     val description = stringResource(R.string.schedule_today_progress_desc, done, total)
     Box(contentAlignment = Alignment.Center, modifier = Modifier.size(56.dp).semantics { contentDescription = description }) {
         CircularProgressIndicator(

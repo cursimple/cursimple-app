@@ -5,22 +5,18 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.os.Build
-import com.x500x.cursimple.core.data.ClassNoticePreferences
-import com.x500x.cursimple.core.data.widget.slotLabelText
-import com.x500x.cursimple.core.kernel.time.BeijingTime
+import android.os.PowerManager
 import com.x500x.cursimple.core.reminder.logging.ReminderLogger
+import com.x500x.cursimple.core.reminder.permission.canScheduleExactAlarms
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import java.time.Duration
-import java.time.LocalDateTime
 
 /** Schedule one wake-up for the next class notice, then continue the chain. */
 object ClassNoticeScheduler {
 
-    private const val ACTION_NOTICE = "com.x500x.cursimple.action.CLASS_NOTICE"
+    internal const val ACTION_NOTICE = "com.x500x.cursimple.action.CLASS_NOTICE"
     internal const val ACTION_ENDED = "com.x500x.cursimple.action.CLASS_NOTICE_ENDED"
     private const val REQUEST_CODE_ENDED = 0x0C22
     internal const val ACTION_STARTED = "com.x500x.cursimple.action.CLASS_NOTICE_STARTED"
@@ -39,6 +35,7 @@ object ClassNoticeScheduler {
     private const val REQUEST_CODE_STARTED = 0x0C1C
     private const val REQUEST_CODE_DISMISS = 0x0C1D
     private const val REQUEST_CODE_SNOOZE = 0x0C1E
+    private const val REQUEST_CODE_SNOOZE_FIRE = 0x0C23
     private const val REQUEST_CODE_SKIP = 0x0C1F
     private const val REQUEST_CODE_EVENING_BRIEFING = 0x0E11
     private const val REQUEST_CODE_TRANSIT = 0x0E12
@@ -50,6 +47,7 @@ object ClassNoticeScheduler {
     private const val EXTRA_TIME_RANGE = "timeRange"
     private const val EXTRA_SLOT_LABEL = "slotLabel"
     private const val EXTRA_MINUTES = "minutes"
+    internal const val EXTRA_TRIGGER_AT = "triggerAt"
     private const val EXTRA_START_AT = "startAt"
     private const val EXTRA_END_AT = "endAt"
     internal const val EXTRA_TRANSIT_TITLE = "transitTitle"
@@ -67,6 +65,27 @@ object ClassNoticeScheduler {
 
     /** Last delivered notice identity for foreground catch-up deduplication. */
     private const val KEY_LAST_POSTED = "last_posted"
+    private const val KEY_LAST_TRIGGER = "last_trigger"
+    private const val KEY_LAST_RECEIVED = "last_received"
+    @Volatile private var registeredTrigger: Long? = null
+
+    internal fun recordWakeup(context: Context, triggerAt: Long) {
+        if (triggerAt <= 0) return
+        if (registeredTrigger == triggerAt) registeredTrigger = null
+        val receivedAt = System.currentTimeMillis()
+        context.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE).edit()
+            .putLong(KEY_LAST_TRIGGER, triggerAt)
+            .putLong(KEY_LAST_RECEIVED, receivedAt)
+            .apply()
+        ReminderLogger.info("class_notice.alarm.received", mapOf("delayMillis" to receivedAt - triggerAt))
+    }
+
+    internal fun lastWakeup(context: Context): Pair<Long, Long>? {
+        val state = context.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE).all
+        val trigger = state[KEY_LAST_TRIGGER] as? Long ?: return null
+        val received = state[KEY_LAST_RECEIVED] as? Long ?: return null
+        return trigger to received
+    }
 
     /** Stable course and start-time identity for duplicate suppression. */
     fun recordLastPosted(context: Context, key: String) {
@@ -81,31 +100,15 @@ object ClassNoticeScheduler {
             .getString(KEY_LAST_POSTED, null)
 
     /** Cancel when disabled or empty; otherwise reschedule from current data. */
-    fun reschedule(
-        context: Context,
-        preferences: ClassNoticePreferences,
-        upcoming: UpcomingClass?,
-        now: LocalDateTime = BeijingTime.nowDateTime(),
-    ) {
+    internal fun reschedule(context: Context, triggerAt: Long?) {
         val app = context.applicationContext
-        cancel(app)
-        if (!preferences.enabled) return
-        val next = upcoming ?: return
-
-        val fireAt = next.startAt.minusMinutes(preferences.advanceMinutes.toLong())
-        if (!fireAt.isAfter(now)) return
-
-        val minutesUntil = Duration.between(fireAt, next.startAt).toMinutes().toInt()
+        if (triggerAt == null) return cancel(app)
+        if (registeredTrigger == triggerAt && triggerAt - System.currentTimeMillis() in 1L..10_000L) return
         val intent = Intent(app, ClassNoticeReceiver::class.java).apply {
             action = ACTION_NOTICE
             setPackage(app.packageName)
-            putExtra(EXTRA_TITLE, next.displayTitle())
-            putExtra(EXTRA_LOCATION, next.displayLocation())
-            putExtra(EXTRA_TIME_RANGE, next.timeRangeText())
-            putExtra(EXTRA_SLOT_LABEL, app.slotLabelText(next.slots).orEmpty())
-            putExtra(EXTRA_MINUTES, minutesUntil)
-            putExtra(EXTRA_START_AT, next.startAt.atZone(BeijingTime.zone).toInstant().toEpochMilli())
-            putExtra(EXTRA_END_AT, next.endAt.atZone(BeijingTime.zone).toInstant().toEpochMilli())
+            addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+            putExtra(EXTRA_TRIGGER_AT, triggerAt)
         }
         val pendingIntent = PendingIntent.getBroadcast(
             app,
@@ -113,10 +116,7 @@ object ClassNoticeScheduler {
             intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val triggerAt = fireAt.atZone(BeijingTime.zone).toInstant().toEpochMilli()
-        // Reject triggers in the real past even with a frozen debug clock to avoid immediate alarm loops.
-        if (triggerAt <= System.currentTimeMillis()) return
-        setAlarm(app, triggerAt, pendingIntent)
+        registeredTrigger = triggerAt.takeIf { setAlarm(app, triggerAt, pendingIntent) }
     }
 
     /** Keep transition alarms independent of the next class's reminder registration. */
@@ -173,8 +173,13 @@ object ClassNoticeScheduler {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    internal fun scheduleSnoozeForReceiver(context: Context, content: ClassNoticeNotifier.Content) {
+    internal fun canSnooze(startAtMillis: Long, now: Long = System.currentTimeMillis()): Boolean =
+        startAtMillis > now + SNOOZE_MINUTES * 60_000L
+
+    internal fun scheduleSnoozeForReceiver(context: Context, content: ClassNoticeNotifier.Content): Boolean {
         val app = context.applicationContext
+        val now = System.currentTimeMillis()
+        if (!canSnooze(content.startAtMillis, now)) return false
         val intent = Intent(app, ClassNoticeReceiver::class.java).apply {
             action = ACTION_SNOOZE
             setPackage(app.packageName)
@@ -183,11 +188,11 @@ object ClassNoticeScheduler {
         }
         val pending = PendingIntent.getBroadcast(
             app,
-            REQUEST_CODE_SNOOZE,
+            REQUEST_CODE_SNOOZE_FIRE,
             intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        setAlarm(app, System.currentTimeMillis() + SNOOZE_MINUTES * 60_000L, pending)
+        return setAlarm(app, now + SNOOZE_MINUTES * 60_000L, pending)
     }
 
     private fun Intent.putContentExtras(content: ClassNoticeNotifier.Content) {
@@ -200,21 +205,25 @@ object ClassNoticeScheduler {
         putExtra(EXTRA_END_AT, content.endAtMillis)
     }
 
-    private fun setAlarm(app: Context, triggerAt: Long, pendingIntent: PendingIntent): Boolean {
+    internal fun setAlarm(app: Context, triggerAt: Long, pendingIntent: PendingIntent): Boolean {
         val alarmManager = app.getSystemService(AlarmManager::class.java) ?: return false
         return runCatching {
-            // Fall back to inexact scheduling without exact-alarm permission.
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
-                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pendingIntent)
-            } else {
-                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pendingIntent)
+            if (canScheduleExactAlarms(app)) {
+                try {
+                    alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pendingIntent)
+                    return@runCatching
+                } catch (error: SecurityException) {
+                    ReminderLogger.warn("class_notice.schedule.exact_denied", emptyMap(), error)
+                }
             }
+            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pendingIntent)
         }.onFailure { error ->
             ReminderLogger.warn("class_notice.schedule.failure", emptyMap(), error)
         }.isSuccess
     }
 
     fun cancel(context: Context) {
+        registeredTrigger = null
         val app = context.applicationContext
         val intent = Intent(app, ClassNoticeReceiver::class.java).apply {
             action = ACTION_NOTICE
@@ -365,7 +374,8 @@ object ClassNoticeScheduler {
         cancelTransitReminder(context)
         cancelExamAlert(context)
         val app = context.applicationContext
-        listOf(ACTION_STARTED to REQUEST_CODE_STARTED, ACTION_ENDED to REQUEST_CODE_ENDED, ACTION_SNOOZE to REQUEST_CODE_SNOOZE).forEach { (action, request) ->
+        listOf(ACTION_STARTED to REQUEST_CODE_STARTED, ACTION_ENDED to REQUEST_CODE_ENDED,
+            ACTION_SNOOZE to REQUEST_CODE_SNOOZE, ACTION_SNOOZE to REQUEST_CODE_SNOOZE_FIRE).forEach { (action, request) ->
             val pending = PendingIntent.getBroadcast(app, request, Intent(app, ClassNoticeReceiver::class.java).setAction(action).setPackage(app.packageName), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_NO_CREATE)
             if (pending != null) { app.getSystemService(AlarmManager::class.java)?.cancel(pending); pending.cancel() }
         }
@@ -394,6 +404,9 @@ internal fun UpcomingClass.timeRangeText(): String {
 
 class ClassNoticeReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == ClassNoticeScheduler.ACTION_NOTICE) {
+            ClassNoticeScheduler.recordWakeup(context, intent.getLongExtra(ClassNoticeScheduler.EXTRA_TRIGGER_AT, 0L))
+        }
         if (intent.action == ClassNoticeScheduler.ACTION_DISMISS) {
             val id = intent.getIntExtra(ClassNoticeScheduler.EXTRA_NOTIFICATION_ID, 0)
             if (id != 0) ClassNoticeNotifier.cancel(context, id) else ClassNoticeNotifier.cancel(context)
@@ -454,58 +467,53 @@ class ClassNoticeReceiver : BroadcastReceiver() {
             !intent.getBooleanExtra(ClassNoticeScheduler.EXTRA_SNOOZE_FIRE, false)
         ) {
             val content = ClassNoticeScheduler.contentFrom(intent) ?: return
-            ClassNoticeNotifier.cancel(context, content.notificationId)
-            ClassNoticeScheduler.scheduleSnoozeForReceiver(context, content)
+            if (ClassNoticeScheduler.scheduleSnoozeForReceiver(context, content)) {
+                ClassNoticeNotifier.cancelIfCurrent(context, content)
+            }
             return
         }
-        val scheduled = ClassNoticeScheduler.contentFrom(intent) ?: return
+        val scheduled = ClassNoticeScheduler.contentFrom(intent)
         if (intent.action == ClassNoticeScheduler.ACTION_ENDED) {
-            ClassNoticeNotifier.cancelIfCurrent(context, scheduled)
+            if (scheduled != null) ClassNoticeNotifier.cancelIfCurrent(context, scheduled)
             return
         }
         val app = context.applicationContext
-        val now = System.currentTimeMillis()
-        // Recalculate remaining minutes from the actual delivery clock, rounding up.
-        val content = if (scheduled.inProgress || scheduled.startAtMillis <= 0L) {
-            scheduled
-        } else {
-            scheduled.copy(minutesUntilStart = ((scheduled.startAtMillis - now + 59_999L) / 60_000L).toInt().coerceAtLeast(0))
-        }
-        val key = ClassNoticeScheduler.postedKey(content.courseTitle, content.startAtMillis)
-        // Skip started or already-delivered classes and schedule the next one.
-        val stale = !content.inProgress && (
-            (content.startAtMillis in 1..now) || ClassNoticeScheduler.lastPostedKey(app) == key
-        )
         val pending = goAsync()
+        val courseReminder = intent.action == ClassNoticeScheduler.ACTION_NOTICE || intent.action == ClassNoticeScheduler.ACTION_SNOOZE
+        val wakeLock = if (courseReminder) {
+            runCatching {
+                app.getSystemService(PowerManager::class.java)
+                    ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "cursimple:class_notice")
+                    ?.apply { acquire(8_000L) }
+            }.getOrNull()
+        } else null
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
             try {
-                val theme = ClassNoticeGateway.theme(app)
-                val preferences = ClassNoticeGateway.preferences(app)
-                if (!shouldDeliverScheduledClassNotice(
-                        preferences, ScheduledClassNoticeKind.Course, ClassNoticeNotifier.canPostNotifications(app),
-                    )) {
-                    ClassNoticeGateway.reschedule(app)
-                    return@launch
+                when (intent.action) {
+                    ClassNoticeScheduler.ACTION_STARTED -> {
+                        val content = scheduled ?: return@launch
+                        val preferences = ClassNoticeGateway.preferences(app)
+                        if (shouldDeliverScheduledClassNotice(
+                                preferences, ScheduledClassNoticeKind.Course, ClassNoticeNotifier.canPostNotifications(app),
+                            )) {
+                            ClassNoticeNotifier.notify(app, content, preferences, ClassNoticeGateway.theme(app))
+                        }
+                    }
+                    ClassNoticeScheduler.ACTION_NOTICE, ClassNoticeScheduler.ACTION_SNOOZE -> {
+                        val snoozed = scheduled?.takeIf { intent.action == ClassNoticeScheduler.ACTION_SNOOZE }
+                        val key = snoozed?.let { ClassNoticeScheduler.postedKey(it.courseTitle, it.startAtMillis) }
+                        ClassNoticeGateway.reschedule(app, key)
+                    }
                 }
-                if (stale) {
-                    ReminderLogger.info("class_notice.deliver.skip_stale", mapOf("course" to content.courseTitle))
-                    ClassNoticeGateway.reschedule(app)
-                    return@launch
-                }
-                ClassNoticeNotifier.notify(app, content, preferences, theme, forward = true)
-                if (!content.inProgress) {
-                    ClassNoticeScheduler.recordLastPosted(app, key)
-                }
-                if (content.inProgress) return@launch
-                ClassNoticeScheduler.scheduleTransitions(app, content)
-                // Continue the one-alarm chain immediately after delivery.
-                ClassNoticeGateway.reschedule(app)
-                // Release the broadcast after overlay attachment; window timing is independent.
-                ClassNoticeOverlay.awaitShown()
             } catch (error: Throwable) {
                 ReminderLogger.warn("class_notice.deliver.failure", emptyMap(), error)
             } finally {
-                pending.finish()
+                if (wakeLock?.isHeld == true) runCatching { wakeLock.release() }
+                try {
+                    if (courseReminder) ClassNoticeOverlay.awaitShown()
+                } finally {
+                    pending.finish()
+                }
             }
         }
     }

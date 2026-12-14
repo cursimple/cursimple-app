@@ -49,6 +49,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -145,6 +146,7 @@ fun ExtensionSettingsScreen(
     onBack: () -> Unit,
     onRemove: () -> Unit,
     modifier: Modifier = Modifier,
+    onTopBarChange: ((com.x500x.cursimple.feature.plugin.PluginTopBar?) -> Unit)? = null,
 ) {
     com.x500x.cursimple.feature.plugin.ui.OwnEmbeddedPageGestures()
     val context = LocalContext.current
@@ -200,6 +202,19 @@ fun ExtensionSettingsScreen(
     val spec = manifest?.extension
     val title = spec?.title?.takeIf(String::isNotBlank) ?: record.name
     val effectivePluginSettings = spec?.let { ExtensionUrls.effectiveSettings(it, data.settings) }.orEmpty()
+    val hostManagedTopBar = onTopBarChange != null
+    val latestOnBack by rememberUpdatedState(onBack)
+    val feedSettingsTitle = stringResource(R.string.extension_feed_settings_title)
+    val scheduleSettingsTitle = stringResource(R.string.extension_schedule_details)
+    LaunchedEffect(hostManagedTopBar, showFeedSettings, showScheduleSettings, record.name, feedSettingsTitle, scheduleSettingsTitle) {
+        if (!hostManagedTopBar) return@LaunchedEffect
+        val bar = when {
+            showFeedSettings -> com.x500x.cursimple.feature.plugin.PluginTopBar(feedSettingsTitle) { showFeedSettings = false }
+            showScheduleSettings -> com.x500x.cursimple.feature.plugin.PluginTopBar(scheduleSettingsTitle) { showScheduleSettings = false }
+            else -> com.x500x.cursimple.feature.plugin.PluginTopBar(record.name) { latestOnBack() }
+        }
+        onTopBarChange.invoke(bar)
+    }
     settingsUi?.let { html ->
         manifest?.let { loaded ->
             ExtensionOwnedPage(
@@ -223,6 +238,7 @@ fun ExtensionSettingsScreen(
             },
             onBack = { showFeedSettings = false },
             modifier = modifier,
+            showTopBar = !hostManagedTopBar,
         )
         return
     }
@@ -239,6 +255,7 @@ fun ExtensionSettingsScreen(
             },
             onBack = { showScheduleSettings = false },
             modifier = modifier,
+            showTopBar = !hostManagedTopBar,
         )
         return
     }
@@ -249,18 +266,28 @@ fun ExtensionSettingsScreen(
             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            item {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.plugin_action_back)) }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(record.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            stringResource(R.string.extension_settings_subtitle, record.version),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+            if (!hostManagedTopBar) {
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.plugin_action_back)) }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(record.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                stringResource(R.string.extension_settings_subtitle, record.version),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
+                }
+            } else {
+                item {
+                    Text(
+                        stringResource(R.string.extension_settings_subtitle, record.version),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
 
@@ -356,7 +383,12 @@ fun ExtensionSettingsScreen(
                             subtitle = stringResource(R.string.extension_host_sidebar_desc, title),
                             checked = data.host.showInSidebar,
                         ) { checked -> updateHost(scope, store, actions, record) { it.copy(showInSidebar = checked) } }
-                        AnimatedVisibility(visible = data.host.showInSidebar, enter = AppMotion.revealEnter, exit = AppMotion.revealExit) {
+                        val motionEnabled = AppMotion.isMotionEnabled(context)
+                        AnimatedVisibility(
+                            visible = data.host.showInSidebar,
+                            enter = if (motionEnabled) AppMotion.revealEnter else androidx.compose.animation.EnterTransition.None,
+                            exit = if (motionEnabled) AppMotion.revealExit else androidx.compose.animation.ExitTransition.None,
+                        ) {
                             Column {
                                 Row(Modifier.fillMaxWidth().clickable { showFeedSettings = true }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Icon(Icons.Rounded.CalendarMonth, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
@@ -365,8 +397,8 @@ fun ExtensionSettingsScreen(
                                         Text(stringResource(R.string.extension_feed_settings_title), style = MaterialTheme.typography.titleSmall)
                                         val labels = spec?.feedTypes.orEmpty().filter { data.host.feed.includes(it.id) }.map { it.label }
                                         val viewName = stringResource(R.string.extension_feed_mode_month)
-                                        val typeNames = if (data.host.feed.includedTypes == null) stringResource(R.string.extension_schedule_all) else labels.joinToString(" · ").ifBlank { stringResource(R.string.extension_feed_settings_none) }
-                                        Text("$viewName · $typeNames", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        val typeNames = if (data.host.feed.includedTypes == null) stringResource(R.string.extension_schedule_all) else labels.joinToString("、").ifBlank { stringResource(R.string.extension_feed_settings_none) }
+                                        Text("$viewName，$typeNames", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                     Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
@@ -401,7 +433,12 @@ fun ExtensionSettingsScreen(
                         subtitle = stringResource(R.string.extension_host_schedule_desc),
                         checked = data.host.addToSchedule,
                     ) { checked -> updateHost(scope, store, actions, record) { it.copy(addToSchedule = checked) } }
-                    AnimatedVisibility(visible = data.host.addToSchedule, enter = AppMotion.revealEnter, exit = AppMotion.revealExit) {
+                    val scheduleMotionEnabled = AppMotion.isMotionEnabled(context)
+                    AnimatedVisibility(
+                        visible = data.host.addToSchedule,
+                        enter = if (scheduleMotionEnabled) AppMotion.revealEnter else androidx.compose.animation.EnterTransition.None,
+                        exit = if (scheduleMotionEnabled) AppMotion.revealExit else androidx.compose.animation.ExitTransition.None,
+                    ) {
                         Column {
                             HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                             Row(Modifier.fillMaxWidth().clickable { showScheduleSettings = true }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -413,7 +450,7 @@ fun ExtensionSettingsScreen(
                                     Text(stringResource(R.string.extension_schedule_details), style = MaterialTheme.typography.titleSmall)
                                     val selected = data.host.schedule.includedTypes
                                     val labels = spec?.feedTypes.orEmpty().filter { selected?.contains(it.id) ?: true }.map { it.label }
-                                    Text(if (selected == null) stringResource(R.string.extension_schedule_all) else labels.joinToString(" · ").ifBlank { stringResource(R.string.extension_schedule_none) }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(if (selected == null) stringResource(R.string.extension_schedule_all) else labels.joinToString("、").ifBlank { stringResource(R.string.extension_schedule_none) }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
@@ -603,7 +640,7 @@ private fun AccountBlock(data: ExtensionData, title: String) {
             )
             listOfNotNull(account?.school?.ifBlank { null }, account?.number?.ifBlank { null })
                 .takeIf { it.isNotEmpty() }
-                ?.let { Text(it.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                ?.let { Text(it.joinToString("  "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         ExtensionLoginState.Expired -> {
             Text(stringResource(R.string.extension_account_expired), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)

@@ -13,7 +13,20 @@ internal data class CourseLibraryEntry(
     val course: CourseItem,
     val source: CourseSource,
     val overridesPlugin: Boolean = false,
+    val importOrigin: ScheduleImportOrigin = ScheduleImportOrigin.Generic,
 ) {
+    val sourceKind = resolveCourseDetailSourceKind(
+        manual = source == CourseSource.Manual,
+        pluginOverride = overridesPlugin,
+        aiRecognized = course.aiRecognized,
+        importOrigin = importOrigin,
+    )
+    val titles = buildSet {
+        add(course.title.trim())
+        course.weekTitles.keys.forEach { week ->
+            if (course.weeks.isEmpty() || week in course.weeks) add(course.titleForWeek(week).trim())
+        }
+    }
     val editable: Boolean get() = true
 
     /**
@@ -27,6 +40,19 @@ internal data class CourseLibraryEntry(
 
 internal enum class CourseSortMode { ByWeekday, ByTitle, BySource }
 
+internal data class CourseLibraryFilters(
+    val weekdays: Set<Int> = emptySet(),
+    val titles: Set<String> = emptySet(),
+    val sources: Set<CourseDetailSourceKind> = emptySet(),
+) : java.io.Serializable {
+    val active get() = weekdays.isNotEmpty() || titles.isNotEmpty() || sources.isNotEmpty()
+
+    fun matches(entry: CourseLibraryEntry): Boolean =
+        (weekdays.isEmpty() || entry.course.time.dayOfWeek in weekdays) &&
+            (sources.isEmpty() || entry.sourceKind in sources) &&
+            (titles.isEmpty() || entry.titles.any { it in titles })
+}
+
 /**
  * Merge sources for display, excluding reminder placeholders and tracking overridden originals
  * for restoration.
@@ -34,6 +60,7 @@ internal enum class CourseSortMode { ByWeekday, ByTitle, BySource }
 internal fun buildCourseLibrary(
     pluginCourses: List<CourseItem>,
     manualCourses: List<CourseItem>,
+    importOrigin: ScheduleImportOrigin = ScheduleImportOrigin.Generic,
 ): List<CourseLibraryEntry> {
     val hiddenIds = manualCourses.filter { it.hidden || it.purged }.mapTo(hashSetOf()) { it.id }
     val manual = manualCourses.visibleScheduleCourses().filterNot { it.hidden || it.purged }
@@ -42,7 +69,7 @@ internal fun buildCourseLibrary(
     val pluginIds = visiblePluginCourses.mapTo(mutableSetOf()) { it.id }
     val manualIds = manual.mapTo(mutableSetOf()) { it.id }
     val plugin = visiblePluginCourses.filterNot { it.id in manualIds }
-    return plugin.map { CourseLibraryEntry(it, CourseSource.Plugin) } +
+    return plugin.map { CourseLibraryEntry(it, CourseSource.Plugin, importOrigin = importOrigin) } +
         manual.map { CourseLibraryEntry(it, CourseSource.Manual, overridesPlugin = it.id in pluginIds) }
 }
 
@@ -69,9 +96,21 @@ internal fun sortCourseLibrary(
     return when (mode) {
         CourseSortMode.ByWeekday -> entries.sortedWith(fallback)
         CourseSortMode.ByTitle -> entries.sortedWith(compareBy<CourseLibraryEntry> { it.course.title }.then(fallback))
-        CourseSortMode.BySource -> entries.sortedWith(compareBy<CourseLibraryEntry> { it.source }.then(fallback))
+        CourseSortMode.BySource -> entries.sortedWith(compareBy<CourseLibraryEntry>(
+            { it.sourceKind in manualSourceKinds },
+            { it.sourceKind },
+        ).then(fallback))
     }
 }
+
+private val manualSourceKinds = setOf(
+    CourseDetailSourceKind.Manual,
+    CourseDetailSourceKind.ManualEdited,
+    CourseDetailSourceKind.AiRecognized,
+)
+
+internal fun libraryWeekdayOrder(columnDayOfWeeks: List<Int>) =
+    columnDayOfWeeks + (1..7).filterNot { it in columnDayOfWeeks }
 
 /** Group by the timetable's [columnDayOfWeeks] display order. */
 internal fun groupCourseLibraryByWeekday(
@@ -79,8 +118,7 @@ internal fun groupCourseLibraryByWeekday(
     columnDayOfWeeks: List<Int>,
 ): List<Pair<Int, List<CourseLibraryEntry>>> {
     val byDay = entries.groupBy { it.course.time.dayOfWeek }
-    val ordered = columnDayOfWeeks + (1..7).filterNot { it in columnDayOfWeeks }
-    return ordered.mapNotNull { day ->
+    return libraryWeekdayOrder(columnDayOfWeeks).mapNotNull { day ->
         byDay[day]?.takeIf { it.isNotEmpty() }?.let { day to it }
     }
 }

@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -45,11 +46,14 @@ class ReminderGuardForegroundService : Service() {
         }
         state.value = "running"
         if (inspection?.isActive != true) inspection = scope.launch {
+            var deadline = SystemClock.elapsedRealtime()
             while (isActive && isEnabled(this@ReminderGuardForegroundService)) {
                 try { withTimeout(20_000) { ReminderGuardMaintenance.run(this@ReminderGuardForegroundService, "foreground_guard") } }
                 catch (cancelled: CancellationException) { if (cancelled !is TimeoutCancellationException) throw cancelled }
                 catch (error: Exception) { ReminderLogger.warn("reminder.foreground_guard.repair_failed", emptyMap(), error) }
-                delay(15*60_000L)
+                val now = SystemClock.elapsedRealtime()
+                deadline = nextGuardDeadline(deadline, now)
+                delay(deadline - now)
             }
         }
         return START_STICKY

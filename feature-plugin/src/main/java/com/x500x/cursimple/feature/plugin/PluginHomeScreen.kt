@@ -18,6 +18,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.ui.platform.testTag
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -69,6 +72,7 @@ internal fun PluginHomeScreen(
     modifier: Modifier = Modifier,
     showTopBar: Boolean = false,
     onRegisterNavigator: (((() -> Unit)?) -> Unit)? = null,
+    isCurrentInstall: suspend () -> Boolean = { java.io.File(record.storagePath).isDirectory },
 ) {
     com.x500x.cursimple.feature.plugin.ui.OwnEmbeddedPageGestures()
     val context = LocalContext.current
@@ -84,6 +88,8 @@ internal fun PluginHomeScreen(
     var loginMessage by remember { mutableStateOf<String?>(null) }
     var loginBusy by remember { mutableStateOf<com.x500x.cursimple.feature.plugin.home.PluginPageLoginBusy?>(null) }
     var loginNavigate by remember { mutableStateOf<Pair<Int, String>?>(null) }
+    var previewRequest by remember { mutableStateOf<PluginPagePreviewRequest?>(null) }
+    val credentialRevision by WebLoginCredentialStore.changesFlow.collectAsStateWithLifecycle()
     val view = remember(record.packageRevision) { WebView(context) }
 
     LaunchedEffect(record.packageRevision) {
@@ -111,7 +117,7 @@ internal fun PluginHomeScreen(
                 storage = PluginPageStorage(
                     context,
                     // Stable across plugin updates: an update must keep the account and cached results.
-                    record.pluginId.substringBefore(":local"),
+                    PluginHomeRefresh.owner(record),
                 ),
                 credentials = WebLoginCredentialStore(context),
                 scope = scope,
@@ -143,8 +149,14 @@ internal fun PluginHomeScreen(
                 onLoginMessage = { text -> loginBusy = null; loginMessage = text.take(500) },
                 onLoginBusy = { busy -> loginBusy = busy },
                 onLoginNavigate = { url -> loginNavigate = (loginNavigate?.first ?: 0) + 1 to url },
+                onOpenPreview = { request -> previewRequest = request },
+                isCurrentInstall = isCurrentInstall,
             )
         }
+    }
+
+    LaunchedEffect(controller, credentialRevision) {
+        if (credentialRevision > 0L) controller?.onCredentialsChanged()
     }
 
     DisposableEffect(view) {
@@ -241,15 +253,32 @@ internal fun PluginHomeScreen(
             },
         )
     }
+    previewRequest?.let { request ->
+        val active = controller
+        if (manifest != null && active != null) PluginPortalPreviewDialog(
+            record = record,
+            manifest = manifest,
+            request = request,
+            onDismiss = {
+                previewRequest = null
+                active.onPreviewDismissed()
+            },
+        )
+    }
     BackHandler {
-        if (loginRequest != null) {
-            controller?.onLoginDismissed()
-            loginRequest = null
-            loginMessage = null
-            loginBusy = null
-            loginNavigate = null
-        } else {
-            navigateBack()
+        when {
+            previewRequest != null -> {
+                previewRequest = null
+                controller?.onPreviewDismissed()
+            }
+            loginRequest != null -> {
+                controller?.onLoginDismissed()
+                loginRequest = null
+                loginMessage = null
+                loginBusy = null
+                loginNavigate = null
+            }
+            else -> navigateBack()
         }
     }
 }
@@ -305,7 +334,7 @@ private const val PLUGIN_PAGE_SHIM = """
           if (!pending[id]) return;
           delete pending[id];
           reject({ code: "bridge_timeout", detail: "" });
-        }, method === "run" ? 110000 : 15000);
+        }, method === "run" || method === "refreshHome" ? 110000 : 15000);
         pending[id] = { resolve: resolve, reject: reject, timer: timer };
         try { CurSimplePageHost.call(id, method, text); }
         catch (e) { clearTimeout(timer); delete pending[id]; reject({ code: "bridge_unavailable", detail: "" }); }
@@ -462,6 +491,170 @@ private fun PluginLoginSheet(
                     busy?.let { PluginWorkingOverlay(stageLabel = it.text.ifBlank { null }, title = it.title) }
                 }
             }
+        }
+    }
+}
+
+/** Full-screen portal preview sharing the plugin's persistent cookies and saved credentials. */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun PluginPortalPreviewDialog(
+    record: InstalledPluginRecord,
+    manifest: PluginManifest,
+    request: PluginPagePreviewRequest,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val store = remember { WebLoginCredentialStore(context) }
+    val view = remember(record.packageRevision, request.url) { WebView(context) }
+    var pendingCredential by remember { mutableStateOf<WebLoginCredential?>(null) }
+    val assist = remember(record.packageRevision, request.url) {
+        WebLoginAssist(record.pluginId, manifest.allowedHosts, store, onCaptured = { captured ->
+            if (store.find(record.pluginId, captured.host) != captured && !store.isNeverSave(record.pluginId, captured.host)) {
+                pendingCredential = captured
+            }
+        })
+    }
+    var progress by remember { mutableIntStateOf(0) }
+    var canGoBack by remember { mutableStateOf(false) }
+    var pageTitle by remember { mutableStateOf(request.title) }
+    var pageError by remember { mutableStateOf<String?>(null) }
+    val popups = remember { mutableListOf<WebView>() }
+
+    DisposableEffect(view) {
+        view.applyPluginBrowserSettings(manifest.userAgent.orEmpty())
+        val legacySiteCompat = LegacySiteCompat(context.applicationContext, manifest.allowedHosts, userAgent = { manifest.userAgent.orEmpty() })
+        legacySiteCompat.install(view)
+        assist.install(view)
+        view.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, value: Int) { progress = value }
+            override fun onReceivedTitle(view: WebView?, title: String?) {
+                val cleaned = title?.trim().orEmpty()
+                if (cleaned.isNotBlank() && !cleaned.startsWith("http", ignoreCase = true)) {
+                    pageTitle = cleaned
+                }
+            }
+            override fun onCreateWindow(parent: WebView?, dialog: Boolean, gesture: Boolean, result: android.os.Message?): Boolean {
+                if (result == null || popups.size >= 4) return false
+                val popup = WebView(context)
+                popups += popup
+                popup.hardenLocalAccess()
+                popup.settings.javaScriptEnabled = true
+                popup.settings.domStorageEnabled = true
+                manifest.userAgent?.let { popup.settings.userAgentString = it }
+                popup.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(child: WebView?, request: WebResourceRequest?): Boolean {
+                        val url = request?.url?.toString().orEmpty()
+                        if (isAllowedHost(url, manifest.allowedHosts)) view.loadUrl(url)
+                        return url != "about:blank"
+                    }
+                }
+                (result.obj as? WebView.WebViewTransport)?.webView = popup
+                result.sendToTarget()
+                return true
+            }
+        }
+        view.settings.setSupportMultipleWindows(true)
+        view.settings.javaScriptCanOpenWindowsAutomatically = true
+        view.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? =
+                request?.let { legacySiteCompat.interceptDocument(it) } ?: super.shouldInterceptRequest(view, request)
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val url = request?.url?.toString().orEmpty()
+                val blocked = !isAllowedHost(url, manifest.allowedHosts)
+                if (blocked) {
+                    pageError = context.resources.getString(
+                        R.string.plugin_web_status_blocked,
+                        runCatching { java.net.URI(url).host }.getOrNull().orEmpty(),
+                    )
+                }
+                return blocked
+            }
+            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                pageError = null
+                canGoBack = view?.canGoBack() == true
+            }
+            override fun onPageFinished(view: WebView?, url: String?) {
+                canGoBack = view?.canGoBack() == true
+                view?.let { assist.onPageFinished(it, url) }
+            }
+            override fun onReceivedError(view: WebView?, request: WebResourceRequest?, failure: android.webkit.WebResourceError?) {
+                if (request?.isForMainFrame == true) pageError = failure?.description?.toString()
+            }
+        }
+        onDispose {
+            view.stopLoading()
+            CookieManager.getInstance().flush()
+            assist.uninstall(view)
+            view.destroy()
+            popups.forEach { it.destroy() }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = {
+            if (view.canGoBack()) view.goBack() else onDismiss()
+        },
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        Surface(Modifier.fillMaxSize().testTag("plugin-portal-preview")) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    AppCircleIconButton(onClick = onDismiss, modifier = Modifier.testTag("portal-preview-close")) {
+                        Icon(Icons.Rounded.Close, stringResource(R.string.plugin_home_close))
+                    }
+                    AppCircleIconButton(
+                        onClick = { if (view.canGoBack()) view.goBack() },
+                        enabled = canGoBack,
+                        modifier = Modifier.testTag("portal-preview-back"),
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.plugin_home_preview_back))
+                    }
+                    Text(
+                        text = pageTitle.ifBlank { stringResource(R.string.plugin_home_preview_portal) },
+                        modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    AppCircleIconButton(onClick = { view.reload() }, modifier = Modifier.testTag("portal-preview-reload")) {
+                        Icon(Icons.Rounded.Refresh, stringResource(R.string.plugin_home_preview_reload))
+                    }
+                }
+                pageError?.let { failure ->
+                    Text(
+                        text = failure,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                if (progress < 100) LinearProgressIndicator(Modifier.fillMaxWidth())
+                AndroidView(
+                    factory = { hostContext -> createPluginHomeWebViewHost(hostContext, view, request.url) },
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                )
+            }
+        }
+        pendingCredential?.let { credential ->
+            val isUpdate = remember(credential.host) { store.find(record.pluginId, credential.host) != null }
+            SaveLoginCredentialDialog(
+                credential = credential,
+                isUpdate = isUpdate,
+                onSave = {
+                    store.save(record.pluginId, credential)
+                    pendingCredential = null
+                },
+                onNever = {
+                    store.setNeverSave(record.pluginId, credential.host)
+                    pendingCredential = null
+                },
+                onDismiss = { pendingCredential = null },
+            )
         }
     }
 }

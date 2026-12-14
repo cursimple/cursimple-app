@@ -6,14 +6,12 @@ import com.x500x.cursimple.core.kernel.model.CourseItem
 import com.x500x.cursimple.core.kernel.model.TemporaryScheduleOverride
 import com.x500x.cursimple.core.kernel.model.TermSchedule
 import com.x500x.cursimple.core.kernel.model.TermTimingProfile
-import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
-import java.time.temporal.TemporalAdjusters
 import java.time.zone.ZoneOffsetTransition
 import kotlin.math.abs
 import com.x500x.cursimple.core.kernel.model.HolidayCalendarSettings
@@ -60,12 +58,6 @@ object ScheduleIcsBuilder {
     private val BASIC_LOCAL: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss")
     private val BASIC_UTC: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'")
 
-    private data class CourseGroup(
-        val course: CourseItem,
-        val slotLabel: String?,
-        val occurrences: List<CourseOccurrence>,
-    )
-
     fun build(
         termName: String?,
         termStartDate: LocalDate?,
@@ -87,10 +79,11 @@ object ScheduleIcsBuilder {
             overrides = overrides,
             holidayCalendar = holidayCalendar,
             defaultWeekCount = defaultWeekCount,
+            allowPartialFileExport = true,
         )
         if (plan.failureReason != null) {
             return IcsExportResult(
-                content = emptyCalendar(termName, generatedAt, labels),
+                content = emptyCalendar(termName, labels),
                 eventCount = 0,
                 occurrenceCount = 0,
                 skipped = plan.skipped,
@@ -98,94 +91,87 @@ object ScheduleIcsBuilder {
             )
         }
 
-        val groups = plan.courses.map { CourseGroup(it.course, it.slotLabel, it.occurrences) }
-        val events = mutableListOf<String>()
+        val stamp = BASIC_UTC.format(generatedAt.atZone(ZoneOffset.UTC))
+        var eventCount = 0
         var occurrenceCount = 0
-        for (group in groups) {
-            val (blocks, count) = group.toEvents(zone, generatedAt, labels)
-            events.addAll(blocks)
-            occurrenceCount += count
-        }
-
-        val allDates = groups.flatMap { it.occurrences }.map { it.date }
-        val termStartMonday = requireNotNull(termStartDate)
-            .with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-        val tzWindowStart = allDates.minOrNull() ?: termStartMonday
-        val tzWindowEnd = allDates.maxOrNull() ?: termStartMonday
-
         val body = buildString {
             append(calendarHeaderLines(termName, zone, labels).joinToString("\r\n") { fold(it) })
             append("\r\n")
-            if (events.isNotEmpty()) {
+            if (plan.courses.isNotEmpty()) {
+                val tzWindowStart = plan.courses.minOf { it.occurrences.first().date }
+                val tzWindowEnd = plan.courses.maxOf { it.occurrences.last().date }
                 append(buildVTimeZone(zone, tzWindowStart, tzWindowEnd).joinToString("\r\n") { fold(it) })
                 append("\r\n")
             }
-            for (event in events) {
-                append(event)
-                append("\r\n")
+            for (group in plan.courses) {
+                occurrenceCount += group.writeEvents(zone, stamp, labels) { event ->
+                    append(event).append("\r\n")
+                    eventCount++
+                }
             }
-            append(fold("END:VCALENDAR"))
-            append("\r\n")
+            append("END:VCALENDAR\r\n")
         }
 
         return IcsExportResult(
             content = body,
-            eventCount = events.size,
+            eventCount = eventCount,
             occurrenceCount = occurrenceCount,
             skipped = plan.skipped,
             failureReason = null,
         )
     }
 
-    private fun CourseGroup.toEvents(zone: ZoneId, generatedAt: Instant, labels: IcsTextLabels): Pair<List<String>, Int> {
-        val blocks = mutableListOf<String>()
+    private inline fun PlannedCourse.writeEvents(zone: ZoneId, stamp: String, labels: IcsTextLabels, emit: (String) -> Unit): Int {
         var count = 0
         val baseUid = uidBase(course)
 
-        val mainstream = occurrences.filterNot { it.displaced }.sortedBy { it.date }
+        val mainstream = occurrences.filterNot { it.displaced }
         if (mainstream.isNotEmpty()) {
             val first = mainstream.first()
             val last = mainstream.last()
-            val present = mainstream.map { it.date }.toSet()
-            val grid = generateSequence(first.date) { it.plusDays(7) }
-                .takeWhile { !it.isAfter(last.date) }
-                .toList()
-            val missing = grid.filterNot { it in present }
+            val present = mainstream.mapTo(hashSetOf()) { it.date }
+            val gridSize = ((last.date.toEpochDay() - first.date.toEpochDay()) / 7).toInt() + 1
+            val missing = mutableListOf<LocalDateTime>()
+            for (week in 1 until gridSize) {
+                val date = first.date.plusWeeks(week.toLong())
+                if (date !in present) missing.add(date.atTime(first.start.toLocalTime()))
+            }
             val rrule: String?
             val exdates: List<LocalDateTime>
             when {
-                grid.size <= 1 -> {
+                gridSize <= 1 -> {
                     rrule = null
                     exdates = emptyList()
                 }
                 missing.isEmpty() -> {
-                    rrule = "RRULE:FREQ=WEEKLY;COUNT=${grid.size}"
+                    rrule = "RRULE:FREQ=WEEKLY;COUNT=$gridSize"
                     exdates = emptyList()
                 }
                 else -> {
                     val untilUtc = BASIC_UTC.format(last.start.atZone(zone).withZoneSameInstant(ZoneOffset.UTC))
                     rrule = "RRULE:FREQ=WEEKLY;UNTIL=$untilUtc"
-                    exdates = missing.map { it.atTime(first.start.toLocalTime()) }
+                    exdates = missing
                 }
             }
-            blocks.add(buildVEvent(zone, baseUid, first.start, first.end, generatedAt, rrule, exdates, labels))
+            emit(buildVEvent(zone, baseUid, first.start, first.end, stamp, rrule, exdates, labels))
             count += present.size
         }
 
-        for (occ in occurrences.filter { it.displaced }.sortedBy { it.date }) {
+        for (occ in occurrences) {
+            if (!occ.displaced) continue
             val uid = "$baseUid-mk-${BASIC_LOCAL.format(occ.start).substringBefore('T')}"
-            blocks.add(buildVEvent(zone, uid, occ.start, occ.end, generatedAt, rrule = null, exdates = emptyList(), labels = labels))
+            emit(buildVEvent(zone, uid, occ.start, occ.end, stamp, rrule = null, exdates = emptyList(), labels = labels))
             count += 1
         }
-        return blocks to count
+        return count
     }
 
-    private fun CourseGroup.buildVEvent(
+    private fun PlannedCourse.buildVEvent(
         zone: ZoneId,
         uid: String,
         start: LocalDateTime,
         end: LocalDateTime,
-        generatedAt: Instant,
+        stamp: String,
         rrule: String?,
         exdates: List<LocalDateTime>,
         labels: IcsTextLabels,
@@ -194,7 +180,7 @@ object ScheduleIcsBuilder {
         val lines = mutableListOf<String>()
         lines.add("BEGIN:VEVENT")
         lines.add("UID:$uid@$UID_DOMAIN")
-        lines.add("DTSTAMP:${BASIC_UTC.format(generatedAt.atZone(ZoneOffset.UTC))}")
+        lines.add("DTSTAMP:$stamp")
         lines.add("DTSTART;TZID=$tzid:${BASIC_LOCAL.format(start)}")
         lines.add("DTEND;TZID=$tzid:${BASIC_LOCAL.format(end)}")
         if (rrule != null) lines.add(rrule)
@@ -210,7 +196,7 @@ object ScheduleIcsBuilder {
         return lines.joinToString("\r\n") { fold(it) }
     }
 
-    private fun CourseGroup.buildDescription(labels: IcsTextLabels): String {
+    private fun PlannedCourse.buildDescription(labels: IcsTextLabels): String {
         val parts = mutableListOf<String>()
         if (course.category == CourseCategory.Exam) parts.add(labels.exam)
         if (course.teacher.isNotBlank()) parts.add(labels.teacherFormat.format(course.teacher))
@@ -229,8 +215,9 @@ object ScheduleIcsBuilder {
     private fun uidBase(course: CourseItem): String =
         "${sanitizeUid(course.id)}-w${course.time.dayOfWeek}-n${course.time.startNode}-${course.time.endNode}"
 
-    private fun sanitizeUid(raw: String): String =
-        raw.map { ch -> if (ch.isLetterOrDigit() || ch == '-' || ch == '_') ch else '_' }.joinToString("")
+    private fun sanitizeUid(raw: String): String = buildString(raw.length) {
+        for (ch in raw) append(if (ch.isLetterOrDigit() || ch == '-' || ch == '_') ch else '_')
+    }
 
     private fun calendarHeaderLines(termName: String?, zone: ZoneId, labels: IcsTextLabels): List<String> {
         val lines = mutableListOf(
@@ -246,7 +233,7 @@ object ScheduleIcsBuilder {
         return lines
     }
 
-    private fun emptyCalendar(termName: String?, generatedAt: Instant, labels: IcsTextLabels): String {
+    private fun emptyCalendar(termName: String?, labels: IcsTextLabels): String {
         val lines = mutableListOf(
             "BEGIN:VCALENDAR",
             "VERSION:2.0",
@@ -338,6 +325,7 @@ object ScheduleIcsBuilder {
         if (offset.totalSeconds == 0) "GMT" else "GMT${offset.id}"
 
     internal fun escapeText(value: String): String {
+        if (value.none { it == '\\' || it == ';' || it == ',' || it == '\r' || it == '\n' }) return value
         val builder = StringBuilder(value.length + 8)
         var i = 0
         while (i < value.length) {
@@ -362,22 +350,28 @@ object ScheduleIcsBuilder {
      * space.
      */
     internal fun fold(line: String): String {
-        val builder = StringBuilder(line.length + 8)
+        if (line.length <= LINE_OCTET_LIMIT / 3) return line
+        var builder: StringBuilder? = null
+        var segment = 0
         var lineOctets = 0
         var index = 0
         while (index < line.length) {
             val codePoint = line.codePointAt(index)
-            val charCount = Character.charCount(codePoint)
-            val piece = line.substring(index, index + charCount)
-            val octets = piece.toByteArray(Charsets.UTF_8).size
+            val octets = when {
+                codePoint < 0x80 || codePoint in 0xd800..0xdfff -> 1
+                codePoint < 0x800 -> 2
+                codePoint < 0x10000 -> 3
+                else -> 4
+            }
             if (lineOctets + octets > LINE_OCTET_LIMIT) {
-                builder.append("\r\n ")
+                if (builder == null) builder = StringBuilder(line.length + 8)
+                builder.append(line, segment, index).append("\r\n ")
+                segment = index
                 lineOctets = 1
             }
-            builder.append(piece)
             lineOctets += octets
-            index += charCount
+            index += Character.charCount(codePoint)
         }
-        return builder.toString()
+        return builder?.append(line, segment, line.length)?.toString() ?: line
     }
 }

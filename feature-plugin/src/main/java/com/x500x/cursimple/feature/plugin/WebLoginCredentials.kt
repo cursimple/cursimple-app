@@ -16,6 +16,9 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -99,6 +102,7 @@ internal class WebLoginCredentialStore(
         owners.forEach { editor.remove(neverKey(it, credential.host)) }
         owners.drop(1).forEach { editor.remove(entryKey(it, credential.host)) }
         editor.apply()
+        notifyChanged()
         return true
     }
 
@@ -107,6 +111,7 @@ internal class WebLoginCredentialStore(
 
     fun setNeverSave(pluginId: String, host: String) {
         prefs.edit().putBoolean(neverKey(policy.owners(pluginId, host).first(), host), true).apply()
+        notifyChanged()
     }
 
     fun hasAny(pluginId: String): Boolean {
@@ -118,10 +123,33 @@ internal class WebLoginCredentialStore(
             find(pluginId, key.substringAfterLast('|')) != null
         }
 
+    /** All saved credentials owned by [pluginId] (including shared school-catalog aliases), sorted by host. */
+    fun list(pluginId: String): List<WebLoginCredential> =
+        keysFor(pluginId, setOf(ENTRY_PREFIX))
+            .map { normalizeHost(it.substringAfterLast('|')) }
+            .distinct()
+            .mapNotNull { host -> find(pluginId, host) }
+            .sortedBy { it.host }
+
+    /** Remove saved credential and related markers for one [host] across all shared owners of [pluginId]. */
+    fun delete(pluginId: String, host: String) {
+        val normalized = normalizeHost(host)
+        val owners = policy.owners(pluginId, normalized)
+        val editor = prefs.edit()
+        owners.forEach { owner ->
+            editor.remove(entryKey(owner, normalized))
+            editor.remove(neverKey(owner, normalized))
+            editor.remove(accountKey(owner, normalized))
+        }
+        editor.apply()
+        notifyChanged()
+    }
+
     fun clear(pluginId: String) {
         val editor = prefs.edit()
         keysFor(pluginId, setOf(ENTRY_PREFIX, NEVER_PREFIX, ACCOUNT_PREFIX)).forEach(editor::remove)
         editor.apply()
+        notifyChanged()
     }
 
     private fun keysFor(pluginId: String, prefixes: Set<String>): List<String> = prefs.all.keys.filter { key ->
@@ -211,6 +239,13 @@ internal class WebLoginCredentialStore(
         private const val GCM_IV_BYTES = 12
         private const val GCM_TAG_BITS = 128
         private val json = Json { ignoreUnknownKeys = true }
+        private val _changes = MutableStateFlow(0L)
+        /** Process-wide revision counter bumped on every credential mutation so all screens stay in sync. */
+        val changesFlow: StateFlow<Long> = _changes.asStateFlow()
+
+        private fun notifyChanged() {
+            _changes.value += 1L
+        }
 
         @Volatile
         private var sharedPolicyInstance: WebLoginCredentialPolicy? = null

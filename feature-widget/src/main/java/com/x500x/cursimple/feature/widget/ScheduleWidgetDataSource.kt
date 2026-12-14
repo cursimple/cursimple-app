@@ -26,7 +26,6 @@ import com.x500x.cursimple.core.kernel.model.TemporaryScheduleOverride
 import com.x500x.cursimple.core.kernel.model.TermTimingProfile
 import com.x500x.cursimple.core.kernel.model.allCoursesWith
 import com.x500x.cursimple.core.kernel.model.occurrencesOn
-import com.x500x.cursimple.core.kernel.time.BeijingTime
 import com.x500x.cursimple.core.reminder.model.ReminderRule
 import kotlinx.coroutines.flow.first
 import java.time.Duration
@@ -65,17 +64,13 @@ internal data class ScheduleWidgetDayData(
     val termStartDate: LocalDate? = null,
     val holidayLabel: WidgetHolidayLabel? = null,
     val moodLine: String? = null,
+    val refreshAtMillis: Long? = null,
 ) {
     val themeAccent: ThemeAccent = widgetTheme.themeAccent
 }
 
 internal object ScheduleWidgetDataSource {
     private val dayCache = WidgetDataCache<ScheduleWidgetDayData>()
-
-    /** Last-read today anchor detects stale rendering after a missed midnight refresh. */
-    @Volatile
-    var lastRenderedTodayIso: String? = null
-        private set
 
     /** [reuseRecent] shares one read between header and list. */
     suspend fun loadDay(
@@ -109,11 +104,9 @@ internal object ScheduleWidgetDataSource {
         val widgetTheme = widgetPreferencesRepository.themePreferencesFlow.first()
             .resolveAccent(userPrefs.themeAccent, userPrefs.themeCustomColorArgb)
             .resolveThemeMode(userPrefs.themeMode)
-        val zone = BeijingTime.zone
-        BeijingTime.setForcedNow(userPrefs.debugForcedDateTime)
-        val today = BeijingTime.todayIn(zone)
-        val now = BeijingTime.nowTimeIn(zone)
-        lastRenderedTodayIso = today.toString()
+        val clock = userPrefs.widgetClock()
+        val today = clock.today
+        val now = clock.now.toLocalTime()
         // Day-anchored offsets expire at midnight; zero identifies shared instance state.
         val manualOffset = widgetPreferencesRepository.effectiveWidgetDayOffset(
             appWidgetId = appWidgetId,
@@ -140,8 +133,7 @@ internal object ScheduleWidgetDataSource {
         fun dayAt(offset: Int) = loadDate(
             context = appContext,
             targetDate = today.plusDays(offset.toLong()),
-            today = today,
-            now = now,
+            clock = clock,
             offset = offset,
             manualOffset = manualOffset,
             termStart = termStart,
@@ -178,8 +170,7 @@ internal object ScheduleWidgetDataSource {
     private fun loadDate(
         context: Context,
         targetDate: LocalDate,
-        today: LocalDate,
-        now: LocalTime,
+        clock: WidgetClock,
         offset: Int,
         manualOffset: Int,
         termStart: LocalDate?,
@@ -188,6 +179,8 @@ internal object ScheduleWidgetDataSource {
         widgetTheme: WidgetThemePreferences,
         courseEndWarningMode: com.x500x.cursimple.core.kernel.model.CourseEndWarningMode,
     ): LoadedDay {
+        val today = clock.today
+        val now = clock.now.toLocalTime()
         val day = resolveWidgetScheduleDay(
             targetDate = targetDate,
             termStart = termStart,
@@ -196,7 +189,7 @@ internal object ScheduleWidgetDataSource {
             courseIndex = sources.courseIndex,
         )
         val courseRows = day.courses.map {
-            timingProfile?.courseStartTime(it)?.toSecondOfDay()?.div(60) to it.toRow(
+            timingProfile.courseStartTime(it)?.toSecondOfDay()?.div(60) to it.toRow(
                 context = context,
                 timingProfile = timingProfile,
                 reminderRules = sources.reminderRules,
@@ -217,7 +210,8 @@ internal object ScheduleWidgetDataSource {
             )
         }
         // Events follow the calendar date, not the teaching day a holiday or swap resolves to.
-        val eventRows = sources.events.occurrencesOn(targetDate).map {
+        val events = sources.events.occurrencesOn(targetDate)
+        val eventRows = events.map {
             (it.startMinute ?: 0) to it.toRow(context, widgetEventStatus(it, today, targetDate, now))
         }
         val rows = mergeWidgetDayRows(courseRows, eventRows)
@@ -260,6 +254,14 @@ internal object ScheduleWidgetDataSource {
                 termStartDate = termStart,
                 holidayLabel = day.holidayLabel,
                 moodLine = moodLine,
+                refreshAtMillis = clock.nextRefresh {
+                    if (targetDate == today) {
+                        if (!day.onHoliday) day.courses.forEach { course ->
+                            span(timingProfile.courseStartTime(course), timingProfile.courseEndTime(course))
+                        }
+                        events.forEach { span(it.startLocalTime, it.endLocalTime) }
+                    }
+                },
             ),
             courses = day.courses,
             onHoliday = day.onHoliday,
@@ -283,7 +285,7 @@ internal object ScheduleWidgetDataSource {
         endWarning: CourseEndWarning = CourseEndWarning.None,
     ): ScheduleWidgetCourseRow {
         val nodeRange = context.widgetNodeRangeText(time.startNode, time.endNode)
-        val timeRange = timingProfile?.courseClockRange(this) ?: nodeRange
+        val timeRange = timingProfile.courseClockRange(this) ?: nodeRange
         val subtitle = listOf(
             location.ifBlank { context.getString(R.string.widget_location_unset) },
             teacher.ifBlank { context.getString(R.string.widget_teacher_unset) },
@@ -344,7 +346,7 @@ internal fun widgetEventStatus(
     return when {
         !now.isBefore(end) -> CourseStatus.Past
         !now.isBefore(start) -> CourseStatus.Live
-        Duration.between(now, start).toMinutes() <= SOON_THRESHOLD_MINUTES -> CourseStatus.Soon
+        Duration.between(now, start) <= Duration.ofMinutes(SOON_THRESHOLD_MINUTES) -> CourseStatus.Soon
         else -> CourseStatus.Upcoming
     }
 }
@@ -352,8 +354,7 @@ internal fun widgetEventStatus(
 /** Widget today honors the debug clock so offset anchors and displayed dates agree. */
 internal suspend fun widgetTodayIso(context: Context): String {
     val prefs = DataStoreUserPreferencesRepository(context.applicationContext).preferencesFlow.first()
-    BeijingTime.setForcedNow(prefs.debugForcedDateTime)
-    return BeijingTime.todayIn(BeijingTime.zone).toString()
+    return prefs.widgetClock().today.toString()
 }
 
 /** Class status requires today, a working date and known timing boundaries. */
@@ -365,7 +366,7 @@ internal fun widgetRowStatus(
     timingProfile: TermTimingProfile?,
     onHoliday: Boolean,
 ): CourseStatus? {
-    if (onHoliday || timingProfile == null || targetDate != today) return null
+    if (onHoliday || targetDate != today || timingProfile == null && timingProfile.courseStartTime(course) == null) return null
     return resolveCourseStatus(
         course = course,
         today = today,
@@ -397,7 +398,7 @@ internal fun TermTimingProfile.withTermStartDate(termStartDate: LocalDate?): Ter
     return if (iso == this.termStartDate) this else copy(termStartDate = iso)
 }
 
-internal fun selectTermStartDate(
+fun selectTermStartDate(
     activeTermStartIso: String?,
     timingProfileTermStartIso: String?,
     preferenceTermStartDate: LocalDate?,

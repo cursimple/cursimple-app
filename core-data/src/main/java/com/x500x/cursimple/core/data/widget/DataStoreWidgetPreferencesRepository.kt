@@ -7,6 +7,8 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.x500x.cursimple.core.data.AppBackupStores
+import com.x500x.cursimple.core.data.SnapshotDecoder
+import com.x500x.cursimple.core.data.storeJson
 import com.x500x.cursimple.core.data.PreferencesStoreSnapshot
 import com.x500x.cursimple.core.data.exportSnapshot
 import com.x500x.cursimple.core.data.restoreSnapshot
@@ -31,6 +33,7 @@ import com.x500x.cursimple.core.kernel.model.updatingActive
 import com.x500x.cursimple.core.kernel.model.upserting
 import com.x500x.cursimple.core.kernel.model.withImportedProfile
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
@@ -40,10 +43,12 @@ private val Context.widgetPreferencesStore by preferencesDataStore(name = "widge
 
 class DataStoreWidgetPreferencesRepository(
     context: Context,
-    private val json: Json = Json { ignoreUnknownKeys = true; encodeDefaults = true },
+    private val json: Json = storeJson,
 ) : WidgetPreferencesRepository {
     private val appContext = context.applicationContext
     private val store = appContext.widgetPreferencesStore
+    private val libraries = SnapshotDecoder(json, TimingProfileLibrary.serializer())
+    private val legacyProfiles = SnapshotDecoder(json, TermTimingProfile.serializer())
 
     override val widgetDayOffsetFlow: Flow<Int> = store.data.map { preferences ->
         (preferences[KEY_WIDGET_DAY_OFFSET] ?: 0).coerceIn(MIN_OFFSET, MAX_OFFSET)
@@ -51,15 +56,14 @@ class DataStoreWidgetPreferencesRepository(
 
     override val timingProfileFlow: Flow<TermTimingProfile?> = store.data.map { preferences ->
         preferences.timingProfileLibrary().active?.resolveWith(preferences.termStartDate())
-    }
+    }.distinctUntilChanged()
 
     override val timingProfileLibraryFlow: Flow<TimingProfileLibrary> = store.data.map { preferences ->
         preferences.timingProfileLibrary()
-    }
+    }.distinctUntilChanged()
 
-    override val timingProfileManuallyEditedFlow: Flow<Boolean> = store.data.map { preferences ->
-        preferences.timingProfileLibrary().active?.manuallyEdited ?: false
-    }
+    override val timingProfileManuallyEditedFlow: Flow<Boolean> = timingProfileLibraryFlow
+        .map { it.active?.manuallyEdited ?: false }.distinctUntilChanged()
 
     override val themePreferencesFlow: Flow<WidgetThemePreferences> = store.data.map { preferences ->
         WidgetThemePreferences(
@@ -75,6 +79,7 @@ class DataStoreWidgetPreferencesRepository(
                 ?: WidgetBackgroundMode.Theme,
             backgroundImageUri = preferences[KEY_WIDGET_BACKGROUND_IMAGE_URI]?.takeIf(String::isNotBlank),
             openAppOnDoubleClickEnabled = preferences[KEY_WIDGET_OPEN_APP_ON_DOUBLE_CLICK] ?: true,
+            openTodayWidgetInDayView = preferences[KEY_OPEN_TODAY_WIDGET_IN_DAY_VIEW] ?: false,
             backgroundImageTransparencyPercent = WidgetThemePreferences
                 .coerceBackgroundImageTransparencyPercent(
                     preferences[KEY_WIDGET_BACKGROUND_IMAGE_TRANSPARENCY_PERCENT]
@@ -230,6 +235,28 @@ class DataStoreWidgetPreferencesRepository(
         return id
     }
 
+    suspend fun saveTimingProfileEntry(
+        id: String?,
+        name: String?,
+        slotTimes: List<ClassSlotTime>?,
+    ): TimingProfileEntry? {
+        var result: TimingProfileEntry? = null
+        store.edit { prefs ->
+            val library = prefs.timingProfileLibrary()
+            val original = if (id == null) TimingProfileEntry(id = newTimingProfileId(), timezone = library.active?.timezone.orEmpty())
+                else library.profiles.firstOrNull { it.id == id } ?: return@edit
+            val updated = original.copy(
+                name = name ?: original.name,
+                nameKey = original.nameKey.takeIf { name == null },
+                slotTimes = slotTimes ?: original.slotTimes,
+                manuallyEdited = slotTimes != null || original.manuallyEdited,
+            )
+            if (id == null || updated != original) prefs.writeTimingProfileLibrary(library.upserting(updated))
+            result = updated
+        }
+        return result
+    }
+
     override suspend fun duplicateTimingProfile(id: String, name: String): String? {
         val newId = newTimingProfileId()
         var created = false
@@ -262,15 +289,12 @@ class DataStoreWidgetPreferencesRepository(
 
     /** Read legacy timing data without rewriting; subsequent writes use the library key. */
     private fun Preferences.timingProfileLibrary(): TimingProfileLibrary {
-        this[KEY_TIMING_PROFILE_LIBRARY_JSON]
-            ?.let { raw -> runCatching { json.decodeFromString<TimingProfileLibrary>(raw) }.getOrNull() }
-            ?.let { return it }
+        libraries.decodeOrNull(this[KEY_TIMING_PROFILE_LIBRARY_JSON])?.let { return it }
         return legacyTimingProfileLibrary(legacyTimingProfile(), this[KEY_TIMING_PROFILE_MANUAL] ?: false)
     }
 
     private fun Preferences.legacyTimingProfile(): TermTimingProfile? =
-        this[KEY_TIMING_PROFILE_JSON]
-            ?.let { raw -> runCatching { json.decodeFromString<TermTimingProfile>(raw) }.getOrNull() }
+        legacyProfiles.decodeOrNull(this[KEY_TIMING_PROFILE_JSON])
 
     private fun Preferences.termStartDate(): String =
         this[KEY_TERM_START_DATE] ?: legacyTimingProfile()?.termStartDate.orEmpty()
@@ -365,6 +389,10 @@ class DataStoreWidgetPreferencesRepository(
         }
     }
 
+    override suspend fun setOpenTodayWidgetInDayView(enabled: Boolean) {
+        store.edit { preferences -> preferences[KEY_OPEN_TODAY_WIDGET_IN_DAY_VIEW] = enabled }
+    }
+
     override suspend fun setWidgetShowEvents(enabled: Boolean) {
         store.edit { preferences ->
             preferences[KEY_WIDGET_SHOW_EVENTS] = enabled
@@ -429,6 +457,7 @@ class DataStoreWidgetPreferencesRepository(
         val KEY_WIDGET_BACKGROUND_OPACITY_PERCENT = intPreferencesKey("widget_background_opacity_percent")
         val KEY_WIDGET_FROSTED_GLASS_ENABLED = booleanPreferencesKey("widget_frosted_glass_enabled")
         val KEY_WIDGET_THEME_MODE = stringPreferencesKey("widget_theme_mode")
+        val KEY_OPEN_TODAY_WIDGET_IN_DAY_VIEW = booleanPreferencesKey("open_today_widget_in_day_view")
         const val MIN_OFFSET = -3650
         const val MAX_OFFSET = 3650
 

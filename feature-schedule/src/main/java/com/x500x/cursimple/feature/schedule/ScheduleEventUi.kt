@@ -1030,7 +1030,7 @@ internal fun DayEventRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = listOf(event.timeRangeText(), event.location).filter { it.isNotBlank() }.joinToString(" · "),
+                    text = listOf(event.timeRangeText(), event.location).filter { it.isNotBlank() }.joinToString("  "),
                     fontSize = 11.sp,
                     color = colors.onContainer.copy(alpha = 0.8f),
                     maxLines = 1,
@@ -1347,7 +1347,7 @@ internal fun EventGroupRow(event: ScheduleEvent, onClick: () -> Unit) {
             )
             val extra = listOf(event.location, event.note.lineSequence().firstOrNull().orEmpty())
                 .filter { it.isNotBlank() }
-                .joinToString(" · ")
+                .joinToString("  ")
             if (extra.isNotEmpty()) {
                 Text(
                     text = extra,

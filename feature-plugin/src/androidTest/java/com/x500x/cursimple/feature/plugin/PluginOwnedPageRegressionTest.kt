@@ -144,7 +144,8 @@ class PluginOwnedPageRegressionTest {
             evaluate("document.querySelector('[data-act=\"refresh\"]').click()")
             waitFor("document.body.textContent.indexOf('数据库原理') >= 0 && !S.busy")
             assertEquals(3, runCount.get())
-            assertEquals("\"106.5 / 175\"", evaluate("document.querySelector('.block .v').textContent"))
+            assertEquals("\"106.5 / 175\"", evaluate("document.querySelector('.kpi-val').innerText.replace(/\\s+/g,' ').trim()"))
+            assertEquals("2", evaluate("document.querySelectorAll('[data-act=\"toggle\"]').length"))
             assertEquals("\"学年学期\"", evaluate("document.querySelector('.filter-tab[aria-selected=\"true\"], .filter-only').textContent"))
             assertEquals("false", evaluate("!!document.querySelector('select[data-act=\"filter-column\"]')"))
             evaluate("document.querySelector('[data-act=\"filter-column\"][data-v=\"2\"]').click()")
@@ -157,6 +158,10 @@ class PluginOwnedPageRegressionTest {
             assertEquals("false", evaluate("document.body.textContent.indexOf('数据库原理') >= 0"))
             assertEquals("true", evaluate("document.body.textContent.indexOf('程序设计') >= 0"))
             assertEquals("true", evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"))
+            assertEquals(if (dark) "\"dark\"" else "\"light\"", evaluate("document.documentElement.dataset.theme"))
+            assertEquals(if (dark) "\"rgb(28, 42, 56)\"" else "\"rgb(238, 244, 240)\"",
+                evaluate("getComputedStyle(document.querySelector('.filter-tabs')).backgroundColor"))
+            waitFor("document.getAnimations().every(animation => animation.playState !== 'running')")
             val screenshot = File(context.getExternalFilesDir(null), "page-qa-$locale.png")
             InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()?.let { image ->
                 screenshot.outputStream().use { image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }

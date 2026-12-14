@@ -92,6 +92,15 @@ class ExtensionStore internal constructor(private val dir: File) {
         }
     }
 
+    /** Serialize the final file commit with logout, account switch and archive removal. */
+    internal suspend fun <T> withDownloadSession(pluginId: String, session: ExtensionData, save: suspend () -> T): T =
+        mutex.withLock {
+            val current = state.value[pluginId]
+            check(current?.loggedIn == true && current.sessionRevision == session.sessionRevision &&
+                current.account?.id == session.account?.id) { "组件登录状态已变更" }
+            save()
+        }
+
     suspend fun ensureLoaded() {
         if (loaded) return
         mutex.withLock {

@@ -15,8 +15,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import android.widget.Toast
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.TableRows
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.ui.text.style.TextOverflow
+import com.x500x.cursimple.feature.plugin.ui.AppAlertDialog
+import com.x500x.cursimple.feature.plugin.ui.AppCircleIconButton
+import com.x500x.cursimple.feature.plugin.ui.AppDialogDangerButton
+import com.x500x.cursimple.feature.plugin.ui.AppDialogSecondaryButton
+import com.x500x.cursimple.feature.plugin.ui.AppDialogTone
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -250,7 +262,225 @@ internal fun SchedulePluginSettingsScreen(record: InstalledPluginRecord, onBack:
                     }
                 }
             }
+            SavedPluginCredentialsSection(pluginId = record.pluginId)
         }
+    }
+}
+
+@Composable
+private fun SavedPluginCredentialsSection(pluginId: String) {
+    val context = LocalContext.current
+    val store = remember(context) { WebLoginCredentialStore(context) }
+    val revision by WebLoginCredentialStore.changesFlow.collectAsStateWithLifecycle()
+    var credentials by remember(pluginId) { mutableStateOf<List<WebLoginCredential>>(emptyList()) }
+    var revealedHosts by remember(pluginId) { mutableStateOf<Set<String>>(emptySet()) }
+    var deleteTarget by remember { mutableStateOf<WebLoginCredential?>(null) }
+    var confirmClearAll by remember { mutableStateOf(false) }
+
+    LaunchedEffect(pluginId, revision) {
+        val loaded = withContext(Dispatchers.IO) { store.list(pluginId) }
+        credentials = loaded
+        val hosts = loaded.mapTo(mutableSetOf()) { it.host }
+        revealedHosts = revealedHosts.intersect(hosts)
+    }
+
+    Column(
+        modifier = Modifier.testTag("plugin-saved-credentials-section"),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.plugin_saved_passwords_title),
+            modifier = Modifier.padding(horizontal = 6.dp),
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.5.sp, lineHeight = 17.sp, letterSpacing = 0.4.sp),
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+            Column(Modifier.fillMaxWidth()) {
+                Text(
+                    text = stringResource(R.string.plugin_saved_passwords_subtitle),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 18.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (credentials.isEmpty()) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                        thickness = 1.dp,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                    )
+                    Text(
+                        text = stringResource(R.string.plugin_saved_passwords_empty),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp).testTag("saved-creds-empty"),
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp, lineHeight = 19.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    credentials.forEachIndexed { index, credential ->
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 14.dp),
+                            thickness = 1.dp,
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                        )
+                        val revealed = credential.host in revealedHosts
+                        val displayPassword = if (revealed) credential.password else "••••••••"
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                                .testTag("saved-cred-row-${credential.host}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Key,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = credential.host,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp, lineHeight = 18.sp),
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = stringResource(R.string.plugin_saved_password_account, credential.username),
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 17.sp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = stringResource(R.string.plugin_saved_password_value, displayPassword),
+                                    modifier = Modifier.testTag("saved-cred-pass-${credential.host}"),
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 17.sp),
+                                    color = if (revealed) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (revealed) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            AppCircleIconButton(
+                                onClick = {
+                                    revealedHosts = if (revealed) revealedHosts - credential.host else revealedHosts + credential.host
+                                },
+                                modifier = Modifier.testTag("saved-cred-toggle-${credential.host}"),
+                            ) {
+                                Icon(
+                                    imageVector = if (revealed) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = stringResource(
+                                        if (revealed) R.string.plugin_saved_password_hide else R.string.plugin_saved_password_show,
+                                    ),
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
+                            AppCircleIconButton(
+                                onClick = { deleteTarget = credential },
+                                contentColor = MaterialTheme.colorScheme.error,
+                                borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.45f),
+                                modifier = Modifier.testTag("saved-cred-delete-${credential.host}"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = stringResource(R.string.plugin_saved_password_delete),
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
+                        }
+                    }
+                    if (credentials.size > 1) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 14.dp),
+                            thickness = 1.dp,
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                        )
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
+                            AppOutlinedButton(
+                                onClick = { confirmClearAll = true },
+                                modifier = Modifier.fillMaxWidth().height(38.dp).testTag("saved-creds-clear-all"),
+                                shape = RoundedCornerShape(19.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                            ) {
+                                SettingsButtonLabel(stringResource(R.string.plugin_detail_action_clear_passwords))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    deleteTarget?.let { target ->
+        val deletedToast = stringResource(R.string.plugin_saved_password_deleted)
+        AppAlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            tone = AppDialogTone.Danger,
+            icon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(22.dp)) },
+            title = { Text(stringResource(R.string.plugin_saved_password_delete_title)) },
+            text = { Text(stringResource(R.string.plugin_saved_password_delete_body, target.host)) },
+            confirmButton = {
+                AppDialogDangerButton(
+                    onClick = {
+                        store.delete(pluginId, target.host)
+                        deleteTarget = null
+                        Toast.makeText(context, deletedToast, Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.testTag("saved-cred-delete-confirm"),
+                ) { Text(stringResource(R.string.plugin_saved_password_delete)) }
+            },
+            dismissButton = {
+                AppDialogSecondaryButton(onClick = { deleteTarget = null }) {
+                    Text(stringResource(R.string.plugin_action_cancel))
+                }
+            },
+        )
+    }
+
+    if (confirmClearAll) {
+        val clearedToast = stringResource(R.string.plugin_detail_passwords_cleared)
+        AppAlertDialog(
+            onDismissRequest = { confirmClearAll = false },
+            tone = AppDialogTone.Danger,
+            icon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(22.dp)) },
+            title = { Text(stringResource(R.string.plugin_saved_password_clear_all_title)) },
+            text = { Text(stringResource(R.string.plugin_saved_password_clear_all_body)) },
+            confirmButton = {
+                AppDialogDangerButton(
+                    onClick = {
+                        store.clear(pluginId)
+                        confirmClearAll = false
+                        Toast.makeText(context, clearedToast, Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.testTag("saved-creds-clear-all-confirm"),
+                ) { Text(stringResource(R.string.plugin_saved_password_delete)) }
+            },
+            dismissButton = {
+                AppDialogSecondaryButton(onClick = { confirmClearAll = false }) {
+                    Text(stringResource(R.string.plugin_action_cancel))
+                }
+            },
+        )
     }
 }
 

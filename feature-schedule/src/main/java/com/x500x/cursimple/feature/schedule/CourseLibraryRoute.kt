@@ -24,12 +24,10 @@ fun CourseLibraryRoute(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val entries = remember(state.schedule, state.manualCourses) {
-        val hiddenIds = state.manualCourses.filter { it.hidden }.mapTo(hashSetOf()) { it.id }
         buildCourseLibrary(
-            pluginCourses = state.schedule?.dailySchedules.orEmpty().flatMap { day ->
-                day.courses.filterNot { it.id in hiddenIds }
-            },
+            pluginCourses = state.schedule?.dailySchedules.orEmpty().flatMap { it.courses },
             manualCourses = state.manualCourses,
+            importOrigin = state.schedule.toImportOrigin(),
         )
     }
     val hiddenCourses = remember(state.manualCourses) { state.manualCourses.hiddenCourses() }
@@ -82,6 +80,8 @@ fun CourseLibraryRoute(
         eventCustomOrder = state.eventLibrary.hasCustomOrder,
         eventOrderSaving = state.eventLibraryReordering,
         libraryTermId = state.eventLibrary.termId,
+        courseNotes = state.courseNotes,
+        onSaveCourseNote = viewModel::setCourseNote,
         modifier = modifier,
     )
 }

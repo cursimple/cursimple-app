@@ -8,7 +8,6 @@ import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
-import com.x500x.cursimple.core.kernel.time.BeijingTime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -17,7 +16,7 @@ import kotlinx.coroutines.launch
 open class CourseCapsuleWidgetReceiver : AppWidgetProvider() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (handleVendorWidgetUpdate(context, intent) { updateWidgets(it) }) return
+        if (handleVendorWidgetUpdate(context, intent, Companion::updateWidgets)) return
         super.onReceive(context, intent)
     }
 
@@ -27,27 +26,20 @@ open class CourseCapsuleWidgetReceiver : AppWidgetProvider() {
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
             try {
                 updateWidgets(context.applicationContext)
-                ScheduleWidgetUpdater.rescheduleBoundaryRefresh(context.applicationContext)
             } finally {
                 pendingResult.finish()
             }
         }
     }
 
-    override fun onDisabled(context: Context) {
-        super.onDisabled(context)
-        val pendingResult = goAsync()
-        CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
-            try {
-                ScheduleWidgetUpdater.rescheduleBoundaryRefresh(context.applicationContext)
-            } finally {
-                pendingResult.finish()
-            }
-        }
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        super.onDeleted(context, appWidgetIds)
+        WidgetBoundaryRefreshScheduler.remove(context, appWidgetIds)
+        WidgetLifecycleRefresher.onWidgetSetChanged(context.applicationContext, "capsule_widget_deleted")
     }
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        reconcileSystemAlarmsFromWidget(context)
+        notifyWidgetUpdated(context)
         val pendingResult = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
             try {
@@ -89,26 +81,14 @@ open class CourseCapsuleWidgetReceiver : AppWidgetProvider() {
         ) {
             val appContext = context.widgetLocaleContext()
             val manager = AppWidgetManager.getInstance(appContext)
-            val ids = appWidgetIds ?: collectIds(appContext, manager)
+            val ids = appWidgetIds ?: catalogWidgetIds(appContext, manager, CATALOG_ID)
             if (ids.isEmpty()) return
             val data = sharedData ?: NextCourseDataSource.load(appContext)
-            val state = resolveCourseCapsuleState(data.rows, BeijingTime.nowDateTime())
+            val state = resolveCourseCapsuleState(data.rows, data.clock.now)
             ids.forEach { appWidgetId ->
                 manager.updateAppWidget(appWidgetId, buildViews(appContext, appWidgetId, data, state))
             }
-        }
-
-        private fun collectIds(context: Context, manager: AppWidgetManager): IntArray {
-            val ids = WidgetCatalog.entries(context)
-                .firstOrNull { it.id == CATALOG_ID }
-                ?.let { entry ->
-                    (listOf(entry.provider) + entry.vendorProviders)
-                        .flatMap { component ->
-                            runCatching { manager.getAppWidgetIds(component).toList() }.getOrDefault(emptyList())
-                        }
-                }
-                .orEmpty()
-            return ids.toIntArray()
+            WidgetBoundaryRefreshScheduler.record(appContext, CATALOG_ID, ids, data.clock.nextRefresh { capsule(state) })
         }
 
         private fun buildViews(
@@ -151,7 +131,14 @@ open class CourseCapsuleWidgetReceiver : AppWidgetProvider() {
                 }
                 val detail = "$startClock ${current.sub.ifBlank { context.getString(R.string.widget_course_subtitle_placeholder) }}"
                 val contentText = if (compact) current.title else "${current.title} $detail"
-                views.setTextViewText(R.id.capsule_tag, tagText)
+                val timer = current.startAt?.takeIf { !data.clock.simulated && (isUrgent || state.inProgress) }
+                    ?.let(data.clock::millis)
+                val format = when {
+                    widthDp < 136 * context.resources.configuration.fontScale -> null
+                    state.inProgress -> "${context.getString(R.string.widget_status_live)} %s"
+                    else -> context.getString(R.string.widget_countdown_clock)
+                }
+                views.setWidgetTimer(R.id.capsule_tag, tagText, timer, !state.inProgress, format)
                 views.setTextViewText(R.id.capsule_text, contentText)
                 views.setContentDescription(R.id.capsule_root, "$tagText ${current.title}, $detail")
                 if (compact) {
@@ -170,7 +157,7 @@ open class CourseCapsuleWidgetReceiver : AppWidgetProvider() {
                     views.setTextColor(R.id.capsule_text, if (isDark) 0xFFE6E1E5.toInt() else 0xFF20242A.toInt())
                 }
             } else {
-                views.setTextViewText(R.id.capsule_tag, context.getString(R.string.widget_capsule_tag_empty))
+                views.setWidgetTimer(R.id.capsule_tag, context.getString(R.string.widget_capsule_tag_empty), null)
                 views.setTextViewText(R.id.capsule_text, context.getString(R.string.widget_empty_other_day))
                 if (compact) views.setTextViewText(R.id.capsule_detail, "")
                 views.setContentDescription(R.id.capsule_root, context.getString(R.string.widget_empty_other_day))

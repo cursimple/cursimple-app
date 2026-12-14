@@ -1,7 +1,9 @@
 package com.x500x.cursimple.feature.plugin.ui
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,12 +31,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.takeOrElse
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -71,6 +78,20 @@ fun AppAlertDialog(
     titleTrailingContent: @Composable (() -> Unit)? = null,
     stackActions: Boolean = false,
 ) {
+    val motionEnabled = AppMotion.isMotionEnabled(LocalContext.current)
+    val density = LocalDensity.current
+    val entrance = remember(motionEnabled) { Animatable(if (motionEnabled) 0f else 1f) }
+    LaunchedEffect(motionEnabled) {
+        if (motionEnabled) {
+            entrance.snapTo(0f)
+            entrance.animateTo(1f, AppMotion.dialogEnterSpec)
+        } else {
+            entrance.snapTo(1f)
+        }
+    }
+    val backdropInteractions = remember { MutableInteractionSource() }
+    val cardInteractions = remember { MutableInteractionSource() }
+
     // The window is as wide as the screen so the card, not the platform, decides its width.
     Dialog(
         onDismissRequest = onDismissRequest,
@@ -87,6 +108,8 @@ fun AppAlertDialog(
                 .fillMaxSize()
                 .padding(horizontal = 16.dp, vertical = 24.dp)
                 .clickable(
+                    interactionSource = backdropInteractions,
+                    indication = null,
                     enabled = properties.dismissOnClickOutside,
                     onClick = onDismissRequest,
                 ),
@@ -96,7 +119,18 @@ fun AppAlertDialog(
                 modifier = modifier
                     .fillMaxWidth()
                     .widthIn(max = 330.dp)
-                    .clickable(onClick = {}),
+                    .graphicsLayer {
+                        alpha = entrance.value
+                        val scale = 0.94f + (0.06f * entrance.value)
+                        scaleX = scale
+                        scaleY = scale
+                        translationY = with(density) { 12.dp.toPx() } * (1f - entrance.value)
+                    }
+                    .clickable(
+                        interactionSource = cardInteractions,
+                        indication = null,
+                        onClick = {},
+                    ),
                 shape = shape,
                 color = containerColor,
                 tonalElevation = tonalElevation,
@@ -233,6 +267,7 @@ fun AppDialogPrimaryButton(
         containerColor = MaterialTheme.colorScheme.primary,
         contentColor = MaterialTheme.colorScheme.onPrimary,
         border = null,
+        haptic = DialogButtonHaptic.Click,
         content = content,
     )
 }
@@ -263,6 +298,7 @@ fun AppDialogSecondaryButton(
         containerColor = Color.Transparent,
         contentColor = contentColor,
         border = border,
+        haptic = DialogButtonHaptic.Click,
         content = content,
     )
 }
@@ -286,9 +322,12 @@ fun AppDialogDangerButton(
         contentColor = MaterialTheme.colorScheme.onError,
         border = null,
         adaptiveHeight = adaptiveHeight,
+        haptic = DialogButtonHaptic.Heavy,
         content = content,
     )
 }
+
+private enum class DialogButtonHaptic { Click, Heavy }
 
 @Composable
 private fun DialogButton(
@@ -300,13 +339,24 @@ private fun DialogButton(
     contentColor: Color,
     border: BorderStroke?,
     adaptiveHeight: Boolean = false,
+    haptic: DialogButtonHaptic,
     content: @Composable RowScope.() -> Unit,
 ) {
     val colors = ButtonDefaults.buttonColors(
         containerColor = containerColor,
         contentColor = contentColor,
     )
-    val sizedModifier = if (adaptiveHeight) modifier.heightIn(min = 48.dp) else modifier.height(42.dp)
+    val interactionSource = remember { MutableInteractionSource() }
+    val haptics = rememberAppHaptics()
+    val performClick = {
+        when (haptic) {
+            DialogButtonHaptic.Click -> haptics.click()
+            DialogButtonHaptic.Heavy -> haptics.heavy()
+        }
+        onClick()
+    }
+    val baseModifier = modifier.pressFeedback(interactionSource, 0.97f)
+    val sizedModifier = if (adaptiveHeight) baseModifier.heightIn(min = 48.dp) else baseModifier.height(42.dp)
     val padding = PaddingValues(horizontal = 20.dp, vertical = if (adaptiveHeight) 8.dp else 0.dp)
     val label: @Composable RowScope.() -> Unit = {
         ProvideTextStyle(
@@ -317,17 +367,18 @@ private fun DialogButton(
     }
     if (border == null) {
         Button(
-            onClick = onClick,
+            onClick = performClick,
             modifier = sizedModifier,
             enabled = enabled,
             shape = shape,
             colors = colors,
             contentPadding = padding,
+            interactionSource = interactionSource,
             content = label,
         )
     } else {
         OutlinedButton(
-            onClick = onClick,
+            onClick = performClick,
             modifier = sizedModifier,
             enabled = enabled,
             shape = shape,
@@ -337,6 +388,7 @@ private fun DialogButton(
             ),
             border = border,
             contentPadding = padding,
+            interactionSource = interactionSource,
             content = label,
         )
     }

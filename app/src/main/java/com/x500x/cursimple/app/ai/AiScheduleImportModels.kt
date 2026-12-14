@@ -6,6 +6,7 @@ import com.x500x.cursimple.core.kernel.model.TermSchedule
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
+@Serializable
 data class AiImportConfig(
     val apiUrl: String,
     val apiKey: String,
@@ -13,7 +14,7 @@ data class AiImportConfig(
     val timeoutSeconds: Int = DEFAULT_AI_IMPORT_TIMEOUT_SECONDS,
 ) {
     val isComplete: Boolean
-        get() = apiUrl.isNotBlank() && apiKey.isNotBlank()
+        get() = apiKey.isNotBlank() && aiEndpointOrNull(apiUrl) != null
 }
 
 @Serializable

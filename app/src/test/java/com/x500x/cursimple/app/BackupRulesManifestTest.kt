@@ -37,6 +37,15 @@ class BackupRulesManifestTest {
         assertTrue(rules.excludesCredentialStore(parentTag = "full-backup-content"))
     }
 
+    @Test
+    fun `extension session files are excluded from automatic backups and device transfer`() {
+        val legacy = parseXml("backup_rules.xml")
+        val current = parseXml("data_extraction_rules.xml")
+        assertTrue(legacy.excludesCredentialStore("full-backup-content", "extensions-v1/"))
+        assertTrue(current.excludesCredentialStore("cloud-backup", "extensions-v1/"))
+        assertTrue(current.excludesCredentialStore("device-transfer", "extensions-v1/"))
+    }
+
     private fun manifestApplication(): Element {
         val manifest = manifestCandidates().firstOrNull(Files::isRegularFile)
             ?: error("Cannot find app AndroidManifest.xml")
@@ -60,7 +69,7 @@ class BackupRulesManifestTest {
             .documentElement
     }
 
-    private fun Element.excludesCredentialStore(parentTag: String): Boolean {
+    private fun Element.excludesCredentialStore(parentTag: String, path: String = CREDENTIAL_DATASTORE_PATH): Boolean {
         val parents = buildList {
             if (tagName == parentTag) add(this@excludesCredentialStore)
             val descendants = getElementsByTagName(parentTag)
@@ -74,7 +83,7 @@ class BackupRulesManifestTest {
                 val exclude = excludes.item(excludeIndex) as? Element ?: continue
                 if (
                     exclude.getAttribute("domain") == "file" &&
-                    exclude.getAttribute("path") == CREDENTIAL_DATASTORE_PATH
+                    exclude.getAttribute("path") == path
                 ) {
                     return true
                 }

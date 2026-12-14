@@ -37,6 +37,7 @@ data class TermSnapshot(
     val schedule: TermSchedule?,
     val timingProfileId: String?,
     val extraWeeks: Int,
+    val manualCourses: List<CourseItem> = emptyList(),
 )
 
 class TermProfileViewModel(

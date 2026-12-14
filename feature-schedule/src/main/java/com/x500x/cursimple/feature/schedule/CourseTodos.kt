@@ -138,7 +138,7 @@ internal fun CourseTodosSection(
                     )
                     if (open.isNotEmpty()) {
                         Text(
-                            text = "· " + stringResource(R.string.course_todos_open_count, open.size),
+                            text = stringResource(R.string.course_todos_open_count, open.size),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.tertiary,
                             fontWeight = FontWeight.Bold,

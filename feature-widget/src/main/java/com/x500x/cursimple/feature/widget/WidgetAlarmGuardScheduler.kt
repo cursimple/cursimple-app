@@ -5,7 +5,6 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.os.SystemClock
 import com.x500x.cursimple.core.reminder.logging.ReminderLogger
 import kotlinx.coroutines.CoroutineScope
@@ -19,28 +18,26 @@ internal data class WidgetAlarmGuardSlot(
     val requestCode: Int,
 )
 
-/**
- * Silent guard chain wakes, reconciles registrations and refreshes RemoteViews without ringing
- * or UI. [WidgetAlarmGuardRunner.run] owns its shared work.
- */
 internal object WidgetAlarmGuardScheduler {
-    fun ensureScheduled(context: Context) {
+    @Synchronized
+    fun ensureScheduled(context: Context, afterMaintenance: Boolean = false) {
         val app = context.applicationContext
         val alarmManager = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val prefs = app.getSharedPreferences("widget_guard", Context.MODE_PRIVATE)
+        val now = SystemClock.elapsedRealtime()
+        val due = prefs.getLong("next_elapsed", 0L)
         val health = widgetGuardHealth(registeredSlotCount(app), GUARD_COUNT)
+        if (!afterMaintenance && health == WidgetGuardHealth.Healthy && due > now && due - now <= GUARD_INTERVAL_MILLIS) return
         if (health != WidgetGuardHealth.Healthy) {
             ReminderLogger.info(
                 "widget.alarm_guard.health",
                 mapOf("health" to health.name, "expected" to GUARD_COUNT),
             )
         }
-        schedulePlan(SystemClock.elapsedRealtime()).forEach { slot ->
+        val plan = schedulePlan(now)
+        plan.forEach { slot ->
             runCatching {
-                scheduleSlot(
-                    alarmManager = alarmManager,
-                    triggerElapsedRealtime = slot.triggerElapsedRealtime,
-                    operation = guardPendingIntent(app, slot),
-                )
+                alarmManager.set(AlarmManager.ELAPSED_REALTIME, slot.triggerElapsedRealtime, guardPendingIntent(app, slot))
             }.onFailure { error ->
                 ReminderLogger.warn(
                     "widget.alarm_guard.schedule.failure",
@@ -53,6 +50,7 @@ internal object WidgetAlarmGuardScheduler {
                 )
             }
         }
+        prefs.edit().putLong("next_elapsed", plan.first().triggerElapsedRealtime).apply()
     }
 
     internal fun schedulePlan(nowElapsedRealtime: Long): List<WidgetAlarmGuardSlot> {
@@ -82,30 +80,6 @@ internal object WidgetAlarmGuardScheduler {
             ) != null
         }
 
-    private fun scheduleSlot(
-        alarmManager: AlarmManager,
-        triggerElapsedRealtime: Long,
-        operation: PendingIntent,
-    ) {
-        when {
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms() -> {
-                alarmManager.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerElapsedRealtime, operation)
-            }
-
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.M -> {
-                alarmManager.setExactAndAllowWhileIdle(
-                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                    triggerElapsedRealtime,
-                    operation,
-                )
-            }
-
-            else -> {
-                alarmManager.setExact(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerElapsedRealtime, operation)
-            }
-        }
-    }
-
     private fun guardPendingIntent(context: Context, slot: WidgetAlarmGuardSlot): PendingIntent {
         val intent = Intent(context, WidgetAlarmGuardReceiver::class.java).apply {
             action = ACTION_GUARD_TICK
@@ -123,7 +97,7 @@ internal object WidgetAlarmGuardScheduler {
 
     const val ACTION_GUARD_TICK = "com.x500x.cursimple.feature.widget.action.ALARM_GUARD_TICK"
 
-    internal const val GUARD_INTERVAL_MILLIS = 5L * 60L * 1000L
+    internal const val GUARD_INTERVAL_MILLIS = 45L * 60L * 1000L
     internal const val GUARD_COUNT = 3
     internal const val REQUEST_CODE_BASE = 6405
 
@@ -133,11 +107,20 @@ internal object WidgetAlarmGuardScheduler {
 }
 
 internal object WidgetAlarmGuardRunner {
+    private var lastRun: Long? = null
+
+    @Synchronized
+    private fun claim(now: Long): Boolean {
+        if (lastRun?.let { now - it in 0L until 60_000L } == true) return false
+        lastRun = now
+        return true
+    }
+
     suspend fun run(context: Context, reason: String) {
         val app = context.applicationContext
+        if (!claim(SystemClock.elapsedRealtime())) return
 
-        // Reschedule first so later refresh failures cannot break the guard chain.
-        WidgetAlarmGuardScheduler.ensureScheduled(app)
+        WidgetAlarmGuardScheduler.ensureScheduled(app, afterMaintenance = true)
 
         runCatching {
             WidgetSystemAlarmSynchronizer.reconcileToday(app)
@@ -170,14 +153,18 @@ internal object WidgetAlarmGuardRunner {
 
 class WidgetAlarmGuardReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != WidgetAlarmGuardScheduler.ACTION_GUARD_TICK) return
+        val boundary = intent.action == WidgetBoundaryRefreshScheduler.ACTION_BOUNDARY
+        if (!boundary && intent.action != WidgetAlarmGuardScheduler.ACTION_GUARD_TICK) return
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
             try {
-                WidgetAlarmGuardRunner.run(
-                    context = context.applicationContext,
-                    reason = "alarm_guard_tick",
-                )
+                if (boundary) {
+                    ScheduleWidgetUpdater.refreshDue(context)
+                } else {
+                    WidgetAlarmGuardRunner.run(context.applicationContext, "alarm_guard_tick")
+                }
+            } catch (error: Exception) {
+                ReminderLogger.warn("widget.guard.delivery.failure", mapOf("boundary" to boundary), error)
             } finally {
                 pending.finish()
             }

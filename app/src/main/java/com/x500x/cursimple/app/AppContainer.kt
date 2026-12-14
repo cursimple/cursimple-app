@@ -20,9 +20,10 @@ import com.x500x.cursimple.core.data.DataStoreManualCourseRepository
 import com.x500x.cursimple.core.data.DataStoreScheduleRepository
 import com.x500x.cursimple.core.data.DataStoreUserPreferencesRepository
 import com.x500x.cursimple.core.data.ManualCourseRepository
+import com.x500x.cursimple.core.data.ScheduleImportStore
 import com.x500x.cursimple.core.data.ScheduleRepository
 import com.x500x.cursimple.core.data.UserPreferencesRepository
-import com.x500x.cursimple.core.data.UserPreferences
+import com.x500x.cursimple.core.data.toReminderAlarmSettings
 import com.x500x.cursimple.core.data.AppBackupPayload
 import com.x500x.cursimple.core.data.AppBackupStores
 import com.x500x.cursimple.core.data.plugin.DataStorePluginComponentRepository
@@ -30,11 +31,11 @@ import com.x500x.cursimple.core.data.plugin.DataStorePluginRegistryRepository
 import com.x500x.cursimple.core.data.reminder.DataStoreReminderRepository
 import com.x500x.cursimple.core.data.reminderDayPolicy
 import com.x500x.cursimple.core.data.term.DataStoreTermProfileRepository
+import com.x500x.cursimple.core.data.term.TermProfile
 import com.x500x.cursimple.core.data.term.TermProfileRepository
 import com.x500x.cursimple.core.data.widget.DataStoreWidgetPreferencesRepository
 import com.x500x.cursimple.core.kernel.model.CourseItem
 import com.x500x.cursimple.core.kernel.model.allCoursesWith
-import com.x500x.cursimple.core.kernel.model.DailySchedule
 import com.x500x.cursimple.core.kernel.model.TermSchedule
 import com.x500x.cursimple.core.kernel.model.TermTimingProfile
 import com.x500x.cursimple.core.kernel.model.termStartLocalDate
@@ -44,7 +45,7 @@ import com.x500x.cursimple.core.plugin.market.MarketIndexRepository
 import com.x500x.cursimple.core.plugin.market.github.GitHubRegistryRepository
 import com.x500x.cursimple.core.reminder.ReminderCoordinator
 import com.x500x.cursimple.core.reminder.ReminderSyncWindows
-import com.x500x.cursimple.core.reminder.model.ReminderAlarmSettings
+import com.x500x.cursimple.core.reminder.mergeManualCoursesForReminders
 import com.x500x.cursimple.core.reminder.model.ReminderSyncReason
 import com.x500x.cursimple.core.reminder.model.SystemAlarmSyncSummary
 import com.x500x.cursimple.app.reminder.SystemAlarmCheckScheduler
@@ -72,25 +73,89 @@ import com.x500x.cursimple.core.data.memo.MemoRepository
 import com.x500x.cursimple.core.data.note.CourseNoteRepository
 import com.x500x.cursimple.core.data.note.DataStoreCourseNoteRepository
 import com.x500x.cursimple.R
+import com.x500x.cursimple.app.mcp.ScheduleMcpServer
+import com.x500x.cursimple.app.mcp.ScheduleMcpTools
+import com.x500x.cursimple.app.util.AppDiagnosticsLogger
+import com.x500x.cursimple.feature.schedule.courseReminderCandidateScope
+import com.x500x.cursimple.feature.schedule.examReminderCandidateScope
+import com.x500x.cursimple.feature.schedule.isCourseReminderRule
+import com.x500x.cursimple.feature.schedule.isExamReminderRule
 
 class AppContainer(
     private val app: Application,
 ) {
     private val containerScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    val termProfileRepository: TermProfileRepository = DataStoreTermProfileRepository(app)
+    private val termStore = DataStoreTermProfileRepository(app)
+    val termProfileRepository: TermProfileRepository = termStore
     private val scheduleStore = DataStoreScheduleRepository(app, termProfileRepository)
     val scheduleRepository: ScheduleRepository = scheduleStore
+
+    internal suspend fun createRecognizedTerm(
+        name: String,
+        schedule: TermSchedule,
+        startDate: java.time.LocalDate?,
+        timingProfileId: String?,
+    ) {
+        awaitBootstrap()
+        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+            val term = termProfileRepository.createTerm(name, startDate?.toString())
+            try {
+                if (timingProfileId != null) termProfileRepository.setTermTimingProfile(term.id, timingProfileId)
+                scheduleStore.saveScheduleFor(term.id, schedule.copy(termId = term.id))
+            } catch (failure: Exception) {
+                runCatching { termProfileRepository.deleteTerm(term.id) }.onFailure(failure::addSuppressed)
+                throw failure
+            }
+            termProfileRepository.setActiveTerm(term.id)
+            syncActiveTerm()
+            scheduleImports.completed(term.id)
+        }
+    }
+
+    internal suspend fun syncActiveTerm() {
+        val id = termProfileRepository.activeTermId()
+        val term = termProfileRepository.termsFlow.first().firstOrNull { it.id == id } ?: return
+        userPreferencesRepository.setTermStartDate(term.termStartDate?.let(::parseIsoDate))
+        applyActiveTermTimingProfile()
+        refreshScheduleMcpOutputs()
+    }
     val pluginRegistryRepository = DataStorePluginRegistryRepository(app)
     val reminderRepository = DataStoreReminderRepository(app)
     val widgetPreferencesRepository = DataStoreWidgetPreferencesRepository(app)
-    val userPreferencesRepository: UserPreferencesRepository = DataStoreUserPreferencesRepository(app)
+    private val userPreferencesStore = DataStoreUserPreferencesRepository(app)
+    val userPreferencesRepository: UserPreferencesRepository = userPreferencesStore
     private val manualStore = DataStoreManualCourseRepository(app, termProfileRepository)
+    val scheduleImports = ScheduleImportStore(termStore, scheduleStore, manualStore, userPreferencesRepository)
     val manualCourseRepository: ManualCourseRepository = manualStore
     private val courseNoteStore = DataStoreCourseNoteRepository(app, termProfileRepository)
     val courseNoteRepository: CourseNoteRepository = courseNoteStore
     private val scheduleEventStore = DataStoreScheduleEventRepository(app, termProfileRepository)
     val scheduleEventRepository: ScheduleEventRepository = scheduleEventStore
+    internal val scheduleMcpTools by lazy {
+        ScheduleMcpTools(this, app, manualStore, scheduleEventStore, courseNoteStore, memoStore, userPreferencesStore)
+    }
+    internal val scheduleMcp by lazy {
+        ScheduleMcpServer(containerScope, BuildConfig.VERSION_NAME, call = scheduleMcpTools::call)
+    }
+
+    internal fun refreshScheduleMcpOutputs(course: CourseItem? = null) {
+        containerScope.launch {
+            runCatching {
+                if (course != null) reminderRepository.getReminderRules().filter {
+                    it.courseId == course.id && (it.isCourseReminderRule() || it.isExamReminderRule())
+                }.forEach { rule ->
+                    val candidate = if (rule.isExamReminderRule()) examReminderCandidateScope(course)
+                    else courseReminderCandidateScope(course)
+                    reminderCoordinator.saveRule(rule.copy(firstCourseCandidate = candidate))
+                }
+                refreshScheduleOutputs()
+            }.onFailure { failure ->
+                if (failure is kotlinx.coroutines.CancellationException) throw failure
+                AppDiagnosticsLogger.warn("schedule.mcp.refresh.failed", emptyMap(), failure)
+            }
+        }
+    }
 
     /** 合并学期要按学期读写，接口只暴露当前学期，这里给出具体实现。 */
     val termMerger: TermMerger by lazy {
@@ -112,30 +177,38 @@ class AppContainer(
             app, pluginManager, userPreferencesRepository, memoRepository, containerScope,
         )
     }
-    private val sharedDownloader = MirrorDownloader(
-        labels = app.mirrorDownloaderLabels(),
-        userAgent = "CurSimple/${BuildConfig.VERSION_NAME}",
-        preferenceStore = SharedPrefsMirrorPreferenceStore(app),
-    )
+    private val sharedDownloader by lazy {
+        MirrorDownloader(
+            labels = app.mirrorDownloaderLabels(),
+            userAgent = "CurSimple/${BuildConfig.VERSION_NAME}",
+            preferenceStore = SharedPrefsMirrorPreferenceStore(app),
+        )
+    }
     private val marketIndexRepository = MarketIndexRepository(
         fetchText = { url -> downloadTextViaMirrors(url) },
         downloadBytes = { url -> downloadBytesViaMirrors(url) },
         downloadBytesWithProgress = { url, onProgress -> downloadBytesViaMirrors(url, onProgress) },
     )
-    val gitHubAccountStore = com.x500x.cursimple.app.github.GitHubAccountStore(app)
-    val gitHubSessionKeys = gitHubAccountStore.revision.map { revision ->
-        gitHubAccountStore.account.value?.let { "${it.login}:$revision" }
-    }.stateIn(containerScope, SharingStarted.Eagerly, gitHubAccountStore.account.value?.let { "${it.login}:0" })
-    val gitHubRegistryRepository = GitHubRegistryRepository(
-        fetchText = { url -> downloadTextViaMirrors(url) },
-        fetchTextValidated = { url, validate -> downloadTextViaMirrors(url, validate) },
-        tokenProvider = { gitHubAccountStore.token() },
-    )
-    val marketSourceServices = MarketSourceServices(
-        registry = gitHubRegistryRepository,
-        account = gitHubAccountStore,
-        oauthClientId = BuildConfig.GITHUB_OAUTH_CLIENT_ID,
-    )
+    val gitHubAccountStore by lazy { com.x500x.cursimple.app.github.GitHubAccountStore(app) }
+    val gitHubSessionKeys by lazy {
+        gitHubAccountStore.revision.map { revision ->
+            gitHubAccountStore.account.value?.let { "${it.login}:$revision" }
+        }.stateIn(containerScope, SharingStarted.Eagerly, gitHubAccountStore.account.value?.let { "${it.login}:0" })
+    }
+    val gitHubRegistryRepository by lazy {
+        GitHubRegistryRepository(
+            fetchText = { url -> downloadTextViaMirrors(url) },
+            fetchTextValidated = { url, validate -> downloadTextViaMirrors(url, validate) },
+            tokenProvider = { gitHubAccountStore.token() },
+        )
+    }
+    val marketSourceServices by lazy {
+        MarketSourceServices(
+            registry = gitHubRegistryRepository,
+            account = gitHubAccountStore,
+            oauthClientId = BuildConfig.GITHUB_OAUTH_CLIENT_ID,
+        )
+    }
     val pluginComponentRepository = DataStorePluginComponentRepository(app)
     val pluginComponentInstaller = PluginComponentInstaller(
         componentRoot = File(app.filesDir, "plugin-components-v1"),
@@ -199,18 +272,25 @@ class AppContainer(
         userPreferencesRepository.setTermStartDate(null)
     }
 
-    /** One term's courses and timetable, read by term id so any term can be copied or summarized. */
-    suspend fun readTermSnapshot(termId: String): TermSnapshot? {
+    internal suspend fun readTermProfile(termId: String): TermProfile? {
         awaitBootstrap()
-        val term = termProfileRepository.termsFlow.first().firstOrNull { it.id == termId } ?: return null
-        val schedule = scheduleStore.scheduleFor(termId)
-        val manual = manualStore.coursesFor(termId)
+        return termProfileRepository.termsFlow.first().firstOrNull { it.id == termId }
+    }
+
+    /** One term's courses and timetable, read by term id so any term can be copied or summarized. */
+    suspend fun readTermSnapshot(termId: String): TermSnapshot? =
+        readTermProfile(termId)?.let { readTermSnapshot(it) }
+
+    internal suspend fun readTermSnapshot(term: TermProfile): TermSnapshot {
+        val schedule = scheduleStore.scheduleFor(term.id)
+        val manual = manualStore.coursesFor(term.id)
         return TermSnapshot(
             termStart = term.termStartDate?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() },
             courses = schedule.allCoursesWith(manual),
             schedule = schedule,
             timingProfileId = term.timingProfileId,
             extraWeeks = term.extraWeekCount,
+            manualCourses = manual,
         )
     }
 
@@ -239,11 +319,11 @@ class AppContainer(
             memoImages = images,
             memoDocuments = documents,
             stores = listOf(
-                (userPreferencesRepository as DataStoreUserPreferencesRepository).exportBackupSnapshot(),
+                userPreferencesStore.exportBackupSnapshot(),
                 scheduleStore.exportBackupSnapshot(),
                 manualStore.exportBackupSnapshot(),
-            courseNoteStore.exportBackupSnapshot(),
-                (termProfileRepository as DataStoreTermProfileRepository).exportBackupSnapshot(),
+                courseNoteStore.exportBackupSnapshot(),
+                termStore.exportBackupSnapshot(),
                 widgetPreferencesRepository.exportBackupSnapshot(),
                 reminderRepository.exportBackupSnapshot(),
                 pluginRegistryRepository.exportBackupSnapshot(),
@@ -277,7 +357,10 @@ class AppContainer(
         val previous = exportAppBackup()
         runBackupRestoreTransaction(
             snapshot = { previous },
-            apply = { incoming -> restoreAppBackupPayload(incoming) },
+            apply = { incoming ->
+                restoreAppBackupPayload(incoming)
+                scheduleImports.restored(incoming)
+            },
             rollback = { backup -> restoreAppBackupPayload(backup) },
             incoming = payload,
         )
@@ -289,9 +372,9 @@ class AppContainer(
             com.x500x.cursimple.core.data.memo.MemoDocumentStore(app).install(payload.memoDocuments)
         }
         payload.store(AppBackupStores.USER_PREFERENCES)
-            ?.let { (userPreferencesRepository as DataStoreUserPreferencesRepository).restoreBackupSnapshot(it) }
+            ?.let { userPreferencesStore.restoreBackupSnapshot(it) }
         payload.store(AppBackupStores.TERM_PROFILES)
-            ?.let { (termProfileRepository as DataStoreTermProfileRepository).restoreBackupSnapshot(it) }
+            ?.let { termStore.restoreBackupSnapshot(it) }
         payload.store(AppBackupStores.SCHEDULE)
             ?.let { scheduleStore.restoreBackupSnapshot(it) }
         payload.store(AppBackupStores.MANUAL_COURSES)
@@ -381,17 +464,12 @@ class AppContainer(
 
     suspend fun refreshWidgets(timingProfile: TermTimingProfile? = null) {
         awaitBootstrap()
-        // User-managed timing profiles take priority over plugin sync, but the bundled fallback is not a user
-        // choice: it has no labels and only became "manual" as a side effect, so a plugin that ships the school's
-        // period table must win over it.
-        val manuallyEdited = widgetPreferencesRepository.timingProfileManuallyEditedFlow.first()
-        val stored = widgetPreferencesRepository.timingProfileFlow.first()
-        val effectiveProfile = if (timingProfile != null) {
+        if (timingProfile != null) {
+            val manuallyEdited = widgetPreferencesRepository.timingProfileManuallyEditedFlow.first()
+            val stored = if (manuallyEdited) widgetPreferencesRepository.timingProfileFlow.first() else null
             // The school's own period table wins. A hand-made one is not discarded: it is kept as a separate
             // profile first, so it can be switched back to from 节次上课时间.
-            val replacedManual = manuallyEdited && stored != null && stored.slotTimes.isNotEmpty() &&
-                stored.slotTimes != timingProfile.slotTimes
-            if (replacedManual) {
+            if (stored != null && stored.slotTimes.isNotEmpty() && stored.slotTimes != timingProfile.slotTimes) {
                 runCatching {
                     widgetPreferencesRepository.createTimingProfile(
                         app.getString(R.string.timing_profile_manual_backup),
@@ -400,15 +478,10 @@ class AppContainer(
                 }
             }
             widgetPreferencesRepository.saveTimingProfile(timingProfile)
-            timingProfile
-        } else if (manuallyEdited) {
-            stored
-        } else {
-            null
         }
-        ScheduleWidgetUpdater.refreshAll(app)
         runCatching { ClassNoticeGateway.reschedule(app) }
-        scheduleSystemAlarmChecks(effectiveProfile)
+        scheduleSystemAlarmChecks(timingProfile)
+        ScheduleWidgetUpdater.refreshAll(app)
     }
 
     /** Refresh widget presentation after a visual preference change without touching reminders. */
@@ -435,7 +508,6 @@ class AppContainer(
             reason = ReminderSyncReason.ScheduleChanged,
         )
         userPreferencesRepository.markAlarmPollAt(System.currentTimeMillis())
-        scheduleSystemAlarmChecks(timingProfile)
     }
 
     suspend fun runSystemAlarmCheck(reason: ReminderSyncReason) {
@@ -465,35 +537,6 @@ class AppContainer(
         scheduleSystemAlarmChecks(timingProfile)
     }
 
-    suspend fun tryRunSharedAlarmPoll(
-        reason: ReminderSyncReason = ReminderSyncReason.WidgetRefresh,
-        nowMillis: Long = System.currentTimeMillis(),
-    ): SystemAlarmSyncSummary {
-        awaitBootstrap()
-        val claimed = userPreferencesRepository.tryClaimAlarmPoll(
-            nowMillis = nowMillis,
-            minIntervalMillis = SHARED_ALARM_POLL_INTERVAL_MILLIS,
-        )
-        if (!claimed) return emptySystemAlarmSyncSummary()
-        val schedule = reminderSchedule()
-        val timingProfile = widgetPreferencesRepository.timingProfileFlow.first()
-        val pluginId = scheduleRepository.lastPluginIdFlow.first()
-        val summary = if (schedule != null && timingProfile != null) {
-            reminderCoordinator.syncAlarmsForWindow(
-                pluginId = pluginId,
-                schedule = schedule,
-                timingProfile = timingProfile,
-                window = ReminderSyncWindows.todayFromNow(timingProfile, nowMillis),
-                reason = reason,
-                nowMillis = nowMillis,
-            )
-        } else {
-            emptySystemAlarmSyncSummary()
-        }
-        scheduleSystemAlarmChecks(timingProfile)
-        return summary
-    }
-
     suspend fun runSharedAlarmIntegrityCheck(
         reason: ReminderSyncReason,
         includeTomorrow: Boolean,
@@ -512,11 +555,11 @@ class AppContainer(
         }
         val schedule = reminderSchedule()
         val timingProfile = widgetPreferencesRepository.timingProfileFlow.first()
-        val pluginId = scheduleRepository.lastPluginIdFlow.first()
         if (schedule == null || timingProfile == null) {
             scheduleSystemAlarmChecks(timingProfile)
             return emptyList()
         }
+        val pluginId = scheduleRepository.lastPluginIdFlow.first()
         val summaries = mutableListOf<SystemAlarmSyncSummary>()
         summaries += reminderCoordinator.syncAlarmsForWindow(
             pluginId = pluginId,
@@ -542,8 +585,7 @@ class AppContainer(
         return summaries
     }
 
-    suspend fun scheduleSystemAlarmChecks(timingProfile: TermTimingProfile? = null) {
-        awaitBootstrap()
+    private suspend fun scheduleSystemAlarmChecks(timingProfile: TermTimingProfile?) {
         val profile = timingProfile ?: widgetPreferencesRepository.timingProfileFlow.first() ?: return
         SystemAlarmCheckScheduler.scheduleDailyNextDayCheck(app, profile)
         SystemAlarmCheckScheduler.scheduleNextAfterClassCheck(app, profile)
@@ -551,12 +593,10 @@ class AppContainer(
 
     suspend fun ensureAlarmRuntimeHealth() {
         awaitBootstrap()
-        val timingProfile = widgetPreferencesRepository.timingProfileFlow.first()
-
+        runCatching { ScheduleWidgetWorkScheduler.schedule(app) }
+            .onFailure { ReminderLogger.warn("widget.schedule.failure", emptyMap(), it) }
         performStartupAlarmHealthCheck()
-
-        scheduleSystemAlarmChecks(timingProfile)
-        ScheduleWidgetWorkScheduler.schedule(app)
+        scheduleSystemAlarmChecks(null)
         logAlarmRuntimeHealth()
     }
 
@@ -654,7 +694,7 @@ class AppContainer(
             }
         }
 
-        if (!userDecided && activeTermStart != null && canonicalTermStart == null) {
+        if (!userDecided && activeTermStart != null) {
             termProfileRepository.setTermStartDate(activeTermId, null)
             userPreferencesRepository.setTermStartDate(null)
         }
@@ -703,47 +743,4 @@ class AppContainer(
         val manualCourses = manualCourseRepository.manualCoursesFlow.first()
         return mergeManualCoursesForReminders(schedule, manualCourses)
     }
-
-    private fun mergeManualCoursesForReminders(
-        schedule: TermSchedule?,
-        manualCourses: List<CourseItem>,
-    ): TermSchedule? {
-        if (schedule == null && manualCourses.isEmpty()) return null
-        val allCourses = schedule.allCoursesWith(manualCourses)
-        val dailySchedules = allCourses
-            .groupBy { it.time.dayOfWeek }
-            .toSortedMap()
-            .map { (day, courses) ->
-                DailySchedule(
-                    dayOfWeek = day,
-                    courses = courses.sortedWith(
-                        compareBy<CourseItem> { it.time.startNode }
-                            .thenBy { it.time.endNode }
-                            .thenBy { it.title },
-                    ),
-                )
-            }
-        return TermSchedule(
-            termId = schedule?.termId ?: "manual",
-            updatedAt = schedule?.updatedAt ?: java.time.OffsetDateTime.now().toString(),
-            dailySchedules = dailySchedules,
-        )
-    }
 }
-
-private fun UserPreferences.toReminderAlarmSettings(): ReminderAlarmSettings = ReminderAlarmSettings(
-    backend = alarmBackend,
-    ringtoneUri = alarmRingtoneUri,
-    alertMode = alarmAlertMode,
-    ringDurationSeconds = alarmRingDurationSeconds,
-    repeatIntervalSeconds = alarmRepeatIntervalSeconds,
-    repeatCount = alarmRepeatCount,
-)
-
-private fun emptySystemAlarmSyncSummary(): SystemAlarmSyncSummary = SystemAlarmSyncSummary(
-    submittedCount = 0,
-    createdCount = 0,
-    skippedExistingCount = 0,
-    skippedUnrepresentableCount = 0,
-    results = emptyList(),
-)

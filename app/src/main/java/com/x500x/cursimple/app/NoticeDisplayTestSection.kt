@@ -2,12 +2,15 @@ package com.x500x.cursimple.app
 
 import android.os.Build
 import android.os.SystemClock
+import android.widget.Toast
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -20,6 +23,8 @@ import com.x500x.cursimple.app.notice.*
 import com.x500x.cursimple.app.vendor.VendorCourseStore
 import com.x500x.cursimple.app.vendor.VendorCourseSync
 import com.x500x.cursimple.core.data.ClassNoticePreferences
+import com.x500x.cursimple.feature.plugin.ui.AppOutlinedButton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -32,29 +37,43 @@ internal fun NoticeDisplayTestEntries(onOpen: (NoticeDisplayTarget) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var clearing by remember { mutableStateOf(false) }
-    NoticeDisplayTarget.entries.forEach { target ->
-        SettingsActionRow(
-            icon = when (target) {
-                NoticeDisplayTarget.Aod -> Icons.Rounded.PhonelinkLock
-                NoticeDisplayTarget.Island -> Icons.Rounded.CenterFocusStrong
-                NoticeDisplayTarget.Center -> Icons.Rounded.Notifications
-            },
-            title = stringResource(target.title),
-            subtitle = stringResource(when (target) {
-                NoticeDisplayTarget.Aod -> R.string.notice_test_aod_summary
-                NoticeDisplayTarget.Island -> R.string.notice_test_island_summary
-                NoticeDisplayTarget.Center -> R.string.notice_test_center_summary
-            }),
-            onClick = { onOpen(target) },
-        )
+    SettingsCardGroup(stringResource(R.string.diagnostics_display)) {
+        NoticeDisplayTarget.entries.forEach { target ->
+            SettingsActionRow(
+                icon = when (target) {
+                    NoticeDisplayTarget.Aod -> Icons.Rounded.PhonelinkLock
+                    NoticeDisplayTarget.Island -> Icons.Rounded.CenterFocusStrong
+                    NoticeDisplayTarget.Center -> Icons.Rounded.Notifications
+                },
+                title = stringResource(target.title),
+                subtitle = stringResource(when (target) {
+                    NoticeDisplayTarget.Aod -> R.string.notice_test_aod_summary
+                    NoticeDisplayTarget.Island -> R.string.notice_test_island_summary
+                    NoticeDisplayTarget.Center -> R.string.notice_test_center_summary
+                }),
+                onClick = { onOpen(target) },
+            )
+        }
     }
-    OutlinedButton(enabled = !clearing, onClick = {
+    AppOutlinedButton(enabled = !clearing, onClick = {
         clearing = true
         scope.launch {
-            try { withContext(Dispatchers.IO) { NoticeDisplayTests.clearAll(context) } }
-            finally { clearing = false }
+            val message = try {
+                withContext(Dispatchers.IO) { NoticeDisplayTests.clearAll(context) }
+                R.string.notice_test_cleared_all
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                R.string.notice_test_clear_failed
+            } finally {
+                clearing = false
+            }
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         }
     }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        if (clearing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+        else Icon(Icons.Rounded.NotificationsOff, null, Modifier.size(20.dp))
+        Spacer(Modifier.width(8.dp))
         Text(stringResource(R.string.notice_test_clear_all))
     }
 }
@@ -66,7 +85,6 @@ internal fun NoticeDisplayTestSection(target: NoticeDisplayTarget, preferences: 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var revision by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
-    var diagnostics by remember { mutableStateOf(false) }
     var actionFailed by remember { mutableStateOf(false) }
     var selectedStyle by remember(target) { mutableStateOf(NoticeDisplayTests.selectedStyle(context, target)) }
     var showStyles by remember { mutableStateOf(false) }
@@ -80,9 +98,10 @@ internal fun NoticeDisplayTestSection(target: NoticeDisplayTarget, preferences: 
     }
     val run = observation.run
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
-    LaunchedEffect(lifecycle) {
+    LaunchedEffect(lifecycle, run?.phase, run?.dueElapsed) {
+        if (run?.phase != NoticeDisplayPhase.Queued) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) { now = SystemClock.elapsedRealtime(); delay(500) }
+            while (now < run.dueElapsed) { now = SystemClock.elapsedRealtime(); delay(500) }
         }
     }
     val remaining = run?.let { ((it.dueElapsed - maxOf(now, SystemClock.elapsedRealtime()) + 999) / 1000).coerceAtLeast(0) } ?: 0
@@ -91,25 +110,25 @@ internal fun NoticeDisplayTestSection(target: NoticeDisplayTarget, preferences: 
         actionFailed = false
         scope.launch {
             try { withContext(Dispatchers.IO) { NoticeDisplayTests.schedule(context, target, delay, selectedStyle) } }
+            catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { actionFailed = true }
             finally { busy = false; revision++ }
         }
     }
 
-    NoticeTestCard {
-        Text(stringResource(target.title), style = MaterialTheme.typography.titleMedium)
+    DiagnosticPanel(stringResource(R.string.diagnostics_method)) {
         Text(stringResource(target.description), style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(stringResource(R.string.notice_test_lifetime), style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-    NoticeTestCard {
-        Text(stringResource(R.string.notice_test_result), style = MaterialTheme.typography.titleMedium)
+            color = MaterialTheme.colorScheme.onSurface)
         if (target != NoticeDisplayTarget.Center) {
             Box {
-                OutlinedButton(onClick = { showStyles = true }, enabled = !busy,
+                AppOutlinedButton(onClick = { showStyles = true }, enabled = !busy,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Text(stringResource(R.string.notice_test_style_select, stringResource(selectedStyle.label())))
+                    Text(
+                        stringResource(R.string.notice_test_style_select, stringResource(selectedStyle.label())),
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Icon(Icons.Rounded.ArrowDropDown, null, Modifier.size(20.dp))
                 }
                 DropdownMenu(expanded = showStyles, onDismissRequest = { showStyles = false }) {
                     NoticeLiveStyle.entries.forEach { style ->
@@ -127,10 +146,13 @@ internal fun NoticeDisplayTestSection(target: NoticeDisplayTarget, preferences: 
                 selectedStyle == NoticeLiveStyle.Automatic -> R.string.notice_test_style_auto_hint
                 else -> R.string.notice_test_style_native_hint
             }), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (run != null) Text(stringResource(R.string.notice_test_run_style, stringResource(run.style.label())),
-                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Text(when {
+        Text(stringResource(R.string.notice_test_lifetime), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    DiagnosticPanel(stringResource(R.string.notice_test_result)) {
+        DiagnosticStatus(when {
+            busy -> stringResource(R.string.diagnostics_working)
             actionFailed -> stringResource(R.string.notice_test_failed)
             run == null -> stringResource(R.string.notice_test_idle)
             run.phase == NoticeDisplayPhase.Queued && remaining > 0 -> stringResource(R.string.notice_test_queued, remaining)
@@ -143,8 +165,11 @@ internal fun NoticeDisplayTestSection(target: NoticeDisplayTarget, preferences: 
             observation.active -> stringResource(R.string.notice_test_registered)
             run.firstRegisteredAt > 0 -> stringResource(R.string.notice_test_previously_active)
             else -> stringResource(R.string.notice_test_absent)
-        }, style = MaterialTheme.typography.bodyMedium,
-            color = if (actionFailed || run?.phase in listOf(NoticeDisplayPhase.Blocked, NoticeDisplayPhase.Failed)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+        }, failed = !busy && (actionFailed || run?.phase == NoticeDisplayPhase.Blocked || run?.phase == NoticeDisplayPhase.Failed))
+        if (run != null && target != NoticeDisplayTarget.Center) {
+            Text(stringResource(R.string.notice_test_run_style, stringResource(run.style.label())),
+                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         if (run?.phase == NoticeDisplayPhase.Queued && !run.exact) {
             Text(stringResource(R.string.notice_test_inexact), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -178,25 +203,26 @@ internal fun NoticeDisplayTestSection(target: NoticeDisplayTarget, preferences: 
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
             Text(stringResource(if (target == NoticeDisplayTarget.Center) R.string.notice_test_send_now else R.string.notice_test_send_delayed))
         }
-        OutlinedButton(onClick = { send(if (target == NoticeDisplayTarget.Center) 10_000 else 30_000) }, enabled = !busy,
+        AppOutlinedButton(onClick = { send(if (target == NoticeDisplayTarget.Center) 10_000 else 30_000) }, enabled = !busy,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
             Text(stringResource(if (target == NoticeDisplayTarget.Center) R.string.notice_test_send_delayed else R.string.notice_test_send_30))
         }
-        OutlinedButton(onClick = {
+        AppOutlinedButton(onClick = {
             busy = true
+            actionFailed = false
             scope.launch {
                 try { withContext(Dispatchers.IO) { NoticeDisplayTests.clear(context, target) } }
+                catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { actionFailed = true }
                 finally { busy = false; revision++ }
             }
-        }, enabled = !busy && run != null && run.phase !in listOf(NoticeDisplayPhase.Cancelled, NoticeDisplayPhase.Expired),
+        }, enabled = !busy && run != null && run.phase != NoticeDisplayPhase.Cancelled && run.phase != NoticeDisplayPhase.Expired,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
             Text(stringResource(R.string.notice_test_clear))
         }
     }
     if (run != null && run.sentAt > 0) {
-        NoticeTestCard {
-            Text(stringResource(R.string.notice_test_feedback_title), style = MaterialTheme.typography.titleMedium)
+        DiagnosticPanel(stringResource(R.string.notice_test_feedback_title)) {
             Text(stringResource(R.string.notice_test_feedback_hint), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             listOf(
@@ -220,7 +246,7 @@ internal fun NoticeDisplayTestSection(target: NoticeDisplayTarget, preferences: 
                         }
                     })
             }
-            OutlinedButton(onClick = {
+            AppOutlinedButton(onClick = {
                 scope.launch {
                     val report = withContext(Dispatchers.IO) { NoticeDisplayTests.report(context, target) }
                     context.getSystemService(android.content.ClipboardManager::class.java)
@@ -232,48 +258,67 @@ internal fun NoticeDisplayTestSection(target: NoticeDisplayTarget, preferences: 
     val history by produceState<List<NoticeDisplayRun>>(emptyList(), target, revision, run?.phase, run?.token, run?.feedbackAt) {
         value = withContext(Dispatchers.IO) { NoticeDisplayTests.history(context).filter { it.target == target }.takeLast(3).reversed() }
     }
-    if (history.isNotEmpty()) NoticeTestCard {
-        Text(stringResource(R.string.notice_test_history), style = MaterialTheme.typography.titleMedium)
+    if (history.isNotEmpty()) SettingsCardGroup(stringResource(R.string.notice_test_history), dividerStart = 16.dp) {
         history.forEach { item ->
-            Text("${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(item.sentAt))} · ${stringResource(item.style.label())}",
-                style = MaterialTheme.typography.labelLarge)
-            Text(stringResource(item.feedback.label(item.target)), style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            DiagnosticValue(
+                "${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(item.sentAt))}  ${stringResource(item.style.label())}",
+                stringResource(item.feedback.label(item.target)),
+            )
         }
     }
     if (target != NoticeDisplayTarget.Center) {
         val vendorRevision by VendorCourseStore.changes.collectAsState()
         val config = remember(vendorRevision) { VendorCourseStore.config(context) }
         val statuses = remember(vendorRevision) { VendorCourseStore.statuses(context) }
-        NoticeTestCard {
-            Text(stringResource(R.string.notice_test_vendor_title), style = MaterialTheme.typography.titleMedium)
+        DiagnosticPanel(stringResource(R.string.notice_test_vendor_title)) {
             Text(stringResource(if (config.enabled) R.string.notice_test_vendor_description else R.string.notice_test_vendor_disabled),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (config.enabled) {
                 statuses.filter { it.first != "android" }.forEach { (vendor, status) ->
-                    Text("${when (vendor) { "vivo" -> "vivo / iQOO"; "oppo" -> "OPPO / OnePlus"; else -> "HONOR" }} · ${stringResource(vendorStatusLabel(status))}",
+                    Text("${when (vendor) { "vivo" -> "vivo / iQOO"; "oppo" -> "OPPO / OnePlus"; else -> "HONOR" }}，${stringResource(vendorStatusLabel(status))}",
                         style = MaterialTheme.typography.bodySmall)
                 }
-                OutlinedButton(onClick = { VendorCourseSync.enqueue(context, force = true) },
+                AppOutlinedButton(onClick = { VendorCourseSync.enqueue(context, force = true) },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(stringResource(R.string.notice_test_vendor_refresh)) }
             }
         }
     }
-    val selected = target.preferences(preferences)
-    SettingsActionRow(icon = Icons.Rounded.Tune, title = stringResource(R.string.settings_dev_notice_channel_settings_title),
-        subtitle = stringResource(R.string.notice_test_channel_description), onClick = {
-            ClassNoticeNotifier.ensureChannel(context)
-            context.openClassNoticeSettings(ClassNoticeNotifier.channelIdFor(selected))
-        })
-    if (target != NoticeDisplayTarget.Center && Build.VERSION.SDK_INT >= 36) {
-        SettingsActionRow(icon = Icons.Rounded.CenterFocusStrong,
-            title = stringResource(R.string.settings_dev_notice_promotion_settings_title),
-            subtitle = stringResource(R.string.settings_dev_notice_promotion_settings_subtitle), onClick = {
-                context.openIslandSettings(ClassNoticeNotifier.channelIdFor(selected))
-            })
+    NoticeDiagnosticSettings(target.preferences(preferences), showLiveSettings = target != NoticeDisplayTarget.Center)
+}
+
+@Composable
+internal fun NoticeDiagnosticSettings(selected: ClassNoticePreferences, showLiveSettings: Boolean) {
+    val context = LocalContext.current
+    var diagnostics by rememberSaveable { mutableStateOf(false) }
+    val channelId = ClassNoticeNotifier.channelIdFor(selected)
+    SettingsCardGroup(stringResource(R.string.diagnostics_system)) {
+        SettingsActionRow(
+            icon = Icons.Rounded.BugReport,
+            title = stringResource(R.string.settings_dev_notice_diagnostics_title),
+            subtitle = stringResource(R.string.settings_dev_notice_diagnostics_subtitle),
+            onClick = { diagnostics = true },
+        )
+        SettingsActionRow(
+            icon = Icons.Rounded.Tune,
+            title = stringResource(R.string.settings_dev_notice_channel_settings_title),
+            subtitle = stringResource(R.string.settings_dev_notice_channel_settings_subtitle, channelId),
+            onClick = {
+                ClassNoticeNotifier.ensureChannel(context)
+                context.openClassNoticeSettings(channelId)
+            },
+        )
+        if (showLiveSettings && Build.VERSION.SDK_INT >= 36) {
+            SettingsActionRow(
+                icon = Icons.Rounded.CenterFocusStrong,
+                title = stringResource(R.string.settings_dev_notice_promotion_settings_title),
+                subtitle = stringResource(R.string.settings_dev_notice_promotion_settings_subtitle),
+                onClick = {
+                    ClassNoticeNotifier.ensureChannel(context)
+                    context.openIslandSettings(channelId)
+                },
+            )
+        }
     }
-    SettingsActionRow(icon = Icons.Rounded.BugReport, title = stringResource(R.string.settings_dev_notice_diagnostics_title),
-        subtitle = stringResource(R.string.settings_dev_notice_diagnostics_subtitle), onClick = { diagnostics = true })
     if (diagnostics) ClassNoticeDiagnosticsDialog(selected) { diagnostics = false }
 }
 
@@ -293,8 +338,24 @@ private fun NoticeDisplayFeedback.label(target: NoticeDisplayTarget): Int = when
 }
 
 @Composable
-private fun NoticeTestCard(content: @Composable ColumnScope.() -> Unit) {
-    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
-        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+internal fun DiagnosticPanel(title: String, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    SettingsCardGroup(title) {
+        Column(modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+    }
+}
+
+@Composable
+internal fun DiagnosticStatus(text: String, failed: Boolean, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = if (failed) scheme.errorContainer else scheme.primaryContainer,
+        contentColor = if (failed) scheme.onErrorContainer else scheme.onPrimaryContainer,
+    ) {
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(if (failed) Icons.Rounded.Warning else Icons.Rounded.Info, null, Modifier.size(20.dp))
+            Text(text, style = MaterialTheme.typography.bodyMedium)
+        }
     }
 }

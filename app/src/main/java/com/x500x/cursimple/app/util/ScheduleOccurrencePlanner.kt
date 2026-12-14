@@ -9,14 +9,14 @@ import com.x500x.cursimple.core.kernel.model.TemporaryScheduleOverride
 import com.x500x.cursimple.core.kernel.model.TermSchedule
 import com.x500x.cursimple.core.kernel.model.TermTimingProfile
 import com.x500x.cursimple.core.kernel.model.coursesOfDay
-import com.x500x.cursimple.core.kernel.model.filterTemporaryCancelledCourses
+import com.x500x.cursimple.core.kernel.model.endLocalTimeOrNull
+import com.x500x.cursimple.core.kernel.model.isCourseTemporarilyCancelled
 import com.x500x.cursimple.core.kernel.model.coursesMovedToWithOrigin
 import com.x500x.cursimple.core.kernel.model.isCourseMovedAwayFrom
 import com.x500x.cursimple.core.kernel.model.isTermWeekNumberActive
 import com.x500x.cursimple.core.kernel.model.resolveScheduleDay
 import com.x500x.cursimple.core.kernel.model.resolveTermWeekNumber
-import com.x500x.cursimple.core.kernel.model.targetDates
-import com.x500x.cursimple.core.kernel.model.temporaryScheduleCourseSourceDate
+import com.x500x.cursimple.core.kernel.model.startLocalTimeOrNull
 import com.x500x.cursimple.core.kernel.model.visibleScheduleCourses
 import com.x500x.cursimple.core.kernel.model.typedClock
 import java.time.DayOfWeek
@@ -24,6 +24,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.temporal.TemporalAdjusters
+import java.util.IdentityHashMap
 
 /** One dated course occurrence; [displaced] denotes a temporary move. */
 data class CourseOccurrence(
@@ -31,6 +32,7 @@ data class CourseOccurrence(
     val start: LocalDateTime,
     val end: LocalDateTime,
     val displaced: Boolean,
+    val sourceDate: LocalDate = date,
 )
 
 data class PlannedCourse(
@@ -46,6 +48,12 @@ data class SchedulePlan(
     @StringRes val failureReason: Int?,
 )
 
+private class ExportTiming(val key: String, val label: String?, val start: LocalTime?, val end: LocalTime?)
+
+private class ExportGroup(val course: CourseItem, val slotLabel: String?) {
+    val occurrences = mutableListOf<CourseOccurrence>()
+}
+
 /** Expand the term into actual dates, skipping holidays and marking moved occurrences. */
 fun planScheduleOccurrences(
     termStartDate: LocalDate?,
@@ -55,6 +63,7 @@ fun planScheduleOccurrences(
     overrides: List<TemporaryScheduleOverride>,
     holidayCalendar: HolidayCalendarSettings = HolidayCalendarSettings.NONE,
     defaultWeekCount: Int = 20,
+    allowPartialFileExport: Boolean = false,
 ): SchedulePlan {
     val importedByDay: Map<Int, List<CourseItem>> = (1..7).associateWith { day ->
         schedule?.coursesOfDay(day).orEmpty().visibleScheduleCourses()
@@ -65,7 +74,7 @@ fun planScheduleOccurrences(
     if (termStartDate == null) {
         return SchedulePlan(emptyList(), emptyList(), R.string.ics_failure_no_term_start)
     }
-    if (timingProfile == null) {
+    if (timingProfile == null && (!allowPartialFileExport || planningCourses.none { it.typedClock() != null })) {
         return SchedulePlan(
             courses = emptyList(),
             skipped = planningCourses.map { it.toSkipped(R.string.ics_skip_no_timing) },
@@ -78,98 +87,70 @@ fun planScheduleOccurrences(
         .coerceAtLeast(1)
     val termEnd = termStartMonday.plusDays(weekCount.toLong() * 7 - 1)
 
-    val overrideTargets = overrides.flatMap { it.targetDates() }
-    val iterationStart = (overrideTargets + termStartMonday).minOrNull() ?: termStartMonday
-    val iterationEnd = (overrideTargets + termEnd).maxOrNull() ?: termEnd
+    val iterationStart = overrides.fold(termStartMonday) { first, rule -> minOf(first, rule.firstTarget ?: first) }
+    val iterationEnd = overrides.fold(termEnd) { last, rule -> maxOf(last, rule.lastTarget ?: last) }
 
-    val groups = LinkedHashMap<String, MutableList<CourseOccurrence>>()
-    val groupCourses = LinkedHashMap<String, Pair<CourseItem, String?>>()
+    val groups = LinkedHashMap<String, ExportGroup>()
+    val timings = IdentityHashMap<CourseItem, ExportTiming>()
     val skippedKeys = LinkedHashMap<String, IcsSkippedCourse>()
+    val coursesByDay = (1..7).associateWith { day ->
+        (importedByDay[day].orEmpty() + visibleManual.filter { it.time.dayOfWeek == day }).distinct()
+    }
+    fun record(course: CourseItem, date: LocalDate, source: LocalDate) {
+        val timing = timings.getOrPut(course) {
+            val first = timingProfile?.coveringSlot(course.time.startNode)
+            val typed = course.typedClock()
+            ExportTiming(
+                courseKey(course), first?.label?.takeIf { it.isNotBlank() },
+                typed?.first ?: first?.startLocalTimeOrNull(),
+                typed?.second ?: timingProfile?.coveringSlot(course.time.endNode)?.endLocalTimeOrNull(),
+            )
+        }
+        if (timing.start == null || timing.end == null) {
+            skippedKeys.getOrPut(timing.key) {
+                course.toSkipped(if (timingProfile == null) R.string.ics_skip_no_timing else R.string.ics_skip_missing_period)
+            }
+            return
+        }
+        val endDate = if (timing.end > timing.start) date else date.plusDays(1)
+        val group = groups.getOrPut(timing.key) { ExportGroup(course, timing.label) }
+        group.occurrences.add(CourseOccurrence(date, date.atTime(timing.start), endDate.atTime(timing.end), source != date, source))
+    }
 
     var date = iterationStart
     while (!date.isAfter(iterationEnd)) {
         val dayResolution = resolveScheduleDay(date, overrides, holidayCalendar)
-        // On holidays, include explicitly moved-in courses only.
-        val holidayMovedIn = if (dayResolution.isHoliday) {
-            coursesMovedToWithOrigin(
-                date = date,
-                overrides = overrides,
-                courseById = { id -> (importedByDay.values.flatten() + visibleManual).firstOrNull { it.id == id } },
-                isOriginallyActive = { course, from ->
-                    isTermWeekNumberActive(resolveTermWeekNumber(termStartDate, from), course.weeks)
-                },
-            )
-        } else {
-            null
-        }
-        if (holidayMovedIn != null && holidayMovedIn.isEmpty()) {
-            date = date.plusDays(1)
-            continue
-        }
-        val sourceDate = dayResolution.sourceDate
-        // Partial swaps require per-course source-day resolution.
-        val sourceDayOfWeek = sourceDate.dayOfWeek.value
-        val ownDayOfWeek = date.dayOfWeek.value
-        val pool = (
-            importedByDay[sourceDayOfWeek].orEmpty() + importedByDay[ownDayOfWeek].orEmpty() +
-                visibleManual.filter { it.time.dayOfWeek == sourceDayOfWeek || it.time.dayOfWeek == ownDayOfWeek }
-            ).distinct()
-            .filterNot { isCourseMovedAwayFrom(date, it, overrides) }
         val movedIn = coursesMovedToWithOrigin(
             date = date,
             overrides = overrides,
-            courseById = { id -> (importedByDay.values.flatten() + visibleManual).firstOrNull { it.id == id } },
+            courseById = { id -> planningCourses.firstOrNull { it.id == id } },
             isOriginallyActive = { course, from ->
                 isTermWeekNumberActive(resolveTermWeekNumber(termStartDate, from), course.weeks)
             },
         )
-        val candidates = holidayMovedIn ?: filterTemporaryCancelledCourses(
-            date = date,
-            courses = pool,
-            overrides = overrides,
-        ).mapNotNull { course ->
-            val courseSource = temporaryScheduleCourseSourceDate(date, course, sourceDate, overrides)
-                ?: return@mapNotNull null
-            if (!isTermWeekNumberActive(resolveTermWeekNumber(termStartDate, courseSource), course.weeks)) {
-                return@mapNotNull null
-            }
-            course to courseSource
-        } + movedIn
-
-        for ((course, courseSourceDate) in candidates) {
-            val key = courseKey(course)
-            val startSlot = timingProfile.coveringSlot(course.time.startNode)
-            val endSlot = timingProfile.coveringSlot(course.time.endNode)
-            val typed = course.typedClock()
-            val startTime = typed?.first ?: startSlot?.parseStart()
-            val endTime = typed?.second ?: endSlot?.parseEnd()
-            if (startTime == null || endTime == null) {
-                skippedKeys.getOrPut(key) { course.toSkipped(R.string.ics_skip_missing_period) }
-                continue
-            }
-            val startDateTime = date.atTime(startTime)
-            val endDateTime = if (endTime.isAfter(startTime)) {
-                date.atTime(endTime)
+        if (!dayResolution.isHoliday) {
+            val sourceDay = dayResolution.sourceDate.dayOfWeek.value
+            val ownDay = date.dayOfWeek.value
+            val pool = if (dayResolution.makeUpNodeRange == null || sourceDay == ownDay) {
+                coursesByDay[sourceDay].orEmpty()
             } else {
-                date.plusDays(1).atTime(endTime)
+                (importedByDay[sourceDay].orEmpty() + importedByDay[ownDay].orEmpty() +
+                    visibleManual.filter { it.time.dayOfWeek == sourceDay || it.time.dayOfWeek == ownDay }).distinct()
             }
-            groupCourses.getOrPut(key) { course to startSlot?.label?.takeIf { it.isNotBlank() } }
-            groups.getOrPut(key) { mutableListOf() }.add(
-                CourseOccurrence(
-                    date = date,
-                    start = startDateTime,
-                    end = endDateTime,
-                    displaced = courseSourceDate != date,
-                ),
-            )
+            val sourceWeek = resolveTermWeekNumber(termStartDate, dayResolution.sourceDate)
+            for (course in pool) {
+                val source = dayResolution.sourceDateFor(course) ?: continue
+                val week = if (source == dayResolution.sourceDate) sourceWeek else resolveTermWeekNumber(termStartDate, source)
+                if (!isTermWeekNumberActive(week, course.weeks)) continue
+                if (isCourseMovedAwayFrom(date, course, overrides) || isCourseTemporarilyCancelled(date, course, overrides)) continue
+                record(course, date, source)
+            }
         }
+        for ((course, origin) in movedIn) record(course, date, origin)
         date = date.plusDays(1)
     }
 
-    val planned = groups.map { (key, occurrences) ->
-        val (course, slotLabel) = groupCourses.getValue(key)
-        PlannedCourse(course = course, slotLabel = slotLabel, occurrences = occurrences)
-    }
+    val planned = groups.values.map { PlannedCourse(it.course, it.slotLabel, it.occurrences) }
     return SchedulePlan(planned, skippedKeys.values.toList(), failureReason = null)
 }
 
@@ -187,7 +168,3 @@ internal fun CourseItem.toSkipped(@StringRes reason: Int): IcsSkippedCourse =
 
 private fun TermTimingProfile.coveringSlot(node: Int): ClassSlotTime? =
     slotTimes.firstOrNull { it.startNode <= node && node <= it.endNode }
-
-private fun ClassSlotTime.parseStart(): LocalTime? = runCatching { LocalTime.parse(startTime) }.getOrNull()
-
-private fun ClassSlotTime.parseEnd(): LocalTime? = runCatching { LocalTime.parse(endTime) }.getOrNull()

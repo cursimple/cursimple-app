@@ -83,7 +83,7 @@ private fun firstNotBlank(vararg values: String?): String? =
 
 open class ReminderGlanceWidgetReceiver : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (handleVendorWidgetUpdate(context, intent) { updateWidgets(it) }) return
+        if (handleVendorWidgetUpdate(context, intent, Companion::updateWidgets)) return
         super.onReceive(context, intent)
     }
 
@@ -100,7 +100,7 @@ open class ReminderGlanceWidgetReceiver : AppWidgetProvider() {
     }
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        reconcileSystemAlarmsFromWidget(context)
+        notifyWidgetUpdated(context)
         val pendingResult = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
             try {
@@ -118,7 +118,6 @@ open class ReminderGlanceWidgetReceiver : AppWidgetProvider() {
         newOptions: Bundle,
     ) {
         super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
-        reconcileSystemAlarmsFromWidget(context)
         val pendingResult = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
             try {
@@ -131,6 +130,7 @@ open class ReminderGlanceWidgetReceiver : AppWidgetProvider() {
 
     override fun onDeleted(context: Context, appWidgetIds: IntArray) {
         super.onDeleted(context, appWidgetIds)
+        WidgetBoundaryRefreshScheduler.remove(context, appWidgetIds)
         WidgetLifecycleRefresher.onWidgetSetChanged(context.applicationContext, reason = "reminder_widget_deleted")
     }
 
@@ -139,7 +139,7 @@ open class ReminderGlanceWidgetReceiver : AppWidgetProvider() {
         suspend fun updateWidgets(context: Context, appWidgetIds: IntArray? = null) {
             val appContext = context.widgetLocaleContext()
             val manager = AppWidgetManager.getInstance(appContext)
-            val ids = appWidgetIds ?: collectIds(appContext, manager)
+            val ids = appWidgetIds ?: catalogWidgetIds(appContext, manager, "reminder")
             if (ids.isEmpty()) return
             val data = ReminderDataSource.load(appContext)
             ids.forEach { appWidgetId ->
@@ -148,19 +148,7 @@ open class ReminderGlanceWidgetReceiver : AppWidgetProvider() {
                     manager.notifyAppWidgetViewDataChanged(appWidgetId, R.id.reminder_list)
                 }
             }
-        }
-
-        private fun collectIds(context: Context, manager: AppWidgetManager): IntArray {
-            val ids = WidgetCatalog.entries(context)
-                .firstOrNull { it.id == "reminder" }
-                ?.let { entry ->
-                    (listOf(entry.provider) + entry.vendorProviders)
-                        .flatMap { component ->
-                            runCatching { manager.getAppWidgetIds(component).toList() }.getOrDefault(emptyList())
-                        }
-                }
-                .orEmpty()
-            return ids.toIntArray()
+            WidgetBoundaryRefreshScheduler.record(appContext, "reminder", ids, data.refreshAtMillis)
         }
 
         @Suppress("DEPRECATION")

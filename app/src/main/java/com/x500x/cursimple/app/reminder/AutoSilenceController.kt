@@ -437,7 +437,7 @@ object AutoSilenceController {
         val text = buildString {
             append(context.getString(modeLabelRes(mode)))
             if (endText != null) {
-                append(" · ")
+                append("  ")
                 append(endText)
                 append(context.getString(R.string.autosilence_restore_suffix))
             }

@@ -1,13 +1,13 @@
 package com.x500x.cursimple.feature.widget
 
-import com.x500x.cursimple.core.kernel.model.ClassSlotTime
 import com.x500x.cursimple.core.kernel.model.ScheduleEvent
+import com.x500x.cursimple.core.kernel.model.occurrencesOn
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZoneOffset
 
 /** Events share the day list with courses: placed by clock, with their own live status. */
 class WidgetDayEventRowsTest {
@@ -60,6 +60,7 @@ class WidgetDayEventRowsTest {
         fun at(hour: Int, minute: Int) = widgetEventStatus(event(), today, today, LocalTime.of(hour, minute))
 
         assertEquals(CourseStatus.Upcoming, at(11, 39))
+        assertEquals(CourseStatus.Upcoming, widgetEventStatus(event(), today, today, LocalTime.of(11, 39, 59)))
         assertEquals(CourseStatus.Soon, at(11, 40))
         assertEquals(CourseStatus.Live, at(12, 10))
         assertEquals(CourseStatus.Live, at(12, 59))
@@ -74,45 +75,33 @@ class WidgetDayEventRowsTest {
 
     @Test
     fun `event start and end refresh the widget outside class hours`() {
-        val result = widgetRefreshBoundaries(
-            slots = listOf(ClassSlotTime(1, 1, "08:00", "09:40")),
-            now = today.atTime(10, 0),
-            limit = 10,
-            eventSpans = widgetEventSpans(listOf(event()), today),
-        )
-
-        assertTrue(today.atTime(11, 40) in result)
-        assertTrue(today.atTime(12, 10) in result)
-        assertTrue(today.atTime(13, 0) in result)
+        val clock = WidgetClock(today.atTime(10, 0).atZone(ZoneOffset.UTC))
+        val result = clock.nextRefresh {
+            span(LocalTime.of(8, 0), LocalTime.of(9, 40))
+            span(event().startLocalTime, event().endLocalTime)
+        }
+        assertEquals(clock.millis(today.atTime(11, 40)), result)
     }
 
     @Test
     fun `events alone still schedule their boundaries`() {
-        val result = widgetRefreshBoundaries(
-            slots = emptyList(),
-            now = today.atTime(10, 0),
-            eventSpans = widgetEventSpans(listOf(event()), today),
-        )
-
-        assertEquals(
-            listOf(today.atTime(11, 40), today.atTime(12, 10), today.atTime(13, 0), today.plusDays(1).atStartOfDay()),
-            result,
-        )
+        val times = listOf(today.atTime(10, 0), today.atTime(11, 40), today.atTime(12, 10),
+            today.atTime(13, 0), today.plusDays(1).atStartOfDay())
+        times.zipWithNext { now, expected ->
+            val clock = WidgetClock(now.atZone(ZoneOffset.UTC))
+            assertEquals(clock.millis(expected), clock.nextRefresh { span(event().startLocalTime, event().endLocalTime) })
+        }
     }
 
     @Test
-    fun `spans cover today and tomorrow only`() {
+    fun `only events on the rendered day contribute to its plan`() {
         val weekly = event(weekly = true)
         val tomorrowOnly = event().copy(id = "e2", date = today.plusDays(1).toString())
         val later = event().copy(id = "e3", date = today.plusDays(2).toString())
 
-        assertEquals(
-            listOf(
-                today.atTime(12, 10) to today.atTime(13, 0),
-                today.plusDays(1).atTime(12, 10) to today.plusDays(1).atTime(13, 0),
-            ),
-            widgetEventSpans(listOf(weekly, tomorrowOnly, later), today),
-        )
+        val events = listOf(weekly, tomorrowOnly, later)
+        assertEquals(listOf(weekly), events.occurrencesOn(today))
+        assertEquals(listOf(tomorrowOnly), events.occurrencesOn(today.plusDays(1)))
     }
 
     @Test

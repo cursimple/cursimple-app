@@ -22,6 +22,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import com.x500x.cursimple.feature.plugin.ui.AppMotion
+import com.x500x.cursimple.feature.plugin.ui.pressFeedback
+import com.x500x.cursimple.feature.plugin.ui.rememberAppHaptics
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -127,9 +137,9 @@ internal fun CourseAttendanceSection(
                 val remaining = summary.remaining
                 Text(
                     text = when {
-                        sessionDate != null -> "· " + stringResource(R.string.attendance_this_session, sessionDate.monthValue, sessionDate.dayOfMonth)
-                        remaining != null && remaining > 0 -> "· " + stringResource(R.string.attendance_remaining, remaining)
-                        else -> "· " + stringResource(R.string.attendance_totals, summary.present, summary.absent, summary.leave)
+                        sessionDate != null -> stringResource(R.string.attendance_this_session, sessionDate.monthValue, sessionDate.dayOfMonth)
+                        remaining != null && remaining > 0 -> stringResource(R.string.attendance_remaining, remaining)
+                        else -> stringResource(R.string.attendance_totals, summary.present, summary.absent, summary.leave)
                     },
                     style = MaterialTheme.typography.labelMedium,
                     color = scheme.onSurfaceVariant,
@@ -198,15 +208,30 @@ private fun AttendanceChoice(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val motionEnabled = AppMotion.isMotionEnabled(LocalContext.current)
+    val haptics = rememberAppHaptics()
+    val press = remember { MutableInteractionSource() }
+    val colorSpec = if (motionEnabled) tween<Color>(180, easing = AppMotion.EmphasizedDecelerate) else snap()
+    val container by animateColorAsState(if (selected) scheme.primaryContainer else scheme.surface, colorSpec, label = "attendance_choice_bg")
+    val border by animateColorAsState(if (selected) scheme.primary else scheme.outlineVariant, colorSpec, label = "attendance_choice_border")
+    val content by animateColorAsState(if (selected) scheme.onPrimaryContainer else scheme.onSurface, colorSpec, label = "attendance_choice_text")
     val shape = RoundedCornerShape(14.dp)
     Box(
         modifier = modifier
-            .heightIn(min = 44.dp)
+            .heightIn(min = 48.dp)
             .alpha(if (enabled) 1f else 0.45f)
+            .pressFeedback(press, 0.95f)
             .clip(shape)
-            .background(if (selected) scheme.primaryContainer else scheme.surface)
-            .border(if (selected) 1.5.dp else 1.dp, if (selected) scheme.primary else scheme.outlineVariant, shape)
-            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
+            .background(container)
+            .border(if (selected) 1.5.dp else 1.dp, border, shape)
+            .selectable(
+                selected = selected,
+                enabled = enabled,
+                interactionSource = press,
+                indication = LocalIndication.current,
+                role = Role.RadioButton,
+                onClick = { haptics.click(); onClick() },
+            )
             .padding(horizontal = 8.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -214,7 +239,7 @@ private fun AttendanceChoice(
             text = label,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.Bold,
-            color = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
+            color = content,
             maxLines = 1,
         )
     }

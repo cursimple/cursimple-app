@@ -2,10 +2,13 @@ package com.x500x.cursimple.app
 
 import com.x500x.cursimple.core.data.AppBackupPayload
 import com.x500x.cursimple.core.data.AppBackupStores
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromStream
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -17,7 +20,7 @@ internal object LocalBackupArchive {
     const val FORMAT_VERSION = 1
     const val MAX_ARCHIVE_BYTES = 96L * 1024 * 1024
     const val MAX_ENTRY_BYTES = 90L * 1024 * 1024
-    private const val MAX_ENTRIES = 4
+    private const val MAX_MANIFEST_BYTES = 64L * 1024
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -74,39 +77,47 @@ internal object LocalBackupArchive {
 
     fun decode(bytes: ByteArray): Decoded {
         require(bytes.size.toLong() <= MAX_ARCHIVE_BYTES) { "backup_too_large" }
-        var manifestBytes: ByteArray? = null
-        var payloadBytes: ByteArray? = null
-        var entryCount = 0
-        ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
+        return ByteArrayInputStream(bytes).use(::decode)
+    }
+
+    @OptIn(ExperimentalSerializationApi::class)
+    fun decode(input: InputStream): Decoded {
+        var manifest: Manifest? = null
+        var payload: AppBackupPayload? = null
+        val archive = LimitedBackupInput(input, MAX_ARCHIVE_BYTES, "backup_too_large")
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        ZipInputStream(archive).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
-                entryCount++
-                require(entryCount <= MAX_ENTRIES) { "backup_unexpected_entry" }
-                require(!entry.isDirectory && entry.name in setOf(MANIFEST_ENTRY, PAYLOAD_ENTRY)) {
-                    "backup_unexpected_entry"
-                }
-                val content = readEntry(zip)
+                val limit = if (entry.name == MANIFEST_ENTRY) MAX_MANIFEST_BYTES else MAX_ENTRY_BYTES
+                val content = LimitedBackupInput(zip, limit, "backup_entry_too_large")
                 when (entry.name) {
-                    MANIFEST_ENTRY -> require(manifestBytes == null) { "backup_duplicate_entry" }.also { manifestBytes = content }
-                    PAYLOAD_ENTRY -> require(payloadBytes == null) { "backup_duplicate_entry" }.also { payloadBytes = content }
+                    MANIFEST_ENTRY -> {
+                        require(manifest == null) { "backup_duplicate_entry" }
+                        manifest = json.decodeFromStream(Manifest.serializer(), content)
+                        require(manifest.formatVersion == FORMAT_VERSION) { "backup_format_too_new" }
+                    }
+                    PAYLOAD_ENTRY -> {
+                        require(payload == null) { "backup_duplicate_entry" }
+                        payload = json.decodeFromStream(AppBackupPayload.serializer(), content)
+                    }
+                    else -> error("backup_unexpected_entry")
                 }
+                content.drain(buffer)
                 zip.closeEntry()
             }
+            // ZipInputStream can stop at the central directory with input still unread.
+            archive.drain(buffer)
         }
-        val manifest = manifestBytes?.let {
-            json.decodeFromString(Manifest.serializer(), it.toString(Charsets.UTF_8))
-        } ?: error("backup_manifest_missing")
-        require(manifest.formatVersion == FORMAT_VERSION) { "backup_format_too_new" }
-        val payload = payloadBytes?.let {
-            json.decodeFromString(AppBackupPayload.serializer(), it.toString(Charsets.UTF_8))
-        } ?: error("backup_payload_missing")
-        require(manifest.payloadVersion == payload.version) { "backup_manifest_mismatch" }
-        require(manifest.storeNames == payload.stores.map { it.storeName }) { "backup_manifest_mismatch" }
-        require(manifest.includesMemoImages == payload.memoImages.isNotEmpty()) { "backup_manifest_mismatch" }
-        require(manifest.includesMemoDocuments == payload.memoDocuments.isNotEmpty()) { "backup_manifest_mismatch" }
-        require(payload.stores.isNotEmpty()) { "backup_no_stores" }
-        require(payload.stores.all { it.storeName in AppBackupStores.ALL }) { "backup_unknown_store" }
-        return Decoded(manifest, payload)
+        val verifiedManifest = checkNotNull(manifest) { "backup_manifest_missing" }
+        val verifiedPayload = checkNotNull(payload) { "backup_payload_missing" }
+        require(verifiedManifest.payloadVersion == verifiedPayload.version) { "backup_manifest_mismatch" }
+        require(verifiedManifest.storeNames == verifiedPayload.stores.map { it.storeName }) { "backup_manifest_mismatch" }
+        require(verifiedManifest.includesMemoImages == verifiedPayload.memoImages.isNotEmpty()) { "backup_manifest_mismatch" }
+        require(verifiedManifest.includesMemoDocuments == verifiedPayload.memoDocuments.isNotEmpty()) { "backup_manifest_mismatch" }
+        require(verifiedPayload.stores.isNotEmpty()) { "backup_no_stores" }
+        require(verifiedPayload.stores.all { it.storeName in AppBackupStores.ALL }) { "backup_unknown_store" }
+        return Decoded(verifiedManifest, verifiedPayload)
     }
 
     private fun writeEntry(zip: ZipOutputStream, name: String, bytes: ByteArray) {
@@ -116,17 +127,29 @@ internal object LocalBackupArchive {
         zip.closeEntry()
     }
 
-    private fun readEntry(zip: ZipInputStream): ByteArray {
-        val output = ByteArrayOutputStream()
-        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-        var total = 0L
-        while (true) {
-            val count = zip.read(buffer)
-            if (count < 0) break
-            total += count
-            require(total <= MAX_ENTRY_BYTES) { "backup_entry_too_large" }
-            output.write(buffer, 0, count)
+    private class LimitedBackupInput(
+        private val input: InputStream,
+        private var remaining: Long,
+        private val error: String,
+    ) : InputStream() {
+        override fun read(): Int = input.read().also {
+            if (it >= 0) consume(1)
         }
-        return output.toByteArray()
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+            input.read(buffer, offset, minOf(length.toLong(), remaining + 1).toInt()).also {
+                if (it > 0) consume(it)
+            }
+
+        fun drain(buffer: ByteArray) {
+            while (read(buffer) >= 0) {
+                // Count trailing bytes without keeping them.
+            }
+        }
+
+        private fun consume(count: Int) {
+            remaining -= count
+            require(remaining >= 0) { error }
+        }
     }
 }

@@ -126,10 +126,10 @@ object ClassNoticeNotifier {
         forward: Boolean = false,
         aodContent: Boolean = com.x500x.cursimple.app.vendor.VendorCourseStore.config(context).aodEnabled,
         liveStyle: NoticeLiveStyle = NoticeLiveStyle.Automatic,
-    ) {
+    ): Boolean {
         if (content.endAtMillis > 0 && content.endAtMillis <= System.currentTimeMillis()) {
             cancelIfCurrent(context, content)
-            return
+            return false
         }
         if (forward && !plain && channelOverride == null && !content.inProgress && content.headline.isBlank() && content.startAtMillis > 0 && content.kind == Kind.Class) {
             com.x500x.cursimple.core.data.notification.OutboundNotificationHooks.emit(
@@ -165,13 +165,13 @@ object ClassNoticeNotifier {
         )
         if (!manager.areNotificationsEnabled()) {
             skip("notifications_disabled")
-            return
+            return false
         }
         // In-progress updates modify only an existing notification; never resurrect a dismissed one.
         val activeChannel = if (content.inProgress) {
             activeNoticeChannel(context, content) ?: run {
                 skip("in_progress_dismissed")
-                return
+                return false
             }
         } else {
             null
@@ -182,7 +182,7 @@ object ClassNoticeNotifier {
             PackageManager.PERMISSION_GRANTED
         ) {
             skip("no_post_permission")
-            return
+            return false
         }
 
         // Single-line fallback for vendor tickers and older layouts.
@@ -198,7 +198,7 @@ object ClassNoticeNotifier {
         val subText = content.subText(context)
         val body = listOf(content.whenText, content.location)
             .filter { it.isNotBlank() }
-            .joinToString(" · ")
+            .joinToString("  ")
         val expanded = listOf(content.whenText, content.location)
             .filter { it.isNotBlank() }
             .joinToString("\n")
@@ -244,11 +244,13 @@ object ClassNoticeNotifier {
             )
             .apply {
                 if (content.kind == Kind.Class && content.notificationIdOverride == null) {
-                    addAction(
-                        R.drawable.ic_notification,
-                        context.getString(R.string.class_notice_action_snooze),
-                        ClassNoticeScheduler.snoozeIntent(context, content),
-                    )
+                    if (ClassNoticeScheduler.canSnooze(content.startAtMillis)) {
+                        addAction(
+                            R.drawable.ic_notification,
+                            context.getString(R.string.class_notice_action_snooze),
+                            ClassNoticeScheduler.snoozeIntent(context, content),
+                        )
+                    }
                     addAction(
                         R.drawable.ic_notification,
                         context.getString(R.string.class_notice_action_skip),
@@ -317,7 +319,7 @@ object ClassNoticeNotifier {
                 context = context,
                 theme = theme,
                 title = content.courseTitle,
-                body = listOf(subText, body).filter { it.isNotBlank() }.joinToString(" · "),
+                body = listOf(subText, body).filter { it.isNotBlank() }.joinToString("  "),
             )
             builder.setStyle(NotificationCompat.DecoratedCustomViewStyle())
                 .setCustomContentView(compact)
@@ -376,7 +378,7 @@ object ClassNoticeNotifier {
         }
         val emittedRequest = request + ClassNoticeDiagnostics.requestFields(notification)
         ReminderLogger.info("class_notice.post.request", emittedRequest)
-        runCatching { manager.notify(content.notificationId, notification) }
+        return runCatching { manager.notify(content.notificationId, notification) }
             .onSuccess {
                 postedOwners[content.notificationId] = content.courseTitle to content.startAtMillis
                 if (vivoAtomic || content.notificationIdOverride != null || expireAt > System.currentTimeMillis()) runCatching { NativeNoticeExpiry.register(context, content, atomicDeadline) }
@@ -384,6 +386,7 @@ object ClassNoticeNotifier {
                 ClassNoticeDiagnostics.logPosted(context, content.notificationId, emittedRequest, content.startAtMillis)
             }
             .onFailure { ReminderLogger.warn("class_notice.post.failure", request, it) }
+            .isSuccess
     }
 
     /**

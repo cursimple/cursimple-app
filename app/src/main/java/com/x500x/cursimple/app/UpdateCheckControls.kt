@@ -204,7 +204,7 @@ private fun UpdateHistoryRow(
                     val subtitle = listOfNotNull(
                         release.publishedAt.take(10).takeIf { it.isNotBlank() },
                         if (release.prerelease) stringResource(R.string.update_history_prerelease) else null,
-                    ).joinToString(" · ")
+                    ).joinToString("，")
                     if (subtitle.isNotBlank()) {
                         Text(
                             text = subtitle,
@@ -253,8 +253,8 @@ fun UpdateCheckDialog(
     onAutoCheckEnabledChange: (Boolean) -> Unit,
     onBetaUpdatesEnabledChange: (Boolean) -> Unit,
     onIgnoreUpdateVersion: (Int?) -> Unit,
-    onUpdateFound: (Int, String) -> Unit,
-    onUpdateNoticeCleared: () -> Unit,
+    onUpdateFound: (Int, String, Boolean) -> Unit,
+    onUpdateNoticeCleared: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     AppAlertDialog(
@@ -292,8 +292,8 @@ private fun UpdateCheckSection(
     updateNotice: UpdateNoticeState,
     onAutoCheckEnabledChange: (Boolean) -> Unit,
     onIgnoreUpdateVersion: (Int?) -> Unit,
-    onUpdateFound: (Int, String) -> Unit,
-    onUpdateNoticeCleared: () -> Unit,
+    onUpdateFound: (Int, String, Boolean) -> Unit,
+    onUpdateNoticeCleared: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     onBetaUpdatesEnabledChange: ((Boolean) -> Unit)? = null,
 ) {
@@ -305,6 +305,7 @@ private fun UpdateCheckSection(
                 mirrorStore = SharedPrefsMirrorPreferenceStore(context.applicationContext),
             ) }
     val prefetcher = remember(checker) { releasePrefetcher(context, checker) }
+    val currentBetaChannel by rememberUpdatedState(betaUpdatesEnabled)
     var checkJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     // Checks are composition-local; downloads live in the shared session so closing the panel keeps them running.
     var checking by remember { mutableStateOf(false) }
@@ -382,24 +383,26 @@ private fun UpdateCheckSection(
 
     fun checkUpdate() {
         if (checking) return
+        val checkedBetaChannel = betaUpdatesEnabled
         checkJob = scope.launch {
             checking = true
             status = UpdatePanelStatus.Checking
             dismissPendingUpdate()
-            val result = checker.check(includePrerelease = betaUpdatesEnabled)
+            val result = checker.check(includePrerelease = checkedBetaChannel)
+            if (checkedBetaChannel != currentBetaChannel) return@launch
             foundUpdate = (result as? AppUpdateCheckResult.Available)?.info
             when (result) {
                 AppUpdateCheckResult.NoRelease -> {
-                    onUpdateNoticeCleared()
+                    onUpdateNoticeCleared(checkedBetaChannel)
                     status = UpdatePanelStatus.NoRelease
                 }
                 AppUpdateCheckResult.ManifestMissing -> status = UpdatePanelStatus.ManifestMissing
                 AppUpdateCheckResult.UpToDate -> {
-                    onUpdateNoticeCleared()
+                    onUpdateNoticeCleared(checkedBetaChannel)
                     status = UpdatePanelStatus.UpToDate
                 }
                 is AppUpdateCheckResult.Available -> {
-                    onUpdateFound(result.info.versionCode, result.info.versionName)
+                    onUpdateFound(result.info.versionCode, result.info.versionName, checkedBetaChannel)
                     if (updateNotice.ignoredVersionCode != result.info.versionCode) {
                         scope.launch { prefetcher.prefetch(result.info.tagName, result.info.releaseNotes) }
                     }
@@ -535,8 +538,8 @@ fun AutomaticUpdateCheck(
     autoCheckEnabled: Boolean,
     betaUpdatesEnabled: Boolean,
     updateNotice: UpdateNoticeState,
-    onUpdateFound: (Int, String) -> Unit,
-    onUpdateNoticeCleared: () -> Unit,
+    onUpdateFound: (Int, String, Boolean) -> Unit,
+    onUpdateNoticeCleared: (Boolean) -> Unit,
     onOfferChanged: (Boolean, AppUpdateInfo?) -> Unit,
 ) {
     val context = LocalContext.current
@@ -570,7 +573,7 @@ fun AutomaticUpdateCheck(
                     when (result) {
                         is AppUpdateCheckResult.Available -> {
                             pollStore.setLastCheckAtMillis(System.currentTimeMillis())
-                            onUpdateFound(result.info.versionCode, result.info.versionName)
+                            onUpdateFound(result.info.versionCode, result.info.versionName, betaUpdatesEnabled)
                             reportOffer(betaUpdatesEnabled, result.info)
                             val found = latestNotice.copy(
                                 versionCode = result.info.versionCode,
@@ -583,13 +586,13 @@ fun AutomaticUpdateCheck(
                         }
                         AppUpdateCheckResult.UpToDate, AppUpdateCheckResult.NoRelease -> {
                             pollStore.setLastCheckAtMillis(System.currentTimeMillis())
-                            onUpdateNoticeCleared()
+                            onUpdateNoticeCleared(betaUpdatesEnabled)
                             reportOffer(betaUpdatesEnabled, null)
                         }
                         // Offer downgrades only during manual checks; failed automatic checks retry later.
                         is AppUpdateCheckResult.Rollback -> {
                             pollStore.setLastCheckAtMillis(System.currentTimeMillis())
-                            onUpdateNoticeCleared()
+                            onUpdateNoticeCleared(betaUpdatesEnabled)
                             reportOffer(betaUpdatesEnabled, null)
                         }
                         else -> pollStore.setLastFailureAtMillis(System.currentTimeMillis())

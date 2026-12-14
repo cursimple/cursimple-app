@@ -52,7 +52,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.mutableStateListOf
@@ -219,21 +218,23 @@ internal fun CourseEditFormFields(
     var clockEnd by rememberSaveable(initial) {
         mutableIntStateOf(initialClock?.second?.let { it.hour * 60 + it.minute } ?: (DEFAULT_CLOCK_START + DEFAULT_CLOCK_LENGTH))
     }
-    // Leave new-course weeks unset rather than assuming a misleading default range.
-    var startWeekText by rememberSaveable(initial) {
-        mutableStateOf(source?.weeks?.minOrNull()?.toString().orEmpty())
+    var category by rememberSaveable(initial, initialCategory) {
+        mutableStateOf(source?.category ?: initialCategory)
     }
-    var endWeekText by rememberSaveable(initial) {
-        mutableStateOf(source?.weeks?.maxOrNull()?.toString().orEmpty())
+    var startWeekInput by rememberSaveable(initial, copyFrom) {
+        mutableStateOf(source?.weeks?.minOrNull()?.toString())
     }
+    var endWeekInput by rememberSaveable(initial, copyFrom) {
+        mutableStateOf(source?.weeks?.maxOrNull()?.toString())
+    }
+    val prefillTermWeeks = source == null && category == CourseCategory.Course
+    val startWeekText = startWeekInput ?: if (prefillTermWeeks) "1" else ""
+    val endWeekText = endWeekInput ?: if (prefillTermWeeks) maxWeekCount.toString() else ""
     var parity by rememberSaveable(initial, copyFrom) { mutableStateOf(weekParityOf(source?.weeks)) }
     var customWeeksRaw by rememberSaveable(initial) {
         mutableStateOf(encodeCustomWeeks(source?.weeks.orEmpty()))
     }
     var pickingWeeks by rememberSaveable(initial) { mutableStateOf(false) }
-    var category by rememberSaveable(initial, initialCategory) {
-        mutableStateOf(source?.category ?: initialCategory)
-    }
     LaunchedEffect(initialCategory) {
         if (initial == null && !copyMode) {
             category = initialCategory
@@ -438,9 +439,9 @@ internal fun CourseEditFormFields(
                 }
             },
             startWeekText = startWeekText,
-            onStartWeekChange = { startWeekText = it },
+            onStartWeekChange = { startWeekInput = it },
             endWeekText = endWeekText,
-            onEndWeekChange = { endWeekText = it },
+            onEndWeekChange = { endWeekInput = it },
             customWeeks = customWeeks,
             onEditCustomWeeks = { pickingWeeks = true },
             weeks = weeks,
@@ -620,10 +621,10 @@ internal fun SelectedWeeksRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = if (weeks.isEmpty()) {
-                        stringResource(R.string.schedule_week_custom_empty)
-                    } else {
-                        stringResource(R.string.schedule_week_custom_summary, weeks.size)
+                    text = when {
+                        weeks.isEmpty() -> stringResource(R.string.schedule_week_custom_empty)
+                        weeks.size == 1 -> LocalContext.current.weeksDetailText(describeWeeksDetail(weeks))
+                        else -> stringResource(R.string.schedule_week_custom_summary, weeks.size)
                     },
                     style = MaterialTheme.typography.labelLarge,
                     color = if (weeks.isEmpty()) {
@@ -632,7 +633,7 @@ internal fun SelectedWeeksRow(
                         MaterialTheme.colorScheme.onSurface
                     },
                 )
-                if (weeks.isNotEmpty()) {
+                if (weeks.size > 1) {
                     Text(
                         text = weeks.joinToString("、"),
                         style = MaterialTheme.typography.bodySmall,
@@ -662,16 +663,15 @@ internal fun WeekMatrixDialog(
         icon = { Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(22.dp)) },
         title = { Text(stringResource(R.string.schedule_week_custom_title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 Text(
                     text = stringResource(R.string.schedule_week_custom_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                WeekSelectionGrid((1..maxWeekCount).toList(), picked.toSet(), onChange = { selected ->
-                    picked.clear()
-                    picked.addAll(selected.sorted())
-                }, modifier = Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -693,6 +693,10 @@ internal fun WeekMatrixDialog(
                         Text(stringResource(R.string.schedule_action_clear))
                     }
                 }
+                WeekSelectionGrid((1..maxWeekCount).toList(), picked.toSet(), onChange = { selected ->
+                    picked.clear()
+                    picked.addAll(selected.sorted())
+                })
             }
         },
         confirmButton = {
@@ -846,7 +850,7 @@ private fun WeekCourseValueDialog(
                     text = listOf(
                         courseTitle.ifBlank { stringResource(R.string.schedule_week_location_untitled_course) },
                         if (defaultTrimmed.isEmpty()) stringResource(noDefaultRes) else stringResource(defaultRes, defaultTrimmed),
-                    ).joinToString(" · "),
+                    ).joinToString("  "),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

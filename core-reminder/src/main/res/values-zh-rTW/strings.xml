@@ -2,7 +2,7 @@
 <resources>
     <string name="reminder_exact_alarm_permission_off">精確鬧鐘許可權未開啟</string>
     <string name="reminder_app_alarm_set">App 自管鬧鐘已設定</string>
-    <string name="reminder_app_alarm_set_windowed">鬧鐘已設定 · 精確鬧鐘權限缺失，只能落在 10 分鐘視窗內</string>
+    <string name="reminder_app_alarm_set_windowed">鬧鐘已設定，精確鬧鐘權限缺失，只能落在 10 分鐘視窗內</string>
     <string name="reminder_exact_alarm_denied">系統拒絕設定精確鬧鐘</string>
     <string name="reminder_app_alarm_set_failed">設定 App 自管鬧鐘失敗</string>
     <string name="reminder_app_alarm_cancelled">App 自管鬧鐘已取消</string>
@@ -39,9 +39,10 @@
     <string name="reminder_notification_title_first_course_afternoon">下午首次課：%1$s</string>
     <string name="reminder_notification_title_first_course_evening">晚上首次課：%1$s</string>
     <string name="reminder_notification_title_advance">%1$s（提前%2$d分鐘）</string>
-    <string name="reminder_notification_message">%1$s %2$s %3$s-%4$s · %5$s · %6$s</string>
+    <string name="reminder_notification_message">%1$s %2$s %3$s-%4$s %5$s %6$s</string>
     <string name="reminder_notification_date">%1$d月%2$d日</string>
     <string name="reminder_notification_nodes">第%1$d-%2$d節</string>
+    <string name="reminder_notification_node">第%1$d節</string>
     <string name="reminder_notification_nodes_labeled">%1$s（%2$s節）</string>
     <string name="reminder_notification_location_tbd">待定教室</string>
     <string name="reminder_weekday_other">週%1$d</string>

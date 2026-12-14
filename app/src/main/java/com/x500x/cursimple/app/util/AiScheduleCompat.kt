@@ -127,6 +127,7 @@ object AiScheduleCompat {
             termId = "term-aischedule-${System.currentTimeMillis()}",
             updatedAt = LocalDate.now().toString(),
             dailySchedules = dailySchedules,
+            sourceName = "小爱课程表",
             externalImport = true,
         )
 

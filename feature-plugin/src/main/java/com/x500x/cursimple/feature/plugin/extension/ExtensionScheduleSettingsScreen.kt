@@ -31,6 +31,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import com.x500x.cursimple.feature.plugin.ui.AppCircleIconButton
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -72,6 +73,7 @@ internal fun ExtensionScheduleSettingsScreen(
     onSave: (ExtensionScheduleSettings) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    showTopBar: Boolean = true,
 ) {
     var draft by rememberSaveable(stateSaver = Saver<ExtensionScheduleSettings, String>(
         save = { Json.encodeToString(ExtensionScheduleSettings.serializer(), it) },
@@ -86,12 +88,21 @@ internal fun ExtensionScheduleSettingsScreen(
     val preview = remember(draft, data.items, now) { extensionScheduleItems(data.copy(host = data.host.copy(addToSchedule = true, schedule = draft)), now, zone) }
     BackHandler(onBack = onBack)
     Column(modifier = modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            AppCircleIconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.plugin_action_back)) }
-            Column(Modifier.weight(1f)) {
-                Text(stringResource(R.string.extension_schedule_details), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                Text(stringResource(R.string.extension_schedule_independent), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (showTopBar) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                AppCircleIconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.plugin_action_back)) }
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.extension_schedule_details), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.extension_schedule_independent), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
+        } else {
+            Text(
+                stringResource(R.string.extension_schedule_independent),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
+            )
         }
         LazyColumn(
             modifier = Modifier.weight(1f),
@@ -171,7 +182,7 @@ internal fun ExtensionScheduleSettingsScreen(
                             Box(Modifier.size(8.dp).background(color, CircleShape))
                             Column(Modifier.weight(1f)) {
                                 Text(item.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                                Text("${placement.date} · ${placement.startTime}–${placement.endTime}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("${placement.date} ${placement.startTime}–${placement.endTime}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
@@ -202,21 +213,41 @@ internal fun ExtensionScheduleSettingsScreen(
 @Composable
 private fun ScheduleTypeCard(type: PluginFeedTypeSpec, checked: Boolean, rule: ExtensionScheduleTypeRule, onChecked: (Boolean) -> Unit, onRule: (ExtensionScheduleTypeRule) -> Unit) {
     var expanded by rememberSaveable { mutableStateOf(false) }
+    val motionEnabled = AppMotion.isMotionEnabled(androidx.compose.ui.platform.LocalContext.current)
+    val haptics = com.x500x.cursimple.feature.plugin.ui.rememberAppHaptics()
+    val chevronRotation = AppMotion.chevronRotation(expanded, motionEnabled)
     val color = type.color?.let(::parseHexColor) ?: MaterialTheme.colorScheme.primary
     SettingsCard {
-        Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable {
+                    haptics.click()
+                    expanded = !expanded
+                }
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Box(Modifier.size(10.dp).background(color, CircleShape))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(type.label.ifBlank { stringResource(R.string.extension_schedule_other) }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
                 Text(if (checked) dateSourceLabel(rule.dateSource) else stringResource(R.string.extension_schedule_hidden), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Switch(checked, onCheckedChange = onChecked)
-            AppCircleIconButton(onClick = { expanded = !expanded }) {
-                Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, stringResource(R.string.extension_schedule_expand))
+            Switch(checked, onCheckedChange = { haptics.click(); onChecked(it) })
+            AppCircleIconButton(onClick = { haptics.click(); expanded = !expanded }) {
+                Icon(
+                    Icons.Rounded.ExpandMore,
+                    stringResource(R.string.extension_schedule_expand),
+                    modifier = Modifier.graphicsLayer { rotationZ = chevronRotation },
+                )
             }
         }
-        AnimatedVisibility(visible = expanded && checked, enter = AppMotion.revealEnter, exit = AppMotion.revealExit) {
+        AnimatedVisibility(
+            visible = expanded && checked,
+            enter = if (motionEnabled) AppMotion.revealEnter else androidx.compose.animation.EnterTransition.None,
+            exit = if (motionEnabled) AppMotion.revealExit else androidx.compose.animation.ExitTransition.None,
+        ) {
             Column {
                 ChoiceRow(title = stringResource(R.string.extension_schedule_date_source), value = rule.dateSource, choices = ExtensionScheduleDateSource.entries, label = { dateSourceLabel(it) }, onSelect = { onRule(rule.copy(dateSource = it)) })
                 Text(stringResource(R.string.extension_schedule_missing_date), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

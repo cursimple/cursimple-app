@@ -1,6 +1,7 @@
 package com.x500x.cursimple.feature.plugin.extension
 
 import android.content.Context
+import android.webkit.CookieManager
 import com.x500x.cursimple.core.plugin.PluginManager
 import com.x500x.cursimple.core.plugin.install.InstalledPluginRecord
 import com.x500x.cursimple.core.plugin.install.PluginCompatibilityStatus
@@ -8,6 +9,8 @@ import com.x500x.cursimple.core.plugin.logging.PluginLogger
 import com.x500x.cursimple.core.plugin.manifest.PluginManifest
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -113,6 +116,8 @@ class ExtensionSyncEngine(
                     PluginLogger.warn("extension.sync.login_required", mapOf("pluginId" to pluginId))
                     ExtensionSyncOutcome.LoginRequired(pluginId, manifest, firstTime)
                 } else {
+                    // Keep freshly renewed WebView cookies available after the worker process exits.
+                    withContext(Dispatchers.IO) { CookieManager.getInstance().flush() }
                     val merged = mergeSyncResult(before, run, now, manifest)
                     val saved = store.updateIfPresent(pluginId) {
                         if (!canAcceptSync(before, it)) null else merged.data.copy(

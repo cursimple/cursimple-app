@@ -18,7 +18,7 @@ import kotlinx.coroutines.launch
 
 open class ScheduleGlanceWidgetReceiver : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (handleVendorWidgetUpdate(context, intent) { updateWidgets(it) }) return
+        if (handleVendorWidgetUpdate(context, intent, Companion::updateWidgets)) return
         super.onReceive(context, intent)
     }
 
@@ -35,7 +35,7 @@ open class ScheduleGlanceWidgetReceiver : AppWidgetProvider() {
     }
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        reconcileSystemAlarmsFromWidget(context)
+        notifyWidgetUpdated(context)
         val pendingResult = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
             try {
@@ -53,7 +53,6 @@ open class ScheduleGlanceWidgetReceiver : AppWidgetProvider() {
         newOptions: Bundle,
     ) {
         super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
-        reconcileSystemAlarmsFromWidget(context)
         val pendingResult = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
             try {
@@ -66,6 +65,7 @@ open class ScheduleGlanceWidgetReceiver : AppWidgetProvider() {
 
     override fun onDeleted(context: Context, appWidgetIds: IntArray) {
         super.onDeleted(context, appWidgetIds)
+        WidgetBoundaryRefreshScheduler.remove(context, appWidgetIds)
         val appContext = context.applicationContext
         val pendingResult = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
@@ -84,52 +84,41 @@ open class ScheduleGlanceWidgetReceiver : AppWidgetProvider() {
         suspend fun updateWidgets(context: Context, appWidgetIds: IntArray? = null) {
             val appContext = context.widgetLocaleContext()
             val manager = AppWidgetManager.getInstance(appContext)
-            val ids = appWidgetIds ?: scheduleWidgetIds(appContext, manager)
+            val ids = appWidgetIds ?: catalogWidgetIds(appContext, manager, "today")
             if (ids.isEmpty()) return
             ids.forEach { appWidgetId ->
-                val sizeClass = widgetSizeClass(manager, appWidgetId)
                 val dayData = ScheduleWidgetDataSource.loadDay(appContext, appWidgetId)
                 manager.updateAppWidget(
                     appWidgetId,
-                    buildScheduleViews(appContext, appWidgetId, sizeClass, dayData),
+                    buildScheduleViews(appContext, appWidgetId, dayData),
                 )
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
                     manager.notifyAppWidgetViewDataChanged(appWidgetId, R.id.widget_course_list)
                 }
+                WidgetBoundaryRefreshScheduler.record(appContext, "today", intArrayOf(appWidgetId), dayData.refreshAtMillis)
             }
-        }
-
-        private fun scheduleWidgetIds(context: Context, manager: AppWidgetManager): IntArray {
-            val ids = WidgetCatalog.entries(context)
-                .firstOrNull { it.id == "today" }
-                ?.let { entry ->
-                    (listOf(entry.provider) + entry.vendorProviders)
-                        .flatMap { component ->
-                            runCatching { manager.getAppWidgetIds(component).toList() }.getOrDefault(emptyList())
-                        }
-                }
-                .orEmpty()
-            return ids.toIntArray()
         }
 
         @Suppress("DEPRECATION")
         private fun buildScheduleViews(
             context: Context,
             appWidgetId: Int,
-            sizeClass: WidgetSizeClass,
             dayData: ScheduleWidgetDayData,
         ): RemoteViews {
             val views = RemoteViews(context.packageName, R.layout.widget_schedule_today_surface)
-            // A paged-to day opens on that day; today keeps the app's own last view.
-            val openDay = if (dayData.offset == 0) null else {
-                Intent().putExtra(WidgetDeepLinks.EXTRA_OPEN_SCHEDULE_DATE, dayData.targetDate.toString())
+            val openSchedule = Intent().apply {
+                val anchor = dayData.targetDate.minusDays(dayData.offset.toLong())
+                putExtra(WidgetDeepLinks.EXTRA_TODAY_WIDGET_ANCHOR, anchor.toString())
+                if (dayData.manualOffset != 0) {
+                    putExtra(WidgetDeepLinks.EXTRA_OPEN_SCHEDULE_DATE, dayData.targetDate.toString())
+                }
             }
 
             views.applyWidgetBackground(context, dayData.widgetTheme)
-            views.applyOpenAppClick(context, R.id.widget_root, appWidgetId, dayData.widgetTheme, openDay)
+            views.applyOpenAppClick(context, R.id.widget_root, appWidgetId, dayData.widgetTheme, openSchedule)
 
             views.setOnClickPendingIntent(
-                R.id.widget_title,
+                R.id.widget_date_header,
                 PendingIntent.getActivity(
                     context,
                     appWidgetId * 31 + "pick_date".hashCode(),
@@ -158,10 +147,6 @@ open class ScheduleGlanceWidgetReceiver : AppWidgetProvider() {
                 holidayLabel = dayData.holidayLabel,
             )
             views.setTextViewText(R.id.widget_subtitle, context.scheduleWidgetSubtitleText(subtitle))
-            views.setViewVisibility(
-                R.id.widget_subtitle,
-                if (sizeClass == WidgetSizeClass.Compact) View.GONE else View.VISIBLE,
-            )
             views.setOnClickPendingIntent(
                 R.id.widget_prev,
                 actionPendingIntent(
@@ -233,12 +218,12 @@ open class ScheduleGlanceWidgetReceiver : AppWidgetProvider() {
                     )
                 },
             )
-            views.applyOpenAppListTemplate(context, R.id.widget_course_list, appWidgetId, dayData.widgetTheme, openDay)
+            views.applyOpenAppListTemplate(context, R.id.widget_course_list, appWidgetId, dayData.widgetTheme, openSchedule)
             views.setEmptyView(R.id.widget_course_list, R.id.widget_empty)
             val hasRows = dayData.rows.isNotEmpty()
             views.setViewVisibility(R.id.widget_course_list, if (hasRows) View.VISIBLE else View.GONE)
             views.setViewVisibility(R.id.widget_empty, if (hasRows) View.GONE else View.VISIBLE)
-            views.applyOpenAppClick(context, R.id.widget_empty, appWidgetId, dayData.widgetTheme, openDay)
+            views.applyOpenAppClick(context, R.id.widget_empty, appWidgetId, dayData.widgetTheme, openSchedule)
             val emptyText = dayData.moodLine ?: context.scheduleWidgetEmptyText(
                 scheduleWidgetEmptyLabel(
                     termStartMissing = dayData.termStartMissing,

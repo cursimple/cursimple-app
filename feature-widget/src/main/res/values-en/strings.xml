@@ -62,10 +62,11 @@
     <string name="widget_status_finished">Ended</string>
 
     <string name="widget_countdown_minutes">in %1$dm</string>
+    <string name="widget_countdown_clock">in %1$s</string>
     <string name="widget_countdown_hours">in %1$dh</string>
     <string name="widget_countdown_hours_minutes">in %1$dh %2$dm</string>
 
-    <string name="widget_node_range">P%1$d-%2$d</string>
+    <string name="widget_node_range">P%1$s</string>
     <string name="widget_course_subtitle_placeholder">TBD</string>
     <string name="widget_exam_title">Exam %1$s</string>
     <string name="widget_course_reminder_badge">Alarm</string>

@@ -473,7 +473,6 @@ private fun MemoEditorLine(
         }.copy(fontWeight = FontWeight.Bold, color = contentColor)
         MemoLineKind.Check -> body.copy(
             color = if (line.checked) contentColor.copy(alpha = 0.5f) else contentColor,
-            textDecoration = if (line.checked) TextDecoration.LineThrough else null,
         )
         MemoLineKind.Quote -> body.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
         else -> body.copy(color = contentColor)

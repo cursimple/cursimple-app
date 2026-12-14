@@ -1,10 +1,13 @@
 package com.x500x.cursimple.core.data.reminder
 
 import android.content.Context
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.datastore.preferences.core.edit
 import com.x500x.cursimple.core.data.AppBackupStores
+import com.x500x.cursimple.core.data.SnapshotDecoder
+import com.x500x.cursimple.core.data.storeJson
 import com.x500x.cursimple.core.data.PreferencesStoreSnapshot
 import com.x500x.cursimple.core.data.exportSnapshot
 import com.x500x.cursimple.core.data.restoreSnapshot
@@ -13,7 +16,10 @@ import com.x500x.cursimple.core.reminder.model.ReminderAlarmBackend
 import com.x500x.cursimple.core.reminder.model.ReminderCustomOccupancy
 import com.x500x.cursimple.core.reminder.model.ReminderRule
 import com.x500x.cursimple.core.reminder.model.SystemAlarmRecord
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.builtins.ListSerializer
@@ -24,27 +30,21 @@ private val Context.reminderStore by preferencesDataStore(name = "reminder_store
 
 class DataStoreReminderRepository(
     context: Context,
-    private val json: Json = Json { ignoreUnknownKeys = true; encodeDefaults = true },
+    private val json: Json = storeJson,
 ) : ReminderRepository {
     private val store = context.applicationContext.reminderStore
+    private val rules = SnapshotDecoder(json, ListSerializer(ReminderRule.serializer()))
+    private val occupancies = SnapshotDecoder(json, ListSerializer(ReminderCustomOccupancy.serializer()))
+    private val alarms = SnapshotDecoder(json, ListSerializer(SystemAlarmRecord.serializer()))
 
-    override val reminderRulesFlow: Flow<List<ReminderRule>> = store.data.map { preferences ->
-        preferences[KEY_REMINDER_RULES]?.let {
-            json.decodeFromString(ListSerializer(ReminderRule.serializer()), it)
-        }.orEmpty()
-    }
+    override val reminderRulesFlow = records(KEY_REMINDER_RULES, rules)
+    override val customOccupanciesFlow = records(KEY_CUSTOM_OCCUPANCIES, occupancies)
+    override val systemAlarmRecordsFlow = records(KEY_SYSTEM_ALARM_RECORDS, alarms)
 
-    override val customOccupanciesFlow: Flow<List<ReminderCustomOccupancy>> = store.data.map { preferences ->
-        preferences[KEY_CUSTOM_OCCUPANCIES]?.let {
-            json.decodeFromString(ListSerializer(ReminderCustomOccupancy.serializer()), it)
-        }.orEmpty()
-    }
-
-    override val systemAlarmRecordsFlow: Flow<List<SystemAlarmRecord>> = store.data.map { preferences ->
-        preferences[KEY_SYSTEM_ALARM_RECORDS]?.let {
-            json.decodeFromString(ListSerializer(SystemAlarmRecord.serializer()), it)
-        }.orEmpty()
-    }
+    private fun <T> records(key: Preferences.Key<String>, decoder: SnapshotDecoder<List<T>>): Flow<List<T>> =
+        store.data.map { it[key] }.distinctUntilChanged()
+            .map { raw -> raw?.let(decoder::decode).orEmpty() }
+            .flowOn(Dispatchers.Default)
 
     override suspend fun getReminderRules(): List<ReminderRule> = reminderRulesFlow.first()
 
@@ -170,21 +170,9 @@ class DataStoreReminderRepository(
         val KEY_SYSTEM_ALARM_RECORDS = stringPreferencesKey("system_alarm_records")
     }
 
-    private fun androidx.datastore.preferences.core.Preferences.decodeReminderRules(): List<ReminderRule> {
-        return this[KEY_REMINDER_RULES]?.let {
-            json.decodeFromString(ListSerializer(ReminderRule.serializer()), it)
-        }.orEmpty()
-    }
+    private fun Preferences.decodeReminderRules() = this[KEY_REMINDER_RULES]?.let(rules::decode).orEmpty()
 
-    private fun androidx.datastore.preferences.core.Preferences.decodeCustomOccupancies(): List<ReminderCustomOccupancy> {
-        return this[KEY_CUSTOM_OCCUPANCIES]?.let {
-            json.decodeFromString(ListSerializer(ReminderCustomOccupancy.serializer()), it)
-        }.orEmpty()
-    }
+    private fun Preferences.decodeCustomOccupancies() = this[KEY_CUSTOM_OCCUPANCIES]?.let(occupancies::decode).orEmpty()
 
-    private fun androidx.datastore.preferences.core.Preferences.decodeSystemAlarmRecords(): List<SystemAlarmRecord> {
-        return this[KEY_SYSTEM_ALARM_RECORDS]?.let {
-            json.decodeFromString(ListSerializer(SystemAlarmRecord.serializer()), it)
-        }.orEmpty()
-    }
+    private fun Preferences.decodeSystemAlarmRecords() = this[KEY_SYSTEM_ALARM_RECORDS]?.let(alarms::decode).orEmpty()
 }

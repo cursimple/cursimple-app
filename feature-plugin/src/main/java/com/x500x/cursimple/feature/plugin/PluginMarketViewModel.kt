@@ -96,6 +96,7 @@ data class PluginMarketUiState(
     val updateCheckTotal: Int = 0,
     val updateCheckUnconfirmed: Int = 0,
     val lastUpdateCheckAtMillis: Long = 0L,
+    val batchUpdate: BatchPluginUpdateState? = null,
 )
 
 /** Installed [record] and latest [repo] release for pre-import upgrading. */
@@ -133,6 +134,10 @@ class PluginMarketViewModel internal constructor(
     private var pendingBytes: ByteArray? = null
     private var pendingSource: PluginInstallSource? = null
     private var syncAfterInstallKey: String? = null
+    private var syncAfterFreshInstall = false
+    private var batchUpdateJob: Job? = null
+    private var batchRevision = 0L
+    private val batchPendingBytes = mutableMapOf<String, ByteArray>()
 
     private val hydrated = CompletableDeferred<Unit>()
     private var configuredSources = emptyList<PluginMarketSource>()
@@ -304,18 +309,22 @@ class PluginMarketViewModel internal constructor(
         versionsJob?.cancel()
         updateCheckJob?.cancel()
         remoteInstallJob?.cancel()
+        batchUpdateJob?.cancel()
+        batchRevision++
+        batchPendingBytes.clear()
         activeDownloadRequest = null
         lastInstalledVersionCheckAt = 0L
         releasesVerifiedAt = 0L
         seenReleases.clear()
         if (pendingSource == PluginInstallSource.Remote) dismissInstallPreview()
         syncAfterInstallKey = null
+        syncAfterFreshInstall = false
         _uiState.update {
             it.copy(
                 latestReleases = emptyMap(), pendingUpgrade = null, readyToSyncKey = null,
                 checkingUpdateKey = null, upgradingKey = null, installingRepo = null, checkingInstalledUpdates = false,
                 isLoading = false, isRefreshingReleases = false, versionsChecking = true, status = null,
-                downloadProgress = null,
+                downloadProgress = null, batchUpdate = null,
                 packageSizeBytes = if (pendingSource == PluginInstallSource.Local) it.packageSizeBytes else null,
             )
         }
@@ -534,6 +543,21 @@ class PluginMarketViewModel internal constructor(
     }
 
     fun installFromGitHub(repo: GitHubRepoSummary) {
+        installFromGitHubInternal(repo, clearPendingSync = true)
+    }
+
+    /** Prompt to install a schedule plugin and open its import flow automatically once installed. */
+    fun installThenSync(repo: GitHubRepoSummary) {
+        syncAfterInstallKey = null
+        syncAfterFreshInstall = true
+        installFromGitHubInternal(repo, clearPendingSync = false)
+    }
+
+    private fun installFromGitHubInternal(repo: GitHubRepoSummary, clearPendingSync: Boolean) {
+        if (clearPendingSync) {
+            syncAfterInstallKey = null
+            syncAfterFreshInstall = false
+        }
         remoteInstallJob?.cancel()
         activeDownloadRequest = null
         val request = ++remoteInstallRevision
@@ -549,6 +573,7 @@ class PluginMarketViewModel internal constructor(
             val viaAccount = repo.requiresAccount || listed?.requiresAccount == true
             if (viaAccount && accountObserved && accountKey == null) {
                 syncAfterInstallKey = null
+                syncAfterFreshInstall = false
                 _uiState.update {
                     it.copy(isLoading = false, upgradingKey = null, installingRepo = null, status = PluginMarketStatus.ReleaseAssetMissing(repo.fullName))
                 }
@@ -570,6 +595,7 @@ class PluginMarketViewModel internal constructor(
             val asset = preferLatestRelease(fetched, known)
             if (asset == null) {
                 syncAfterInstallKey = null
+                syncAfterFreshInstall = false
                 _uiState.update {
                     it.copy(
                         isLoading = false,
@@ -618,6 +644,7 @@ class PluginMarketViewModel internal constructor(
             val bytes = downloaded
                 .getOrElse { error ->
                     syncAfterInstallKey = null
+                    syncAfterFreshInstall = false
                     _uiState.update {
                         it.copy(
                             isLoading = false,
@@ -751,8 +778,12 @@ class PluginMarketViewModel internal constructor(
 
     fun upgradeThenSync(record: InstalledPluginRecord, repo: GitHubRepoSummary) {
         syncAfterInstallKey = record.installKey
+        syncAfterFreshInstall = false
         _uiState.update { it.copy(upgradingKey = record.installKey) }
-        installFromGitHub(repo.copy(registrySource = record.registrySource?.takeIf(String::isNotBlank) ?: repo.registrySource))
+        installFromGitHubInternal(
+            repo.copy(registrySource = record.registrySource?.takeIf(String::isNotBlank) ?: repo.registrySource),
+            clearPendingSync = false,
+        )
     }
 
     fun startPendingUpgrade() {
@@ -789,10 +820,16 @@ class PluginMarketViewModel internal constructor(
                     pendingSource = null
                     // Enable newly installed plugins so they are immediately selectable for sync.
                     userPreferencesRepository.setPluginEnabled(result.record.installKey, true)
-                    val continueSync = syncAfterInstallKey?.takeIf { it == result.record.installKey }
+                    val continueSync = when {
+                        syncAfterInstallKey != null -> syncAfterInstallKey?.takeIf { it == result.record.installKey }
+                        syncAfterFreshInstall && !result.record.isExtension -> result.record.installKey
+                        else -> null
+                    }
                     syncAfterInstallKey = null
-                    _uiState.update {
-                        it.copy(
+                    syncAfterFreshInstall = false
+                    _uiState.update { state ->
+                        val reconciled = state.withInstalledRecord(result.record, origin?.downloadUrl)
+                        reconciled.copy(
                             isLoading = false,
                             upgradingKey = null, installingRepo = null,
                             installPreview = null,
@@ -800,14 +837,16 @@ class PluginMarketViewModel internal constructor(
                             packageSizeBytes = null,
                             downloadProgress = null,
                             status = PluginMarketStatus.Installed(result.record.name),
-                            readyToSyncKey = continueSync ?: it.readyToSyncKey,
+                            readyToSyncKey = continueSync ?: reconciled.readyToSyncKey,
                         )
                     }
+                    silentSyncAfterInstall()
                 }
 
                 is PluginInstallResult.Failure -> {
                     if (result.error is CancellationException) throw result.error
                     syncAfterInstallKey = null
+                    syncAfterFreshInstall = false
                     _uiState.update {
                         it.copy(
                             isLoading = false,
@@ -829,6 +868,7 @@ class PluginMarketViewModel internal constructor(
         pendingBytes = null
         pendingSource = null
         syncAfterInstallKey = null
+        syncAfterFreshInstall = false
         _uiState.update {
             it.copy(
                 installPreview = null, installPreviewOrigin = null, upgradingKey = null, installingRepo = null,
@@ -840,6 +880,428 @@ class PluginMarketViewModel internal constructor(
                         status is PluginMarketStatus.PreviewIncompatible ||
                         (cancellingRemote && status == PluginMarketStatus.LoadingMarket)
                 },
+            )
+        }
+    }
+
+    /**
+     * Prepare a batch update review for every installed plugin and component with an available update.
+     * Packages are downloaded and verified through the same integrity/compatibility pipeline as
+     * single installs before the user confirms.
+     */
+    fun startBatchUpdate() {
+        val upgrades = _uiState.value.availableUpgrades()
+        if (upgrades.isEmpty()) return
+        batchUpdateJob?.cancel()
+        batchPendingBytes.clear()
+        val revision = ++batchRevision
+        val context = contextRevision
+        val initialItems = upgrades.map { (record, repo) ->
+            BatchUpdateItemState(
+                record = record,
+                repo = repo,
+                targetVersion = repo.latestRelease?.tagName.orEmpty(),
+            )
+        }
+        _uiState.update {
+            it.copy(batchUpdate = BatchPluginUpdateState(items = initialItems, preparing = true))
+        }
+        batchUpdateJob = marketScope.launch {
+            val semaphore = Semaphore(3)
+            coroutineScope {
+                initialItems.map { item ->
+                    async {
+                        semaphore.withPermit {
+                            prepareBatchUpdateItem(item.record, item.repo, revision, context)
+                        }
+                    }
+                }.awaitAll()
+            }
+            currentCoroutineContext().ensureActive()
+            if (revision != batchRevision || context != contextRevision) return@launch
+            _uiState.update { state ->
+                val batch = state.batchUpdate ?: return@update state
+                state.copy(batchUpdate = batch.copy(preparing = false))
+            }
+        }
+    }
+
+    fun toggleBatchUpdateItem(installKey: String) {
+        _uiState.update { state ->
+            val batch = state.batchUpdate ?: return@update state
+            if (batch.installing || batch.completed) return@update state
+            state.copy(
+                batchUpdate = batch.copy(
+                    items = batch.items.map { item ->
+                        if (item.installKey == installKey && item.canInstall) {
+                            item.copy(selected = !item.selected)
+                        } else item
+                    },
+                ),
+            )
+        }
+    }
+
+    fun setAllBatchUpdateItemsSelected(selected: Boolean, keys: Set<String>? = null) {
+        _uiState.update { state ->
+            val batch = state.batchUpdate ?: return@update state
+            if (batch.installing || batch.completed) return@update state
+            state.copy(
+                batchUpdate = batch.copy(
+                    items = batch.items.map { item ->
+                        if (item.canInstall && (keys == null || item.installKey in keys)) {
+                            item.copy(selected = selected)
+                        } else item
+                    },
+                ),
+            )
+        }
+    }
+
+    fun retryBatchUpdateItem(installKey: String) {
+        val batch = _uiState.value.batchUpdate ?: return
+        if (batch.installing || batch.completed) return
+        val target = batch.items.firstOrNull { it.installKey == installKey } ?: return
+        val revision = batchRevision
+        val context = contextRevision
+        marketScope.launch {
+            prepareBatchUpdateItem(target.record, target.repo, revision, context)
+        }
+    }
+
+    fun confirmBatchUpdate() {
+        val snapshot = _uiState.value.batchUpdate ?: return
+        if (snapshot.preparing || snapshot.installing || snapshot.completed) return
+        val targets = snapshot.items.filter { it.selected && it.canInstall }
+        if (targets.isEmpty()) return
+        val revision = batchRevision
+        val context = contextRevision
+        batchUpdateJob?.cancel()
+        _uiState.update { state ->
+            val current = state.batchUpdate ?: return@update state
+            state.copy(batchUpdate = current.copy(installing = true))
+        }
+        batchUpdateJob = marketScope.launch {
+            val previouslyEnabled = runCatching {
+                userPreferencesRepository.preferencesFlow.first().enabledPluginIds
+            }.getOrDefault(emptySet())
+            for (target in targets) {
+                currentCoroutineContext().ensureActive()
+                if (revision != batchRevision || context != contextRevision) return@launch
+                val bytes = batchPendingBytes[target.installKey]
+                if (bytes == null) {
+                    updateBatchItem(revision, context, target.installKey) {
+                        it.copy(
+                            stage = BatchUpdateItemStage.Failed,
+                            safety = BatchUpdateSafety.Blocked,
+                            selected = false,
+                        )
+                    }
+                    continue
+                }
+                updateBatchItem(revision, context, target.installKey) {
+                    it.copy(stage = BatchUpdateItemStage.Installing)
+                }
+                val origin = target.origin
+                val result = marketAttempt {
+                    operations.installPackage(
+                        bytes = bytes,
+                        source = PluginInstallSource.Remote,
+                        sourceRepo = origin?.repoSlug ?: target.repo.fullName,
+                        registrySource = origin?.registrySource ?: target.repo.registrySource,
+                    )
+                }.getOrElse { PluginInstallResult.Failure(it) }
+                currentCoroutineContext().ensureActive()
+                if (revision != batchRevision || context != contextRevision) return@launch
+                when (result) {
+                    is PluginInstallResult.Success -> {
+                        batchPendingBytes.remove(target.installKey)
+                        val key = result.record.installKey
+                        // Preserve disabled state for previously installed plugins that the user turned off.
+                        if (key in previouslyEnabled || target.installKey in previouslyEnabled) {
+                            userPreferencesRepository.setPluginEnabled(key, true)
+                        }
+                        _uiState.update { state ->
+                            val reconciled = state.withInstalledRecord(result.record, origin?.downloadUrl)
+                            val batch = reconciled.batchUpdate ?: return@update reconciled
+                            reconciled.copy(
+                                batchUpdate = batch.copy(
+                                    items = batch.items.map { item ->
+                                        if (item.installKey == target.installKey) {
+                                            item.copy(
+                                                record = result.record,
+                                                targetVersion = result.record.version,
+                                                stage = BatchUpdateItemStage.Succeeded,
+                                            )
+                                        } else item
+                                    },
+                                ),
+                            )
+                        }
+                    }
+                    is PluginInstallResult.Failure -> {
+                        if (result.error is CancellationException) throw result.error
+                        updateBatchItem(revision, context, target.installKey) {
+                            it.copy(
+                                stage = BatchUpdateItemStage.Failed,
+                                failureError = result.error,
+                            )
+                        }
+                    }
+                }
+            }
+            if (revision != batchRevision || context != contextRevision) return@launch
+            val anySucceeded = _uiState.value.batchUpdate?.succeededCount?.let { it > 0 } == true
+            _uiState.update { state ->
+                val current = state.batchUpdate ?: return@update state
+                state.copy(batchUpdate = current.copy(installing = false, completed = true))
+            }
+            if (anySucceeded) silentSyncAfterInstall()
+        }
+    }
+
+    fun dismissBatchUpdate() {
+        val current = _uiState.value.batchUpdate
+        if (current?.installing == true) return
+        batchUpdateJob?.cancel()
+        batchRevision++
+        batchPendingBytes.clear()
+        _uiState.update { it.copy(batchUpdate = null) }
+    }
+
+    private suspend fun prepareBatchUpdateItem(
+        record: InstalledPluginRecord,
+        repo: GitHubRepoSummary,
+        revision: Long,
+        context: Long,
+    ) {
+        val installKey = record.installKey
+        updateBatchItem(revision, context, installKey) {
+            it.copy(
+                stage = BatchUpdateItemStage.Checking,
+                downloadProgress = null,
+                failureError = null,
+                releaseAssetMissing = false,
+            )
+        }
+        val listed = _uiState.value.allMarketRepos.firstOrNull { it.fullName.equals(repo.fullName, ignoreCase = true) }
+        val viaAccount = repo.requiresAccount || listed?.requiresAccount == true
+        if (viaAccount && accountObserved && accountKey == null) {
+            updateBatchItem(revision, context, installKey) {
+                it.copy(
+                    stage = BatchUpdateItemStage.Failed,
+                    safety = BatchUpdateSafety.Blocked,
+                    selected = false,
+                    releaseAssetMissing = true,
+                )
+            }
+            return
+        }
+        val fetched = fetchRelease(repo.fullName, fresh = true, viaAccount = viaAccount)
+        currentCoroutineContext().ensureActive()
+        if (revision != batchRevision || context != contextRevision) return
+        val known = listOfNotNull(
+            repo.latestRelease,
+            listed?.latestRelease,
+            _uiState.value.latestReleases[repo.fullName.lowercase()],
+        ).filter { asset ->
+            (!viaAccount || GitHubApiClient.isAssetApiUrl(asset.downloadUrl)) &&
+                (!GitHubApiClient.isAssetApiUrl(asset.downloadUrl) || !accountObserved || accountKey != null)
+        }.fold(null as GitHubReleaseAsset?) { latest, asset -> preferLatestRelease(asset, latest) }
+        val asset = preferLatestRelease(fetched, known)
+        if (asset == null) {
+            updateBatchItem(revision, context, installKey) {
+                it.copy(
+                    stage = BatchUpdateItemStage.Failed,
+                    safety = BatchUpdateSafety.Blocked,
+                    selected = false,
+                    releaseAssetMissing = true,
+                )
+            }
+            return
+        }
+        if (fetched != null) {
+            updateSourceRelease(repo, asset)
+            persistMarketCache()
+        }
+        updateBatchItem(revision, context, installKey) {
+            it.copy(
+                targetVersion = asset.tagName,
+                stage = BatchUpdateItemStage.Downloading,
+                packageSizeBytes = asset.sizeBytes.takeIf { size -> size > 0L },
+            )
+        }
+        val downloaded = marketAttempt {
+            operations.downloadPackage(repo, asset) { downloadedBytes, totalBytes ->
+                marketScope.launch {
+                    if (downloadedBytes >= 0 && revision == batchRevision && context == contextRevision) {
+                        updateBatchItem(revision, context, installKey) {
+                            it.copy(
+                                downloadProgress = PluginDownloadProgress(
+                                    downloadedBytes,
+                                    totalBytes.takeIf { total -> total >= 0 },
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        currentCoroutineContext().ensureActive()
+        if (revision != batchRevision || context != contextRevision) return
+        val bytes = downloaded.getOrElse { error ->
+            if (error is CancellationException) throw error
+            updateBatchItem(revision, context, installKey) {
+                it.copy(
+                    stage = BatchUpdateItemStage.Failed,
+                    safety = BatchUpdateSafety.Blocked,
+                    selected = false,
+                    downloadProgress = null,
+                    failureError = error,
+                )
+            }
+            return
+        }
+        val origin = PluginInstallOrigin(
+            repoSlug = repo.fullName,
+            downloadUrl = asset.downloadUrl,
+            viaAccount = viaAccount,
+            displayName = repo.displayTitle,
+            description = repo.description,
+            registrySource = repo.registrySource,
+            sizeBytes = asset.sizeBytes.takeIf { it > 0L } ?: bytes.size.toLong(),
+        )
+        val previewResult = marketAttempt { operations.previewPackage(bytes, PluginInstallSource.Remote) }
+        currentCoroutineContext().ensureActive()
+        if (revision != batchRevision || context != contextRevision) return
+        previewResult.onSuccess { preview ->
+            val (safety, newPerms, newHosts) = assessBatchUpdateSafety(record, preview)
+            val installable = canConfirmPluginInstall(preview)
+            if (installable) {
+                batchPendingBytes[installKey] = bytes
+            } else {
+                batchPendingBytes.remove(installKey)
+            }
+            updateBatchItem(revision, context, installKey) {
+                it.copy(
+                    stage = BatchUpdateItemStage.Ready,
+                    selected = installable,
+                    preview = preview,
+                    origin = origin,
+                    packageSizeBytes = bytes.size.toLong(),
+                    downloadProgress = null,
+                    newlyAddedPermissions = newPerms,
+                    newlyAddedHosts = newHosts,
+                    safety = safety,
+                    failureError = null,
+                )
+            }
+        }.onFailure { error ->
+            if (error is CancellationException) throw error
+            batchPendingBytes.remove(installKey)
+            updateBatchItem(revision, context, installKey) {
+                it.copy(
+                    stage = BatchUpdateItemStage.Failed,
+                    safety = BatchUpdateSafety.Blocked,
+                    selected = false,
+                    origin = origin,
+                    packageSizeBytes = bytes.size.toLong(),
+                    downloadProgress = null,
+                    failureError = error,
+                )
+            }
+        }
+    }
+
+    /**
+     * Immediately merge a freshly installed or updated record into UI state and align cached
+     * release metadata so update badges and "update to vX" prompts vanish without a visible reload.
+     */
+    private fun PluginMarketUiState.withInstalledRecord(
+        record: InstalledPluginRecord,
+        installedDownloadUrl: String?,
+    ): PluginMarketUiState {
+        val mergedInstalled = (installedPlugins.filterNot { it.installKey == record.installKey } + record)
+            .sortedBy { it.name }
+        val slug = record.sourceRepo?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        val alignedReleases = if (slug != null) {
+            val currentRelease = latestReleases[slug]
+            val sameAsset = currentRelease != null &&
+                installedDownloadUrl != null &&
+                currentRelease.downloadUrl == installedDownloadUrl
+            if (currentRelease != null && (sameAsset || !isNewerVersion(currentRelease.tagName, record.version))) {
+                val alignedTag = if (isNewerVersion(currentRelease.tagName, record.version)) record.version else currentRelease.tagName
+                latestReleases + (slug to currentRelease.copy(tagName = alignedTag))
+            } else {
+                latestReleases
+            }
+        } else {
+            latestReleases
+        }
+        fun alignRepo(repo: GitHubRepoSummary): GitHubRepoSummary {
+            if (slug == null || !repo.fullName.equals(slug, ignoreCase = true)) return repo
+            val rel = repo.latestRelease ?: return repo
+            val sameAsset = installedDownloadUrl != null && rel.downloadUrl == installedDownloadUrl
+            return when {
+                sameAsset && isNewerVersion(rel.tagName, record.version) ->
+                    repo.copy(latestRelease = rel.copy(tagName = record.version))
+                isNewerVersion(record.version, rel.tagName) ->
+                    repo.copy(latestRelease = rel.copy(tagName = record.version))
+                else -> repo
+            }
+        }
+        if (slug != null) {
+            sourceResults.keys.toList().forEach { key ->
+                val snap = sourceResults[key] ?: return@forEach
+                if (snap.repos.any { it.fullName.equals(slug, ignoreCase = true) }) {
+                    sourceResults[key] = snap.copy(repos = snap.repos.map(::alignRepo))
+                }
+            }
+        }
+        return copy(
+            installedPlugins = mergedInstalled,
+            latestReleases = alignedReleases,
+            allMarketRepos = allMarketRepos.map(::alignRepo),
+            marketRepos = marketRepos.map(::alignRepo),
+            componentRepos = componentRepos.map(::alignRepo),
+            pendingUpgrade = pendingUpgrade?.takeUnless { it.record.installKey == record.installKey },
+        )
+    }
+
+    /** Silently reconcile persisted registry state and cache after installs with zero UI spinners. */
+    private suspend fun silentSyncAfterInstall() {
+        val persisted = marketAttempt { operations.installedPluginsFlow.first() }.getOrNull()
+        if (persisted != null && persisted.isNotEmpty()) {
+            _uiState.update { state ->
+                val byKey = persisted.associateBy { it.installKey }
+                // Keep any newer in-memory version if DataStore hasn't emitted it yet.
+                val merged = (state.installedPlugins.map { existing ->
+                    val fromStore = byKey[existing.installKey]
+                    if (fromStore != null && fromStore.versionCode >= existing.versionCode) fromStore else existing
+                } + persisted.filter { p -> state.installedPlugins.none { it.installKey == p.installKey } })
+                    .sortedBy { it.name }
+                state.copy(installedPlugins = merged)
+            }
+        }
+        installedCheckFingerprint = updateFingerprint(_uiState.value.installedPlugins)
+        persistMarketCache()
+    }
+
+    private fun updateBatchItem(
+        revision: Long,
+        context: Long,
+        installKey: String,
+        transform: (BatchUpdateItemState) -> BatchUpdateItemState,
+    ) {
+        if (revision != batchRevision || context != contextRevision) return
+        _uiState.update { state ->
+            val batch = state.batchUpdate ?: return@update state
+            state.copy(
+                batchUpdate = batch.copy(
+                    items = batch.items.map { item ->
+                        if (item.installKey == installKey) transform(item) else item
+                    },
+                ),
             )
         }
     }
@@ -898,6 +1360,7 @@ class PluginMarketViewModel internal constructor(
             }
             .onFailure { error ->
                 syncAfterInstallKey = null
+                syncAfterFreshInstall = false
                 _uiState.update {
                     it.copy(
                         isLoading = false,

@@ -18,15 +18,16 @@ internal fun pickUpdateRelease(
     includePrerelease: Boolean,
 ): ReleaseEntry? = entries
     .filterNot { it.draft }
-    .filter { it.tagName.isNotBlank() }
-    .filterNot { isTestReleaseTag(it.tagName) }
-    .filter { includePrerelease || !it.prerelease }
+    .filter { isUpdateReleaseEligible(it.tagName, it.prerelease, includePrerelease) }
     .sortedWith(
         compareByDescending<ReleaseEntry> { it.publishedAt.isNotBlank() }
             .thenByDescending { it.publishedAt }
             .thenBy { it.index },
     )
     .firstOrNull()
+
+internal fun isUpdateReleaseEligible(tagName: String, prerelease: Boolean, includePrerelease: Boolean): Boolean =
+    tagName.isNotBlank() && !isTestReleaseTag(tagName) && (includePrerelease || !prerelease)
 
 /** Explicit release channel takes priority over legacy version suffixes. */
 internal fun isPrereleaseBuild(versionName: String, releaseChannel: String? = null): Boolean =

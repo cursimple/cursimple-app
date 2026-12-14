@@ -1,5 +1,6 @@
 package com.x500x.cursimple.core.reminder.logging
 
+import com.x500x.cursimple.core.kernel.logging.DiagnosticRedaction
 import android.util.Log
 import java.io.PrintWriter
 import java.io.StringWriter
@@ -34,13 +35,13 @@ object ReminderLogger {
     private fun log(priority: Int, event: String, fields: Map<String, Any?>, error: Throwable?) {
         val renderedFields = renderFields(fields + errorFields(error))
         val message = buildString {
-            append(event)
+            append(DiagnosticRedaction.text(event))
             if (renderedFields.isNotBlank()) {
                 append(' ')
                 append(renderedFields)
             }
         }
-        val throwableText = error?.toStackTraceText()
+        val throwableText = error?.toStackTraceText()?.let(DiagnosticRedaction::text)
         runCatching {
             Log.println(priority, TAG, message)
             if (!throwableText.isNullOrBlank()) {
@@ -58,7 +59,7 @@ object ReminderLogger {
         return fields
             .filterValues { it != null }
             .toSortedMap()
-            .map { (key, value) -> "${key.sanitizeKey()}=${value.toSafeValue()}" }
+            .map { (key, value) -> "${key.sanitizeKey()}=${if (DiagnosticRedaction.sensitiveKey(key)) "[redacted]" else value.toSafeValue()}" }
             .joinToString(" ")
     }
 
@@ -87,10 +88,11 @@ object ReminderLogger {
                 .replace(Regex("\\s+"), " ")
                 .trim()
         }
-        return if (value.length <= MAX_VALUE_LENGTH) {
-            value
+        val safe = DiagnosticRedaction.text(value)
+        return if (safe.length <= MAX_VALUE_LENGTH) {
+            safe
         } else {
-            value.take(MAX_VALUE_LENGTH) + "...(truncated)"
+            safe.take(MAX_VALUE_LENGTH) + "...(truncated)"
         }
     }
 

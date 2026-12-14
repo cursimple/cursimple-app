@@ -2,129 +2,340 @@ package com.x500x.cursimple.app.ai
 
 import android.content.Context
 import com.x500x.cursimple.R
+import com.x500x.cursimple.app.mcp.fail
+import com.x500x.cursimple.app.mcp.weekFields
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
-import android.util.Base64
+import java.io.IOException
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Response
 import com.x500x.cursimple.core.data.coerceAiImportTimeoutSeconds
 import com.x500x.cursimple.core.kernel.model.CourseCategory
 import com.x500x.cursimple.core.kernel.model.CourseItem
 import com.x500x.cursimple.core.kernel.model.CourseTimeSlot
 import com.x500x.cursimple.core.kernel.model.DailySchedule
 import com.x500x.cursimple.core.kernel.model.TermSchedule
+import com.x500x.cursimple.core.kernel.model.groupCourses
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import java.io.ByteArrayOutputStream
 import java.net.URI
 import java.security.MessageDigest
 import java.time.Duration
+import java.time.LocalDate
+import java.time.LocalTime
+import java.util.Locale
 
 class AiScheduleImportClient(
     private val client: OkHttpClient = OkHttpClient(),
     private val json: Json = AiImportJson,
 ) {
-    fun importFromImage(context: Context, imageUri: Uri, config: AiImportConfig): AiScheduleImportPayload {
-        aiImportRequire(config.isComplete, R.string.ai_error_config_incomplete)
-        val dataUrl = context.imageDataUrl(imageUri)
+    internal suspend fun prepareImage(context: Context, imageUri: Uri): PreparedAiScheduleImage =
+        withContext(Dispatchers.IO) { context.imageDataUrl(imageUri) }
+
+    internal suspend fun recognize(
+        image: PreparedAiScheduleImage?,
+        config: AiImportConfig,
+        turns: List<AiScheduleTurn>,
+        prompt: String,
+        termContext: String,
+        newAttachment: Boolean,
+    ): AiScheduleTurn = requestTurn(image, config, turns, prompt, termContext, newAttachment, onText = null)
+
+    internal suspend fun recognizeStreaming(
+        image: PreparedAiScheduleImage?,
+        config: AiImportConfig,
+        turns: List<AiScheduleTurn>,
+        prompt: String,
+        termContext: String,
+        newAttachment: Boolean,
+        mcpToolExecutor: AiMcpToolExecutor? = null,
+        clarificationText: ((AiImportException) -> String?)? = null,
+        today: LocalDate = LocalDate.now(),
+        replyLanguage: String = Locale.getDefault().toLanguageTag(),
+        onUpdate: (AiChatStreamUpdate) -> Unit,
+    ): AiScheduleTurn = coroutineScope {
+        val partial = MutableStateFlow<AiChatStreamUpdate?>(null)
+        val listen = launch {
+            partial.filterNotNull().collect { update ->
+                onUpdate(update)
+                delay(48)
+            }
+        }
+        try {
+            requestTurn(image, config, turns, prompt, termContext, newAttachment, mcpToolExecutor, clarificationText, today, replyLanguage) {
+                partial.value = it
+            }
+        } finally {
+            listen.cancel()
+        }
+    }
+
+    internal suspend fun prepareDocument(context: Context, uri: Uri): PreparedAiScheduleImage =
+        withContext(Dispatchers.IO) { prepareAiDocument(context, uri) }
+
+    private suspend fun requestTurn(
+        image: PreparedAiScheduleImage?,
+        config: AiImportConfig,
+        turns: List<AiScheduleTurn>,
+        prompt: String,
+        termContext: String,
+        newAttachment: Boolean,
+        executor: AiMcpToolExecutor? = null,
+        clarificationText: ((AiImportException) -> String?)? = null,
+        today: LocalDate = LocalDate.now(),
+        replyLanguage: String = Locale.getDefault().toLanguageTag(),
+        onText: ((AiChatStreamUpdate) -> Unit)?,
+    ): AiScheduleTurn = withContext(Dispatchers.Default) {
+        val intent = aiChatIntent(prompt, turns, newAttachment)
+        aiImportRequire(config.apiUrl.isNotBlank() && config.apiKey.isNotBlank(), R.string.ai_error_config_incomplete)
         val endpoint = normalizeAiEndpoint(config.apiUrl)
-        val requestJson = buildRequestJson(endpoint, config, dataUrl).toString()
+        val responses = URI(endpoint).path.endsWith("/responses", ignoreCase = true)
+        val streaming = onText != null
+        val source = image.takeIf { newAttachment || intent.canDraft }
+        val completed = linkedSetOf<String>()
+        var reasoning = ""
+        suspend fun runTool(name: String, args: JsonObject, batch: AiImportBatch? = null): JsonObject {
+            if (name !in intent.tools) fail("This action was not requested.")
+            if (batch != null && name !in aiImportTools) fail("Other actions cannot run in a course preview.")
+            onText?.invoke(AiChatStreamUpdate(reasoning = reasoning, mcpCalls = (completed + name).toList(), toolRunning = true))
+            try {
+                val output = batch?.collect(name, args) ?: executor?.invoke(name, args)
+                    ?: aiImportError(R.string.ai_chat_schedule_unavailable)
+                completed += name
+                return output
+            } finally {
+                onText?.invoke(AiChatStreamUpdate(reasoning = reasoning, mcpCalls = completed.toList()))
+            }
+        }
+        val schedule = if (!newAttachment && turns.lastOrNull()?.question == null) {
+            intent.readScheduleSource(prompt, today, termContext) { name, args -> runTool(name, args) }
+        } else null
+        if (schedule != null) aiImportRequire(schedule.context.length <= MAX_AI_TOOL_RESULT_CHARS, R.string.ai_chat_schedule_unavailable)
+        val history = when {
+            schedule != null -> emptyList()
+            intent.canDraft -> turns.filter { it.updatesDraft || intent.tools.containsAll(it.mcpCalls) }
+            else -> turns.takeLastWhile {
+                !it.updatesDraft && it.sourceKey == null && it.settings.isEmpty() &&
+                    (it.mcpCalls.isNotEmpty() && intent.tools.containsAll(it.mcpCalls) || !it.localSchedule && it.mcpCalls.isEmpty())
+            }
+        }
+        fun initialBody(tools: Set<String>) = buildAiConversationRequest(
+            endpoint, config.model, source?.dataUrl, history, prompt, if (intent.needsTiming) termContext else "",
+            newAttachment, source?.previousDataUrl,
+            stream = streaming, streamUsage = streaming, reasoningSummary = streaming,
+            documentName = source?.documentName, documentText = source?.documentText,
+            extraImageUrls = source?.extraImageUrls.orEmpty(), tools = tools, allowDraft = intent.canDraft,
+            scheduleSource = schedule, replyLanguage = replyLanguage,
+        )
+        var body = initialBody(if (executor == null || schedule != null) emptySet() else intent.tools)
+        val calls = linkedMapOf<String, Pair<AiPendingToolCall, String>>()
+        var usage: AiTokenUsage? = null
+        fun finish(parse: () -> AiScheduleTurn): AiScheduleTurn {
+            val turn = try {
+                parse()
+            } catch (failure: AiImportException) {
+                if (!intent.canDraft) throw failure
+                when (failure.messageRes) {
+                    R.string.ai_error_missing_title, R.string.ai_error_missing_weekday,
+                    R.string.ai_error_missing_start_node, R.string.ai_error_invalid_clock -> {
+                        val question = clarificationText?.invoke(failure)?.take(240) ?: throw failure
+                        AiScheduleTurn(prompt, "", emptyList(), updatesDraft = false,
+                            question = AiScheduleQuestion(question, emptyList(), multiple = false))
+                    }
+                    else -> throw failure
+                }
+            }
+            return turn.copy(usage = usage, reasoning = reasoning, mcpCalls = completed.toList(),
+                previewWeek = schedule?.previewWeek, showTimetables = schedule?.showTimetables == true,
+                targetTermId = if (schedule == null) turn.targetTermId else schedule.targetTermId,
+                draftQuestion = intent.canDraft && turn.question != null)
+        }
+        fun publish(update: AiChatStreamUpdate) {
+            onText?.invoke(update.copy(
+                reasoning = combineAiReasoning(reasoning, update.reasoning),
+                mcpCalls = completed.toList(),
+            ))
+        }
+        var rounds = 0
+        while (rounds <= MAX_AI_MCP_TOOL_ROUNDS) {
+            val result = try {
+                postConversation(config, endpoint, body, responses, ::publish)
+            } catch (error: AiUpstreamException) {
+                body = when {
+                    error.toolsUnsupported && "tools" in body && rounds == 0 ->
+                        JsonObject(initialBody(emptySet()).filterKeys { it in body })
+                    error.streamOptionsUnsupported && "stream_options" in body -> JsonObject(body - "stream_options")
+                    error.reasoningSummaryUnsupported && "reasoning" in body -> JsonObject(body - "reasoning")
+                    error.streamUnsupported && "stream" in body -> JsonObject(body - "stream" - "stream_options")
+                    else -> throw error
+                }
+                continue
+            }
+            reasoning = combineAiReasoning(reasoning, result.reasoning)
+            usage = usage.plusRound(result.usage)
+            if (result.toolCalls.isEmpty()) {
+                return@withContext finish {
+                    parseAiScheduleTurn(prompt, result.text, json, readOnly = !intent.canDraft)
+                }
+            }
+            if (executor == null || "tools" !in body || result.toolCalls.none { it.name in intent.tools }) {
+                aiImportError(R.string.ai_chat_tool_blocked)
+            }
+            if (rounds == MAX_AI_MCP_TOOL_ROUNDS) aiImportError(R.string.ai_chat_failed)
+            aiImportRequire(result.toolCalls.size <= MAX_AI_CALLS_PER_ROUND, R.string.ai_chat_failed)
+            val unique = result.toolCalls.distinctBy(AiPendingToolCall::callId)
+            aiImportRequire(unique.size == result.toolCalls.size, R.string.ai_chat_failed)
+            val imports = unique.count { it.name in aiImportTools && it.name in intent.tools }
+            val batch = if (imports > 0) AiImportBatch() else null
+            val roundExecutor: AiMcpToolExecutor = { name, args -> runTool(name, args, batch) }
+            val outputs = unique.map { call ->
+                val previous = calls[call.callId]
+                aiImportRequire(previous == null || previous.first == call, R.string.ai_chat_failed)
+                if (previous != null && call.name !in aiImportTools) previous
+                else (call to executeAiMcpToolCall(call, roundExecutor, json)).also { calls[call.callId] = it }
+            }
+            if (batch != null && batch.complete(imports)) return@withContext finish { batch.preview(prompt) }
+            if (rounds == 0 && unique.size == 1 && "show_settings" in completed) {
+                return@withContext finish { AiScheduleTurn(prompt, "", emptyList(), updatesDraft = false, localSchedule = true) }
+            }
+            body = appendAiToolRoundToRequest(body, outputs, responses, result.reasoning)
+            rounds++
+        }
+        aiImportError(R.string.ai_chat_failed)
+    }
+
+    private suspend fun postConversation(
+        config: AiImportConfig,
+        endpoint: String,
+        payload: JsonObject,
+        responses: Boolean,
+        publish: (AiChatStreamUpdate) -> Unit,
+    ): AiTextResponse {
         val request = Request.Builder()
             .url(endpoint)
             .header("Authorization", "Bearer ${config.apiKey.trim()}")
-            .header("Content-Type", "application/json")
-            .post(requestJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .apply { if ("stream" in payload) header("Accept", "text/event-stream, application/json") }
+            .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
-        val requestClient = client.withAiImportTimeout(config.timeoutSeconds)
-        val bodyText = requestClient.newCall(request).execute().use { response ->
-            aiImportRequire(response.isSuccessful, R.string.ai_error_request_failed, response.code)
-            // Bound response bytes as well as time for user-configured endpoints.
-            val source = response.body.source()
-            source.request(MAX_AI_RESPONSE_BYTES + 1L)
-            aiImportRequire(
-                source.buffer.size <= MAX_AI_RESPONSE_BYTES,
-                R.string.ai_error_response_too_large,
-            )
-            response.body.string()
-        }
-        return parseAiScheduleImportContent(extractAiTextContent(bodyText, json), json)
-    }
-
-    private fun buildRequestJson(endpoint: String, config: AiImportConfig, dataUrl: String): JsonObject {
-        val model = config.model.trim().ifBlank { "gpt-4o-mini" }
-        return if (endpoint.contains("/responses", ignoreCase = true)) {
-            buildJsonObject {
-                put("model", model)
-                put(
-                    "input",
-                    buildJsonArray {
-                        add(
-                            buildJsonObject {
-                                put("role", "user")
-                                put(
-                                    "content",
-                                    buildJsonArray {
-                                        add(buildJsonObject {
-                                            put("type", "input_text")
-                                            put("text", PROMPT)
-                                        })
-                                        add(buildJsonObject {
-                                            put("type", "input_image")
-                                            put("image_url", dataUrl)
-                                        })
-                                    },
-                                )
-                            },
-                        )
-                    },
-                )
-            }
-        } else {
-            buildJsonObject {
-                put("model", model)
-                put(
-                    "messages",
-                    buildJsonArray {
-                        add(
-                            buildJsonObject {
-                                put("role", "user")
-                                put(
-                                    "content",
-                                    buildJsonArray {
-                                        add(buildJsonObject {
-                                            put("type", "text")
-                                            put("text", PROMPT)
-                                        })
-                                        add(buildJsonObject {
-                                            put("type", "image_url")
-                                            put(
-                                                "image_url",
-                                                buildJsonObject { put("url", dataUrl) },
-                                            )
-                                        })
-                                    },
-                                )
-                            },
-                        )
-                    },
-                )
-                put("temperature", 0)
+        return requestText(request, config.timeoutSeconds) { response ->
+            if (!response.isSuccessful) throw readUpstreamError(response, config.apiKey)
+            val body = response.body
+            if (body.contentType()?.subtype == "event-stream") {
+                readAiEventStream(body.source(), json, MAX_AI_RESPONSE_BYTES, config.apiKey, response.aiRequestId(), publish)
+            } else {
+                val root = readResponseObject(response, config.apiKey)
+                val calls = extractAiToolCalls(root, responses)
+                AiTextResponse(if (calls.isEmpty()) extractAiTextContent(root) else "", root.aiTokenUsage(), root.aiReasoningText(), calls)
             }
         }
     }
 
-    private fun Context.imageDataUrl(uri: Uri): String {
+    internal suspend fun listModels(config: AiImportConfig): List<AiAvailableModel> {
+        aiImportRequire(config.isComplete, R.string.ai_error_config_incomplete)
+        val request = Request.Builder()
+            .url(aiModelListEndpoint(config.apiUrl))
+            .header("Authorization", "Bearer ${config.apiKey.trim()}")
+            .build()
+        val root = requestText(request, config.timeoutSeconds) { response ->
+            if (!response.isSuccessful) throw readUpstreamError(response, config.apiKey)
+            readResponseObject(response, config.apiKey)
+        }
+        return withContext(Dispatchers.Default) {
+            val models = root["data"]?.asArrayOrNull() ?: root["models"]?.asArrayOrNull()
+            models.orEmpty().asSequence()
+                .mapNotNull(::parseAiAvailableModel).distinctBy(AiAvailableModel::id)
+                .sortedWith(compareBy({ it.provider.orEmpty().lowercase() }, { it.name.lowercase() }, { it.id })).toList()
+        }
+    }
+
+    /** Send a minimal live ping against the configured endpoint and model to verify key, route, and permissions. */
+    internal suspend fun testConnection(config: AiImportConfig): AiConnectionTestResult {
+        aiImportRequire(config.isComplete, R.string.ai_error_config_incomplete)
+        val endpoint = normalizeAiEndpoint(config.apiUrl)
+        val model = effectiveAiModel(config)
+        val payload = buildAiConnectionTestRequest(endpoint, model).toString()
+        val request = Request.Builder()
+            .url(endpoint)
+            .header("Authorization", "Bearer ${config.apiKey.trim()}")
+            .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+        val startedNanos = System.nanoTime()
+        val reply = requestText(request, config.timeoutSeconds.coerceAtMost(30)) { response ->
+            if (!response.isSuccessful) throw readUpstreamError(response, config.apiKey)
+            val root = readResponseObject(response, config.apiKey)
+            extractAiTextContent(root).trim().take(60)
+        }
+        val elapsedMs = ((System.nanoTime() - startedNanos) / 1_000_000L).coerceAtLeast(1L)
+        return AiConnectionTestResult(model = model, elapsedMs = elapsedMs, replyPreview = reply)
+    }
+
+    private fun readResponseObject(response: Response, apiKey: String): JsonObject {
+        val root = json.parseToJsonElement(readBoundedText(response)).asObjectOrNull()
+            ?: aiImportError(R.string.ai_error_not_json_object)
+        if (root.reportsAiUpstreamFailure()) throw aiUpstreamError(root, status = null, apiKey, response.aiRequestId())
+        return root
+    }
+
+    private fun readUpstreamError(response: Response, apiKey: String): AiUpstreamException {
+        val body = try {
+            response.peekBody(MAX_AI_ERROR_BYTES).string()
+        } catch (_: IOException) {
+            ""
+        }
+        return parseAiUpstreamError(json, body, response.code, apiKey, response.aiRequestId(), response.header("Retry-After"))
+    }
+
+    private fun readBoundedText(response: Response): String {
+        val source = response.body.source()
+        source.request(MAX_AI_RESPONSE_BYTES + 1)
+        aiImportRequire(source.buffer.size <= MAX_AI_RESPONSE_BYTES, R.string.ai_error_response_too_large)
+        return source.readUtf8()
+    }
+
+    private suspend fun <T> requestText(request: Request, timeoutSeconds: Int, read: (Response) -> T): T {
+        val requestClient = client.withAiImportTimeout(timeoutSeconds)
+        return suspendCancellableCoroutine { continuation ->
+            val call = requestClient.newCall(request)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (continuation.isActive) continuation.resumeWithException(e)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    val result = runCatching {
+                        response.use(read)
+                    }
+                    if (continuation.isActive) continuation.resumeWith(result)
+                }
+            })
+        }
+    }
+
+    private fun Context.imageDataUrl(uri: Uri): PreparedAiScheduleImage {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         contentResolver.openInputStream(uri).use { stream ->
             if (stream == null) aiImportError(R.string.ai_error_open_image)
@@ -140,14 +351,15 @@ class AiScheduleImportClient(
         // Apply EXIF orientation before sending camera images for recognition.
         val bitmap = applyExifOrientation(uri, decoded)
         val scaled = bitmap.scaleDown(MAX_IMAGE_SIDE)
-        if (scaled != bitmap) bitmap.recycle()
-        val bytes = ByteArrayOutputStream().use { output ->
-            scaled.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, output)
-            output.toByteArray()
+        if (scaled !== bitmap) bitmap.recycle()
+        var preview: Bitmap? = null
+        return try {
+            val dataUrl = scaled.aiJpegUrl(JPEG_QUALITY, R.string.ai_error_image_format)
+            preview = scaled.scaleDown(1600)
+            PreparedAiScheduleImage(dataUrl, preview)
+        } finally {
+            if (preview !== scaled) scaled.recycle()
         }
-        scaled.recycle()
-        val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
-        return "data:image/jpeg;base64,$encoded"
     }
 
     /** Correct EXIF rotation; preserve the bitmap if orientation is unavailable. */
@@ -185,59 +397,40 @@ class AiScheduleImportClient(
         return rotated
     }
 
-    private fun Bitmap.scaleDown(maxSide: Int): Bitmap {
-        val side = width.coerceAtLeast(height)
-        if (side <= maxSide) return this
-        val ratio = maxSide.toFloat() / side.toFloat()
-        val targetWidth = (width * ratio).toInt().coerceAtLeast(1)
-        val targetHeight = (height * ratio).toInt().coerceAtLeast(1)
-        return Bitmap.createScaledBitmap(this, targetWidth, targetHeight, true)
-    }
-
     private companion object {
         const val MAX_IMAGE_SIDE = 1800
         const val JPEG_QUALITY = 90
-        // Limit schedule JSON responses to 8 MiB.
-        const val MAX_AI_RESPONSE_BYTES = 8L * 1024 * 1024
-        const val PROMPT = """
-            请从这张课程表图片中识别课表，严格只返回 JSON，不要 Markdown。
-            JSON 格式：
-            {
-              "schedule": {
-                "termId": "ai-image-import",
-                "updatedAt": "当前 ISO 字符串或空字符串",
-                "dailySchedules": [
-                  {
-                    "dayOfWeek": 1,
-                    "courses": [
-                      {
-                        "id": "稳定唯一 ID",
-                        "title": "课程名",
-                        "teacher": "教师，没有则空字符串",
-                        "location": "地点，没有则空字符串",
-                        "weeks": [1,2,3],
-                        "category": "course",
-                        "time": {"dayOfWeek": 1, "startNode": 1, "endNode": 2}
-                      }
-                    ]
-                  }
-                ]
-              },
-              "manualCourses": []
-            }
-            dayOfWeek 使用 1-7 表示周一到周日。第几节用 startNode/endNode 表示。
-            每条上课记录的 id 必须唯一；同一课程出现在不同星期或节次时，也要用不同 id。
-            周次如 1-16 转成完整整数数组；单周/双周只列实际周次。
-            不确定教师或地点时填空字符串，不要编造。
-        """
+        // Limit schedule JSON responses to 2 MiB.
+        const val MAX_AI_RESPONSE_BYTES = 2L * 1024 * 1024
+        const val MAX_AI_ERROR_BYTES = 32L * 1024
     }
 }
+
+internal data class AiAvailableModel(val id: String, val name: String, val provider: String?)
+
+private fun parseAiAvailableModel(row: JsonElement): AiAvailableModel? {
+    val entry = row.asObjectOrNull()
+    val rawId = entry?.getAny("id", "name")?.asTextOrNull() ?: (row as? JsonPrimitive)?.asTextOrNull()
+    val id = rawId?.trim()?.takeIf { it.isNotEmpty() && it.length <= 160 && it.none(Char::isISOControl) } ?: return null
+    val name = entry?.getAny("display_name", "displayName", "label")?.asTextOrNull()
+        ?.filterNot(Char::isISOControl)?.trim()?.take(120)?.takeIf(String::isNotEmpty) ?: id
+    val namespace = id.substringBefore('/', missingDelimiterValue = "").takeIf(String::isNotEmpty)
+    val provider = namespace?.takeIf { it in setOf("auto", "group") } ?: entry?.getAny("provider_name", "provider", "owned_by")?.asTextOrNull()
+        ?.filterNot(Char::isISOControl)?.trim()?.take(60)?.takeIf(String::isNotEmpty)
+        ?: namespace
+    return AiAvailableModel(id, name, provider)
+}
+
+private fun Response.aiRequestId(): String? =
+    header("x-request-id") ?: header("request-id") ?: header("x-correlation-id")
 
 private val AiImportJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
 internal fun OkHttpClient.withAiImportTimeout(timeoutSeconds: Int): OkHttpClient {
     val timeout = Duration.ofSeconds(coerceAiImportTimeoutSeconds(timeoutSeconds).toLong())
     return newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
         .callTimeout(timeout)
         .connectTimeout(timeout)
         .readTimeout(timeout)
@@ -251,6 +444,10 @@ internal fun extractAiTextContent(
 ): String {
     val root = json.parseToJsonElement(bodyText).asObjectOrNull()
         ?: aiImportError(R.string.ai_error_not_json_object)
+    return extractAiTextContent(root)
+}
+
+internal fun extractAiTextContent(root: JsonObject): String {
     root["output_text"]?.asTextOrNull()?.takeIf(String::isNotBlank)?.let { return it }
     root["choices"]?.asArrayOrNull()
         ?.firstOrNull()
@@ -264,7 +461,9 @@ internal fun extractAiTextContent(
                 ?.let { return it }
         }
     root["output"]?.asArrayOrNull()?.forEach { item ->
-        item.asObjectOrNull()?.get("content")?.asArrayOrNull()?.forEach { content ->
+        val output = item.asObjectOrNull() ?: return@forEach
+        if (output["type"]?.asTextOrNull() == "reasoning") return@forEach
+        output["content"]?.asArrayOrNull()?.forEach { content ->
             content.asTextOrNull()?.takeIf(String::isNotBlank)?.let { return it }
         }
     }
@@ -275,31 +474,55 @@ internal fun extractAiTextContent(
 internal fun parseAiScheduleImportContent(
     text: String,
     json: Json = AiImportJson,
+): AiScheduleImportPayload = parseAiScheduleImportElement(json.parseToJsonElement(extractAiJsonPayload(text)))
+
+internal fun parseAiScheduleImportElement(
+    rootElement: JsonElement,
+    allowEmpty: Boolean = false,
+    requireValidWeeks: Boolean = false,
 ): AiScheduleImportPayload {
-    val rootElement = json.parseToJsonElement(extractAiJsonPayload(text))
     val root = when (rootElement) {
         is JsonObject -> rootElement
         is JsonArray -> buildJsonObject { put("courses", rootElement) }
         else -> aiImportError(R.string.ai_error_not_schedule)
     }
+    if (requireValidWeeks) validateAiWeekArrays(root)
     val schedule = parseSchedule(root)
     val manualCourses = parseCourseArray(
         root.getAny("manualCourses", "manual_courses", "manual", "手动课程")?.asArrayOrNull(),
         dailyDayOfWeek = null,
         sourceName = AiImportTextArg(R.string.ai_source_manual_courses),
     )
-    aiImportRequire(schedule != null || manualCourses.isNotEmpty(), R.string.ai_error_no_courses)
+    aiImportRequire(allowEmpty || schedule != null || manualCourses.isNotEmpty(), R.string.ai_error_no_courses)
     schedule?.let(::validateImportedSchedule)
     validateImportedManualCourses(manualCourses)
     return AiScheduleImportPayload(schedule = schedule, manualCourses = manualCourses)
 }
 
-private fun extractAiJsonPayload(text: String): String {
+private fun validateAiWeekArrays(element: JsonElement, depth: Int = 0) {
+    aiImportRequire(depth <= 24, R.string.ai_error_not_schedule)
+    when (element) {
+        is JsonArray -> element.forEach { validateAiWeekArrays(it, depth + 1) }
+        is JsonObject -> element.forEach { (key, value) ->
+            if (key.lowercase() in AI_WEEK_FIELDS) {
+                aiImportRequire(value is JsonArray &&
+                    value.all { ((it as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0) in 1..60 },
+                    R.string.ai_error_invalid_week)
+            } else validateAiWeekArrays(value, depth + 1)
+        }
+        else -> Unit
+    }
+}
+
+private val AI_WEEK_FIELDS = setOf("weeks", "week", "weekrange", "周次", "教学周")
+
+internal fun extractAiJsonPayload(text: String): String {
     val fenced = Regex("```(?:json)?\\s*([\\s\\S]*?)```")
         .find(text)
         ?.groupValues
         ?.getOrNull(1)
     val candidate = fenced ?: text
+    if (candidate.trim().startsWith('[') && candidate.trim().endsWith(']')) return candidate.trim()
     val objectStart = candidate.indexOf('{')
     val objectEnd = candidate.lastIndexOf('}')
     if (objectStart >= 0 && objectEnd > objectStart) {
@@ -393,23 +616,41 @@ private fun parseCourse(
         ?.asTextOrNull()
         ?.takeIf(String::isNotBlank)
         ?: aiImportError(R.string.ai_error_missing_title, index + 1)
-    val time = course.getAny("time", "slot", "courseTime", "上课时间", "时间")?.asObjectOrNull()
+    val slot = course.getAny("time", "slot", "courseTime", "上课时间", "时间")
+    val time = slot.asObjectOrNull()
     val dayOfWeek = parseDayOfWeek(
         time?.getAny("dayOfWeek", "weekday", "day", "星期", "周几")
             ?: course.getAny("dayOfWeek", "weekday", "day", "星期", "周几"),
     ) ?: dailyDayOfWeek ?: aiImportError(R.string.ai_error_missing_weekday, title)
+    fun timeField(vararg names: String): JsonElement? =
+        time?.getAny(*names)?.takeUnless { it == JsonNull } ?: course.getAny(*names)?.takeUnless { it == JsonNull }
     val nodeRange = parseNodeRange(
-        time?.getAny("nodes", "sections", "periods", "period", "node", "节次", "上课节次")
-            ?: course.getAny("nodes", "sections", "periods", "period", "node", "节次", "上课节次"),
+        timeField("nodes", "sections", "periods", "period", "node", "节次", "上课节次", "節次", "上課節次")
+            ?: slot?.takeIf { it is JsonPrimitive && ('节' in it.content || '節' in it.content) },
     )
+    val startClock = timeField("reminderStartTime", "startTime", "start_time", "beginTime", "开始时间", "開始時間")
+    val endClock = timeField("reminderEndTime", "endTime", "end_time", "finishTime", "结束时间", "結束時間")
+    val rangeClock = parseAiClockRange(
+        time?.getAny("clock", "timeRange", "time", "时间", "上课时间")
+            ?: course.getAny("clock", "timeRange", "时间", "上课时间") ?: slot,
+    )
+    val clock = when {
+        startClock != null || endClock != null -> {
+            val start = parseAiClock(startClock)
+            val end = parseAiClock(endClock)
+            aiImportRequire(start != null && end != null && start < end, R.string.ai_error_invalid_clock, title)
+            start!! to end!!
+        }
+        rangeClock != null -> rangeClock
+        else -> null
+    }
+    val inferredFromClock = clock?.let { (start, end) -> inferNodeRangeFromClock(start, end) }
     val startNode = parseNode(
-        time?.getAny("startNode", "startSection", "startPeriod", "sectionStart", "periodStart", "start", "开始节次")
-            ?: course.getAny("startNode", "startSection", "startPeriod", "sectionStart", "periodStart", "start", "开始节次"),
-    ) ?: nodeRange?.first ?: aiImportError(R.string.ai_error_missing_start_node, title)
+        timeField("startNode", "start_node", "startSection", "startPeriod", "sectionStart", "periodStart", "start", "开始节次", "開始節次"),
+    ) ?: nodeRange?.first ?: inferredFromClock?.first ?: aiImportError(R.string.ai_error_missing_start_node, title)
     val endNode = parseNode(
-        time?.getAny("endNode", "endSection", "endPeriod", "sectionEnd", "periodEnd", "end", "结束节次")
-            ?: course.getAny("endNode", "endSection", "endPeriod", "sectionEnd", "periodEnd", "end", "结束节次"),
-    ) ?: nodeRange?.second ?: startNode
+        timeField("endNode", "end_node", "endSection", "endPeriod", "sectionEnd", "periodEnd", "end", "结束节次", "結束節次"),
+    ) ?: nodeRange?.second ?: inferredFromClock?.second ?: startNode
     val teacher = course.getAny("teacher", "teachers", "instructor", "教师", "老师")
         ?.asTextOrNull()
         .orEmpty()
@@ -429,25 +670,49 @@ private fun parseCourse(
         teacher = teacher,
         location = location,
         weeks = weeks,
+        weekTitles = course.weekFields("weekTitles", emptyMap(), 160),
+        weekTeachers = course.weekFields("weekTeachers", emptyMap(), 120),
+        weekLocations = course.weekFields("weekLocations", emptyMap(), 160),
         category = parseCourseCategory(course.getAny("category", "type", "类别", "类型")),
         time = CourseTimeSlot(dayOfWeek = dayOfWeek, startNode = startNode, endNode = endNode),
+        reminderStartTime = clock?.first?.toString(),
+        reminderEndTime = clock?.second?.toString(),
     )
 }
 
-private fun groupCourses(courses: List<CourseItem>): List<DailySchedule> {
-    return courses
-        .groupBy { it.time.dayOfWeek }
-        .toSortedMap()
-        .map { (day, dayCourses) ->
-            DailySchedule(
-                dayOfWeek = day,
-                courses = dayCourses.sortedWith(
-                    compareBy<CourseItem> { it.time.startNode }
-                        .thenBy { it.time.endNode }
-                        .thenBy { it.title },
-                ),
-            )
-        }
+private val AI_CLOCK_FORMAT = Regex("([01]?\\d|2[0-3])[:：]([0-5]\\d)")
+private val AI_CLOCK_RANGE_FORMAT = Regex("([01]?\\d|2[0-3])(?:[:：]([0-5]\\d))?\\s*[-–—~至到]\\s*([01]?\\d|2[0-3])[:：]([0-5]\\d)")
+
+private fun parseAiClock(element: JsonElement?): LocalTime? {
+    val text = (element as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.contentOrNull?.trim() ?: return null
+    val match = AI_CLOCK_FORMAT.matchEntire(text) ?: return null
+    return runCatching { LocalTime.of(match.groupValues[1].toInt(), match.groupValues[2].toInt()) }.getOrNull()
+}
+
+private fun parseAiClockRange(element: JsonElement?): Pair<LocalTime, LocalTime>? {
+    val text = (element as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.contentOrNull?.trim() ?: return null
+    val match = AI_CLOCK_RANGE_FORMAT.find(text) ?: return null
+    val startHour = match.groupValues[1].toIntOrNull() ?: return null
+    val startMin = match.groupValues[2].toIntOrNull() ?: 0
+    val endHour = match.groupValues[3].toIntOrNull() ?: return null
+    val endMin = match.groupValues[4].toIntOrNull() ?: return null
+    val start = runCatching { LocalTime.of(startHour, startMin) }.getOrNull() ?: return null
+    val end = runCatching { LocalTime.of(endHour, endMin) }.getOrNull() ?: return null
+    return if (start < end) start to end else null
+}
+
+/** Map clock-only courses (without numbered periods) to sensible grid positions while preserving exact clock times. */
+internal fun inferNodeRangeFromClock(start: LocalTime, end: LocalTime): Pair<Int, Int> {
+    val startNode = when {
+        start < LocalTime.of(9, 45) -> 1
+        start < LocalTime.of(12, 30) -> 3
+        start < LocalTime.of(15, 45) -> 5
+        start < LocalTime.of(18, 0) -> 7
+        else -> 9
+    }
+    val durationMinutes = java.time.Duration.between(start, end).toMinutes().coerceAtLeast(30)
+    val span = ((durationMinutes + 35) / 55).toInt().coerceIn(1, 4)
+    return startNode to (startNode + span - 1).coerceAtMost(12)
 }
 
 private fun ensureUniqueCourseIds(courses: List<CourseItem>): List<CourseItem> {
@@ -528,14 +793,38 @@ private fun parseDayOfWeekText(text: String): Int? {
     return Regex("\\d").find(normalized)?.value?.toIntOrNull()?.takeIf { it in 1..7 }
 }
 
-private fun parseNode(element: JsonElement?): Int? {
-    return when (element) {
-        is JsonArray -> element.firstOrNull()?.let(::parseNode)
-        else -> element.asTextOrNull()
-            ?.takeUnless { it.contains(":") }
-            ?.let { Regex("\\d{1,2}").find(it)?.value?.toIntOrNull() }
-            ?.takeIf { it in 1..32 }
+private val nodeNumber = Regex("""(?<!\d)\d{1,2}(?!\d)|[一二三四五六七八九十]+""")
+private const val nodeDigits = "零一二三四五六七八九"
+
+private fun parseNodeNumber(text: String): Int? {
+    val value = text.toIntOrNull() ?: when {
+        text.length == 1 && text != "十" -> nodeDigits.indexOf(text)
+        text.indexOf('十') in 0..1 -> {
+            val tens = text.substringBefore('十').ifEmpty { "一" }
+            val ones = text.substringAfter('十').ifEmpty { "零" }
+            if (tens.length != 1 || ones.length != 1 || ones !in nodeDigits) return null
+            nodeDigits.indexOf(tens) * 10 + nodeDigits.indexOf(ones)
+        }
+        else -> return null
     }
+    return value.takeIf { it in 1..32 }
+}
+
+private fun nodeNumbers(element: JsonElement?): Sequence<Int> {
+    val raw = element.asTextOrNull() ?: return emptySequence()
+    val text = when {
+        ':' in raw || '：' in raw -> {
+            if ('节' !in raw && '節' !in raw) return emptySequence()
+            raw.substringBefore('节').substringBefore('節').substringAfter('第')
+        }
+        else -> raw.substringAfter('第')
+    }
+    return nodeNumber.findAll(text).mapNotNull { parseNodeNumber(it.value) }
+}
+
+private fun parseNode(element: JsonElement?): Int? {
+    if (element is JsonPrimitive) element.intOrNull?.let { return it.takeIf { node -> node in 1..32 } }
+    return nodeNumbers(element).firstOrNull()
 }
 
 private fun parseNodeRange(element: JsonElement?): Pair<Int, Int>? {
@@ -545,18 +834,12 @@ private fun parseNodeRange(element: JsonElement?): Pair<Int, Int>? {
             if (nodes.isEmpty()) null else nodes.first() to nodes.last()
         }
         else -> {
-            val text = element.asTextOrNull()?.takeUnless { it.contains(":") } ?: return null
-            val range = WEEK_OR_NODE_RANGE_REGEX.find(text)
-            if (range != null) {
-                val start = range.groupValues[1].toIntOrNull()
-                val end = range.groupValues[2].toIntOrNull()
-                if (start != null && end != null && start in 1..32 && end in start..32) return start to end
-            }
-            val nodes = Regex("\\d{1,2}").findAll(text)
-                .mapNotNull { it.value.toIntOrNull() }
-                .filter { it in 1..32 }
-                .toList()
-            if (nodes.isEmpty()) null else nodes.first() to nodes.last()
+            val numbers = nodeNumbers(element).iterator()
+            if (!numbers.hasNext()) return null
+            val start = numbers.next()
+            var end = start
+            while (numbers.hasNext()) end = numbers.next()
+            start to end
         }
     }
 }
@@ -590,7 +873,7 @@ private fun parseWeekRangeObject(obj: JsonObject): List<Int>? {
     val end = obj.getAny("end", "to", "结束周")?.asTextOrNull()?.firstNumber() ?: start
     if (start == null || end == null) return null
     val text = obj.asTextOrNull().orEmpty()
-    return filterOddEven((start..end).toList(), text)
+    return filterOddEven((maxOf(start, 1)..minOf(end, 60)).toList(), text)
 }
 
 private fun parseWeeksText(rawText: String?): List<Int>? {
@@ -694,18 +977,57 @@ private val KNOWN_AI_ENDPOINT_SUFFIXES = listOf(
 private val AI_VERSION_SEGMENT = Regex("/v\\d+$", RegexOption.IGNORE_CASE)
 
 internal fun normalizeAiEndpoint(rawUrl: String): String {
-    val trimmedRaw = rawUrl.trim().trimEnd('/')
-    if (trimmedRaw.isEmpty()) return trimmedRaw
-    val trimmed = requireHttpsAiEndpoint(
-        if (trimmedRaw.contains("://")) trimmedRaw else "https://$trimmedRaw",
-    )
-    val schemeEnd = trimmed.indexOf("://") + 3
-    val pathStart = trimmed.indexOf('/', startIndex = schemeEnd)
-    val lowerPath = if (pathStart >= 0) trimmed.substring(pathStart).lowercase() else ""
-    if (KNOWN_AI_ENDPOINT_SUFFIXES.any { lowerPath.endsWith(it) }) return trimmed
-    if (lowerPath.isEmpty() || lowerPath == "/") return "$trimmed/v1/chat/completions"
-    if (AI_VERSION_SEGMENT.containsMatchIn(lowerPath)) return "$trimmed/chat/completions"
-    return "$trimmed/v1/chat/completions"
+    val trimmed = rawUrl.trim()
+    if (trimmed.isEmpty()) return trimmed
+    return requireHttpsAiEndpoint(if (trimmed.contains("://")) trimmed else "https://$trimmed").let { endpoint ->
+        val route = URI(endpoint)
+        val path = route.rawPath.orEmpty().trimEnd('/')
+        val preset = AiImportPreset.forEndpoint(route)
+        val suffix = when {
+            KNOWN_AI_ENDPOINT_SUFFIXES.any { path.endsWith(it, ignoreCase = true) } -> ""
+            path.isEmpty() && preset != null -> URI(preset.endpoint).rawPath
+            AI_VERSION_SEGMENT.containsMatchIn(path) -> "/chat/completions"
+            else -> "/v1/chat/completions"
+        }
+        "https://${route.rawAuthority}$path$suffix" + (route.rawQuery?.let { "?$it" } ?: "")
+    }
+}
+
+internal data class AiConnectionTestResult(
+    val model: String,
+    val elapsedMs: Long,
+    val replyPreview: String = "",
+)
+
+internal fun buildAiConnectionTestRequest(endpoint: String, model: String): JsonObject {
+    val path = URI(endpoint).path.orEmpty()
+    return if (path.endsWith("/responses", ignoreCase = true)) {
+        buildJsonObject {
+            put("model", model)
+            put("input", "Reply OK")
+            put("max_output_tokens", 16)
+        }
+    } else {
+        buildJsonObject {
+            put("model", model)
+            put("max_tokens", 16)
+            put("temperature", 0)
+            put("messages", JsonArray(listOf(
+                buildJsonObject {
+                    put("role", "user")
+                    put("content", "Reply OK")
+                },
+            )))
+        }
+    }
+}
+
+internal fun aiModelListEndpoint(rawUrl: String): String {
+    val endpoint = URI(normalizeAiEndpoint(rawUrl))
+    val path = endpoint.rawPath
+    val suffix = KNOWN_AI_ENDPOINT_SUFFIXES.firstOrNull { path.endsWith(it, ignoreCase = true) }.orEmpty()
+    return "https://${endpoint.rawAuthority}${path.dropLast(suffix.length)}/models" +
+        (endpoint.rawQuery?.let { "?$it" } ?: "")
 }
 
 // Choose a power-of-two decode sample before loading oversized images.
@@ -721,7 +1043,9 @@ internal fun aiImageSampleSize(width: Int, height: Int, maxSide: Int): Int {
 }
 
 internal fun requireHttpsAiEndpoint(url: String): String {
-    val scheme = runCatching { URI(url).scheme?.lowercase() }.getOrNull()
-    aiImportRequire(scheme == "https", R.string.ai_error_https_required)
+    val uri = runCatching { URI(url) }.getOrNull()
+    aiImportRequire(uri?.scheme.equals("https", ignoreCase = true) && uri?.host != null &&
+        uri.rawUserInfo == null && uri.rawFragment == null && (uri.port == -1 || uri.port in 1..65535),
+        R.string.ai_error_https_required)
     return url
 }

@@ -2,36 +2,46 @@ package com.x500x.cursimple.feature.plugin
 
 import com.x500x.cursimple.feature.plugin.ui.AppOutlinedTextField
 import com.x500x.cursimple.feature.plugin.ui.AppAssistChip
+import com.x500x.cursimple.feature.plugin.ui.AppCircleIconButton
+import com.x500x.cursimple.feature.plugin.ui.AppAlertDialog
+import com.x500x.cursimple.feature.plugin.ui.AppDialogDangerButton
+import com.x500x.cursimple.feature.plugin.ui.AppDialogSecondaryButton
+import com.x500x.cursimple.feature.plugin.ui.AppDialogTone
 import com.x500x.cursimple.feature.plugin.ui.AppFilterChip
+import com.x500x.cursimple.feature.plugin.ui.rememberAppHaptics
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import android.content.ClipData
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.VerticalAlignTop
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -57,6 +67,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.x500x.cursimple.core.plugin.logging.PluginLogBuffer
 import com.x500x.cursimple.core.plugin.logging.PluginLogEntry
 import com.x500x.cursimple.core.plugin.logging.PluginLogLevel
@@ -72,8 +84,8 @@ import android.widget.Toast
 fun PluginLogScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    buffer: PluginLogBuffer = PluginLogBuffer.instance,
 ) {
-    val buffer = remember { PluginLogBuffer.instance }
     val entries by buffer.snapshots.collectAsStateWithLifecycle()
     var levelFilter by rememberSaveable { mutableStateOf<PluginLogLevel?>(null) }
     var sourceFilter by rememberSaveable { mutableStateOf<PluginLogSource?>(null) }
@@ -86,25 +98,54 @@ fun PluginLogScreen(
     val clearedText = stringResource(R.string.plugin_log_cleared)
     val copiedOneText = stringResource(R.string.plugin_log_copied_one)
     val listState = rememberLazyListState()
+    var menuOpen by remember { mutableStateOf(false) }
+    var confirmClear by rememberSaveable { mutableStateOf(false) }
 
     val filtered = remember(entries, levelFilter, sourceFilter, query, pinnedTraceId) {
-        val q = query.trim().lowercase()
+        val search = query.trim()
+        if (levelFilter == null && sourceFilter == null && pinnedTraceId == null && search.isEmpty()) {
+            return@remember entries.asReversed()
+        }
         entries.asReversed().filter { entry ->
             (levelFilter == null || entry.level == levelFilter) &&
                 (sourceFilter == null || entry.source == sourceFilter) &&
                 (pinnedTraceId == null || entry.traceId == pinnedTraceId) &&
-                (q.isEmpty() || entry.matches(q))
+                (search.isEmpty() || entry.matches(search))
         }
     }
     val copiedCountText = pluralStringResource(R.plurals.plugin_log_copied_count, filtered.size, filtered.size)
 
+    val haptics = rememberAppHaptics()
+    if (confirmClear) {
+        AppAlertDialog(
+            onDismissRequest = { confirmClear = false },
+            tone = AppDialogTone.Danger,
+            title = { Text(stringResource(R.string.plugin_log_clear_title)) },
+            text = { Text(stringResource(R.string.plugin_log_clear_confirm)) },
+            confirmButton = {
+                AppDialogDangerButton(onClick = {
+                    confirmClear = false
+                    buffer.clear()
+                    pinnedTraceId = null
+                    Toast.makeText(context, clearedText, Toast.LENGTH_SHORT).show()
+                }) { Text(stringResource(R.string.plugin_log_action_clear)) }
+            },
+            dismissButton = {
+                AppDialogSecondaryButton(onClick = { confirmClear = false }) { Text(stringResource(R.string.plugin_action_cancel)) }
+            },
+        )
+    }
     Scaffold(
         modifier = modifier,
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.plugin_log_title)) },
+                title = { Text(clipLabel, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    AppCircleIconButton(
+                        onClick = { haptics.click(); onBack() },
+                        modifier = Modifier.padding(start = 8.dp, end = 8.dp),
+                    ) {
                         Icon(
                             Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = stringResource(R.string.plugin_action_back),
@@ -112,46 +153,43 @@ fun PluginLogScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = {
-                        val lines = filtered.joinToString("\n") { it.toJsonLine() }
-                        coroutineScope.launch {
-                            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(clipLabel, lines)))
-                            Toast.makeText(
-                                context,
-                                copiedCountText,
-                                Toast.LENGTH_SHORT,
-                            ).show()
+                    Box(Modifier.padding(end = 8.dp)) {
+                        AppCircleIconButton(onClick = { haptics.click(); menuOpen = true }) {
+                            Icon(Icons.Rounded.MoreHoriz, stringResource(R.string.plugin_log_actions))
                         }
-                    }) {
-                        Icon(
-                            Icons.Rounded.ContentCopy,
-                            contentDescription = stringResource(R.string.plugin_log_action_copy_all),
-                        )
-                    }
-                    IconButton(onClick = {
-                        buffer.clear()
-                        Toast.makeText(
-                            context,
-                            clearedText,
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                    }) {
-                        Icon(
-                            Icons.Rounded.Clear,
-                            contentDescription = stringResource(R.string.plugin_log_action_clear),
-                        )
-                    }
-                    IconButton(onClick = {
-                        coroutineScope.launch { listState.scrollToItem(0) }
-                    }) {
-                        Icon(
-                            Icons.Rounded.Refresh,
-                            contentDescription = stringResource(R.string.plugin_log_action_scroll_top),
-                        )
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.plugin_log_action_copy_all)) },
+                                leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
+                                enabled = filtered.isNotEmpty(),
+                                onClick = {
+                                    menuOpen = false
+                                    coroutineScope.launch {
+                                        val lines = withContext(Dispatchers.Default) { filtered.joinToString("\n") { it.toJsonLine() } }
+                                        clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(clipLabel, lines)))
+                                        Toast.makeText(context, copiedCountText, Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.plugin_log_action_scroll_top)) },
+                                leadingIcon = { Icon(Icons.Rounded.VerticalAlignTop, null) },
+                                onClick = {
+                                    menuOpen = false
+                                    coroutineScope.launch { listState.scrollToItem(0) }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.plugin_log_action_clear), color = MaterialTheme.colorScheme.error) },
+                                leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = MaterialTheme.colorScheme.error) },
+                                enabled = entries.isNotEmpty(),
+                                onClick = { menuOpen = false; confirmClear = true },
+                            )
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
+                    containerColor = MaterialTheme.colorScheme.background,
                 ),
             )
         },
@@ -173,9 +211,8 @@ fun PluginLogScreen(
                 totalCount = entries.size,
                 shownCount = filtered.size,
             )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             if (filtered.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                     Text(
                         text = if (entries.isEmpty()) {
                             stringResource(R.string.plugin_log_empty)
@@ -190,6 +227,8 @@ fun PluginLogScreen(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     items(filtered, key = { it.sequence }) { entry ->
                         LogEntryRow(
@@ -209,7 +248,6 @@ fun PluginLogScreen(
                                 }
                             },
                         )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     }
                 }
             }
@@ -234,7 +272,7 @@ private fun FilterBar(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         AppOutlinedTextField(
@@ -242,44 +280,29 @@ private fun FilterBar(
             onValueChange = onQueryChange,
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
-            placeholder = { Text(stringResource(R.string.plugin_log_search_placeholder)) },
+            leadingIcon = { Icon(Icons.Rounded.Search, null) },
+            placeholder = { Text(stringResource(R.string.plugin_log_search_placeholder), maxLines = 1, overflow = TextOverflow.Ellipsis) },
         )
-        // Chips wrap to a new line instead of squeezing a label letter by letter.
         FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            AppFilterChip(
-                selected = levelFilter == null,
-                onClick = { onLevelFilter(null) },
-                label = { ChipLabel(stringResource(R.string.plugin_log_filter_all_levels)) },
+            LogFilter(
+                label = stringResource(R.string.plugin_log_filter_all_levels),
+                selectedLabel = stringResource(R.string.plugin_log_level, levelFilter?.short.orEmpty()),
+                options = PluginLogLevel.entries,
+                selected = levelFilter,
+                display = { it.short },
+                onSelect = onLevelFilter,
             )
-            PluginLogLevel.values().forEach { lv ->
-                AppFilterChip(
-                    selected = levelFilter == lv,
-                    onClick = { onLevelFilter(lv) },
-                    label = { ChipLabel(lv.short) },
-                )
-            }
-        }
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            itemVerticalAlignment = Alignment.CenterVertically,
-        ) {
-            AppFilterChip(
-                selected = sourceFilter == null,
-                onClick = { onSourceFilter(null) },
-                label = { ChipLabel(stringResource(R.string.plugin_log_filter_all_sources)) },
+            LogFilter(
+                label = stringResource(R.string.plugin_log_filter_all_sources),
+                selectedLabel = stringResource(R.string.plugin_log_source, sourceFilter?.token.orEmpty()),
+                options = PluginLogSource.entries,
+                selected = sourceFilter,
+                display = { it.token },
+                onSelect = onSourceFilter,
             )
-            PluginLogSource.values().forEach { src ->
-                AppFilterChip(
-                    selected = sourceFilter == src,
-                    onClick = { onSourceFilter(src) },
-                    label = { ChipLabel(src.token) },
-                )
-            }
         }
         if (pinnedTraceId != null) {
             AppAssistChip(
@@ -299,9 +322,39 @@ private fun FilterBar(
         }
         Text(
             text = stringResource(R.string.plugin_log_count, shownCount, totalCount),
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+@Composable
+private fun <Option : Any> LogFilter(
+    label: String,
+    selectedLabel: String,
+    options: List<Option>,
+    selected: Option?,
+    display: (Option) -> String,
+    onSelect: (Option?) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        AppFilterChip(
+            selected = selected != null,
+            onClick = { expanded = true },
+            label = { Text(if (selected == null) label else selectedLabel) },
+            trailingIcon = { Icon(Icons.Rounded.ArrowDropDown, null, Modifier.size(20.dp)) },
+            modifier = Modifier.heightIn(min = 48.dp),
+        )
+        DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+            (listOf(null) + options).forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(if (option == null) label else display(option)) },
+                    trailingIcon = if (option == selected) ({ Icon(Icons.Rounded.Check, null) }) else null,
+                    onClick = { expanded = false; onSelect(option) },
+                )
+            }
+        }
     }
 }
 
@@ -312,26 +365,25 @@ private fun LogEntryRow(
     onCopy: () -> Unit,
 ) {
     var expanded by remember(entry.sequence) { mutableStateOf(false) }
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { expanded = !expanded }
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        onClick = { expanded = !expanded },
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        LogEntryBody(entry, expanded, onPinTrace, onCopy)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LogEntryBody(entry: PluginLogEntry, expanded: Boolean, onPinTrace: () -> Unit, onCopy: () -> Unit) {
+    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically) {
             LevelPill(entry.level)
-            Spacer(modifier = Modifier.width(6.dp))
             SourcePill(entry.source)
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = entry.event,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
             Text(
                 text = entry.formatTime(),
                 style = MaterialTheme.typography.labelSmall,
@@ -339,24 +391,32 @@ private fun LogEntryRow(
                 fontFamily = FontFamily.Monospace,
             )
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = entry.event,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = if (expanded) Int.MAX_VALUE else 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (entry.traceId != null || entry.pluginId != null) FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
             entry.traceId?.let { trace ->
                 AppAssistChip(
                     onClick = onPinTrace,
                     label = { Text(trace.takeLast(8), fontFamily = FontFamily.Monospace) },
-                    modifier = Modifier.height(24.dp),
+                    modifier = Modifier.heightIn(min = 48.dp),
                     colors = AssistChipDefaults.assistChipColors(
                         containerColor = MaterialTheme.colorScheme.surfaceVariant,
                     ),
                 )
-                Spacer(modifier = Modifier.width(6.dp))
             }
             entry.pluginId?.let {
                 Text(
                     text = it,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
+                    maxLines = if (expanded) Int.MAX_VALUE else 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -391,7 +451,7 @@ private fun LogEntryRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
             ) {
-                IconButton(onClick = onCopy) {
+                AppCircleIconButton(onClick = onCopy) {
                     Icon(
                         Icons.Rounded.ContentCopy,
                         contentDescription = stringResource(R.string.plugin_log_action_copy_json),
@@ -400,11 +460,6 @@ private fun LogEntryRow(
             }
         }
     }
-}
-
-@Composable
-private fun ChipLabel(text: String) {
-    Text(text = text, maxLines = 1, softWrap = false)
 }
 
 @Composable
@@ -417,13 +472,13 @@ private fun LevelPill(level: PluginLogLevel) {
     }
     Box(
         modifier = Modifier
-            .background(color, RoundedCornerShape(4.dp))
-            .padding(horizontal = 6.dp, vertical = 2.dp),
+            .background(color.copy(alpha = 0.12f), RoundedCornerShape(8.dp))
+            .padding(horizontal = 8.dp, vertical = 4.dp),
     ) {
         Text(
             text = level.short,
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.surface,
+            color = color,
             fontWeight = FontWeight.Bold,
         )
     }
@@ -435,9 +490,9 @@ private fun SourcePill(source: PluginLogSource) {
         modifier = Modifier
             .background(
                 MaterialTheme.colorScheme.surfaceVariant,
-                RoundedCornerShape(4.dp),
+                RoundedCornerShape(8.dp),
             )
-            .padding(horizontal = 6.dp, vertical = 2.dp),
+            .padding(horizontal = 8.dp, vertical = 4.dp),
     ) {
         Text(
             text = source.token,
@@ -448,13 +503,10 @@ private fun SourcePill(source: PluginLogSource) {
     }
 }
 
-private fun PluginLogEntry.matches(query: String): Boolean {
-    if (event.lowercase().contains(query)) return true
-    if (pluginId?.lowercase()?.contains(query) == true) return true
-    if (traceId?.lowercase()?.contains(query) == true) return true
-    if (sessionId?.lowercase()?.contains(query) == true) return true
-    return fields.any { (k, v) -> k.lowercase().contains(query) || v.lowercase().contains(query) }
-}
+private fun PluginLogEntry.matches(query: String): Boolean =
+    event.contains(query, ignoreCase = true) || pluginId?.contains(query, ignoreCase = true) == true ||
+        traceId?.contains(query, ignoreCase = true) == true || sessionId?.contains(query, ignoreCase = true) == true ||
+        fields.any { (key, value) -> key.contains(query, ignoreCase = true) || value.contains(query, ignoreCase = true) }
 
 private val timeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss.SSS").withZone(ZoneId.systemDefault())
 

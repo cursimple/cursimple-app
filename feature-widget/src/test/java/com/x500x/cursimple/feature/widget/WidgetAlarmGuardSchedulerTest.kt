@@ -6,11 +6,12 @@ import org.junit.Test
 
 class WidgetAlarmGuardSchedulerTest {
     @Test
-    fun `guard plan creates three five-minute guard slots`() {
+    fun `guard is a fallback after the periodic worker interval`() {
         val now = 12_345L
         val plan = WidgetAlarmGuardScheduler.schedulePlan(nowElapsedRealtime = now)
 
         assertEquals(WidgetAlarmGuardScheduler.GUARD_COUNT, plan.size)
+        assertTrue(plan.first().triggerElapsedRealtime > now + 30 * 60_000L)
         assertEquals(
             listOf(
                 now + WidgetAlarmGuardScheduler.GUARD_INTERVAL_MILLIS,

@@ -7,7 +7,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.json.Json
+import com.x500x.cursimple.core.data.storeJson
 import java.io.File
 
 @Serializable
@@ -56,7 +56,7 @@ data class NotificationDelivery(
 /** Persist each confirmed target immediately so partial retries skip successful deliveries. */
 class NotificationOutbox internal constructor(private val file: File) {
     private val mutex = Mutex()
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val json = storeJson
     private val serializer = ListSerializer(NotificationDelivery.serializer())
 
     suspend fun list(receiverId: String? = null): List<NotificationDelivery> = mutex.withLock {

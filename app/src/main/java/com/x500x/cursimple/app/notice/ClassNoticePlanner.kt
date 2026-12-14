@@ -3,15 +3,20 @@ package com.x500x.cursimple.app.notice
 import com.x500x.cursimple.core.kernel.model.ClassSlotTime
 import com.x500x.cursimple.core.kernel.model.CourseItem
 import com.x500x.cursimple.core.kernel.model.HolidayCalendarSettings
+import com.x500x.cursimple.core.kernel.model.ScheduledCourseOccurrence
 import com.x500x.cursimple.core.kernel.model.TemporaryScheduleOverride
 import com.x500x.cursimple.core.kernel.model.TermTimingProfile
+import com.x500x.cursimple.core.kernel.model.endLocalTimeOrNull
 import com.x500x.cursimple.core.kernel.model.locationForWeek
-import com.x500x.cursimple.core.kernel.model.titleForWeek
-import com.x500x.cursimple.core.kernel.model.slotsCovering
 import com.x500x.cursimple.core.kernel.model.scheduledCourseOccurrencesOn
-import com.x500x.cursimple.core.kernel.model.visibleScheduleCourses
+import com.x500x.cursimple.core.kernel.model.slotsCovering
+import com.x500x.cursimple.core.kernel.model.startLocalTimeOrNull
+import com.x500x.cursimple.core.kernel.model.titleForWeek
+import com.x500x.cursimple.core.kernel.time.BeijingTime
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
 
 data class UpcomingClass(
     val course: CourseItem,
@@ -20,6 +25,13 @@ data class UpcomingClass(
     val weekNumber: Int?,
     val slots: List<IndexedValue<ClassSlotTime>> = emptyList(),
 )
+
+internal data class ClassNoticePlan(val due: UpcomingClass?, val next: UpcomingClass?)
+
+internal fun classNoticeMinutesUntil(startAtMillis: Long, nowMillis: Long): Int {
+    if (startAtMillis <= nowMillis) return 0
+    return ((startAtMillis - nowMillis - 1) / 60_000L + 1).toInt()
+}
 
 /** Bound next-course search to a short horizon even for empty or holiday-only schedules. */
 object ClassNoticePlanner {
@@ -35,32 +47,43 @@ object ClassNoticePlanner {
         holidayCalendar: HolidayCalendarSettings,
         advanceMinutes: Int = 0,
         lookaheadDays: Int = LOOKAHEAD_DAYS,
-    ): UpcomingClass? {
-        if (timingProfile == null || timingProfile.slotTimes.isEmpty()) return null
-        val visible = allCourses.visibleScheduleCourses()
-        if (visible.isEmpty()) return null
+        zone: ZoneId = BeijingTime.zone,
+    ): UpcomingClass? = plan(
+        now.atZone(zone), allCourses, timingProfile, termStartDate,
+        overrides, holidayCalendar, advanceMinutes, lookaheadDays,
+    ).next
 
+    internal fun plan(
+        now: ZonedDateTime,
+        allCourses: List<CourseItem>,
+        timingProfile: TermTimingProfile?,
+        termStartDate: LocalDate?,
+        overrides: List<TemporaryScheduleOverride>,
+        holidayCalendar: HolidayCalendarSettings,
+        advanceMinutes: Int,
+        lookaheadDays: Int = LOOKAHEAD_DAYS,
+    ): ClassNoticePlan {
+        val hasSlots = !timingProfile?.slotTimes.isNullOrEmpty()
+        if (allCourses.none { course ->
+                !course.hidden && !course.reminderOnly &&
+                    (hasSlots || (course.reminderStartTime != null && course.reminderEndTime != null))
+            }) {
+            return ClassNoticePlan(null, null)
+        }
+        val threshold = now.plusMinutes(advanceMinutes.toLong())
+        var due: UpcomingClass? = null
         for (offset in 0..lookaheadDays) {
             val date = now.toLocalDate().plusDays(offset.toLong())
-            scheduledCourseOccurrencesOn(date, visible, timingProfile, termStartDate, overrides, holidayCalendar)
-                .mapNotNull { occurrence ->
-                    val course = occurrence.course
-                    val start = occurrence.start ?: return@mapNotNull null
-                    val end = occurrence.end ?: return@mapNotNull null
-                    UpcomingClass(
-                        course = course,
-                        startAt = LocalDateTime.of(date, start),
-                        endAt = LocalDateTime.of(date, end),
-                        weekNumber = occurrence.sourceWeek,
-                        slots = timingProfile.slotsCovering(course.time.startNode, course.time.endNode),
-                    )
-                }
-                // Skip elapsed reminder points so scheduling advances beyond the notice just delivered.
-                .filter { it.startAt.minusMinutes(advanceMinutes.toLong()).isAfter(now) }
-                .minByOrNull { it.startAt }
-                ?.let { return it }
+            val occurrences = scheduledCourseOccurrencesOn(date, allCourses, timingProfile, termStartDate, overrides, holidayCalendar)
+            for (occurrence in occurrences) {
+                val start = date.atTime(occurrence.start ?: continue).atZone(now.zone)
+                if (!start.isAfter(now)) continue
+                val upcoming = occurrence.upcoming(timingProfile) ?: continue
+                if (start.isAfter(threshold)) return ClassNoticePlan(due, upcoming)
+                if (due?.startAt != upcoming.startAt) due = upcoming
+            }
         }
-        return null
+        return ClassNoticePlan(due, null)
     }
 
     fun classesOnDate(
@@ -71,22 +94,17 @@ object ClassNoticePlanner {
         overrides: List<TemporaryScheduleOverride>,
         holidayCalendar: HolidayCalendarSettings,
     ): List<UpcomingClass> {
-        if (timingProfile == null || timingProfile.slotTimes.isEmpty()) return emptyList()
-        val visible = allCourses.visibleScheduleCourses()
-        return scheduledCourseOccurrencesOn(date, visible, timingProfile, termStartDate, overrides, holidayCalendar)
-            .mapNotNull { occurrence ->
-                val course = occurrence.course
-                val start = occurrence.start ?: return@mapNotNull null
-                val end = occurrence.end ?: return@mapNotNull null
-                UpcomingClass(
-                    course = course,
-                    startAt = LocalDateTime.of(date, start),
-                    endAt = LocalDateTime.of(date, end),
-                    weekNumber = occurrence.sourceWeek,
-                    slots = timingProfile.slotsCovering(course.time.startNode, course.time.endNode),
-                )
-            }
-            .sortedBy { it.startAt }
+        return scheduledCourseOccurrencesOn(date, allCourses, timingProfile, termStartDate, overrides, holidayCalendar)
+            .mapNotNull { it.upcoming(timingProfile) }
+    }
+
+    private fun ScheduledCourseOccurrence.upcoming(profile: TermTimingProfile?): UpcomingClass? {
+        val startTime = start ?: return null
+        val endTime = end ?: return null
+        val slots = profile?.slotsCovering(course.time.startNode, course.time.endNode).orEmpty()
+        val single = slots.singleOrNull()?.value
+        val matches = single == null || (single.startLocalTimeOrNull() == startTime && single.endLocalTimeOrNull() == endTime)
+        return UpcomingClass(course, date.atTime(startTime), date.atTime(endTime), sourceWeek, if (matches) slots else emptyList())
     }
 
     fun nextExam(
@@ -98,17 +116,10 @@ object ClassNoticePlanner {
         holidayCalendar: HolidayCalendarSettings,
         advanceMinutes: Int = 45,
         lookaheadDays: Int = LOOKAHEAD_DAYS,
+        zone: ZoneId = BeijingTime.zone,
     ): UpcomingClass? {
         val exams = allCourses.filter { it.category == com.x500x.cursimple.core.kernel.model.CourseCategory.Exam }
-        if (exams.isEmpty()) return null
-        for (offset in 0..lookaheadDays) {
-            val date = now.toLocalDate().plusDays(offset.toLong())
-            val classes = classesOnDate(date, exams, timingProfile, termStartDate, overrides, holidayCalendar)
-            val upcoming = classes.filter { it.startAt.minusMinutes(advanceMinutes.toLong()).isAfter(now) }
-                .minByOrNull { it.startAt }
-            if (upcoming != null) return upcoming
-        }
-        return null
+        return nextClass(now, exams, timingProfile, termStartDate, overrides, holidayCalendar, advanceMinutes, lookaheadDays, zone)
     }
 
     fun nextTransit(

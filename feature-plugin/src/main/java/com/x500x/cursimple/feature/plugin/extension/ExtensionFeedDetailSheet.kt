@@ -230,7 +230,7 @@ internal fun FeedItemDetailSheet(
                                     sourceName.ifBlank { null },
                                     item.course.ifBlank { null },
                                     item.category.ifBlank { null }?.takeIf { it != palette.labelOf(item) },
-                                ).joinToString(" · "),
+                                ).joinToString("  "),
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                             item.author.ifBlank { null }?.let {

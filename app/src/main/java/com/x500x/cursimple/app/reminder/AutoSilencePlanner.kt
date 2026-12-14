@@ -11,12 +11,13 @@ import com.x500x.cursimple.core.kernel.model.TemporaryScheduleOverride
 import com.x500x.cursimple.core.kernel.model.TermTimingProfile
 import com.x500x.cursimple.core.kernel.model.isActiveInTermWeekNumber
 import com.x500x.cursimple.core.kernel.model.coursesMovedTo
+import com.x500x.cursimple.core.kernel.model.endLocalTimeOrNull
 import com.x500x.cursimple.core.kernel.model.isCourseMovedAwayFrom
 import com.x500x.cursimple.core.kernel.model.isCourseTemporarilyCancelled
 import com.x500x.cursimple.core.kernel.model.isTermWeekNumberStarted
 import com.x500x.cursimple.core.kernel.model.resolveScheduleDay
 import com.x500x.cursimple.core.kernel.model.resolveTermWeekNumber
-import com.x500x.cursimple.core.kernel.model.temporaryScheduleCourseSourceDate
+import com.x500x.cursimple.core.kernel.model.startLocalTimeOrNull
 import com.x500x.cursimple.core.kernel.model.typedClock
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -78,16 +79,12 @@ fun resolveClassBlocks(
     }
     val intervals = courses
         .asSequence()
-        .filterNot { isCourseMovedAwayFrom(date, it, overrides) }
         // Per-course source-day resolution handles mixed schedules after partial swaps.
-        .mapNotNull { course ->
-            temporaryScheduleCourseSourceDate(date, course, day.sourceDate, overrides)
-                ?.let { course to it }
+        .filter { course ->
+            val source = day.sourceDateFor(course) ?: return@filter false
+            course.isActiveInTermWeekNumber(if (source == day.sourceDate) termWeek else resolveTermWeekNumber(termStart, source))
         }
-        .filter { (course, courseSource) ->
-            course.isActiveInTermWeekNumber(resolveTermWeekNumber(termStart, courseSource))
-        }
-        .map { (course, _) -> course }
+        .filterNot { isCourseMovedAwayFrom(date, it, overrides) }
         .plus(movedIn)
         .filterNot { isCourseTemporarilyCancelled(date, it, overrides) }
         .mapNotNull { course -> course.classInterval(timingProfile)?.toBlockOn(date) }
@@ -103,7 +100,8 @@ fun mergeClassBlocks(
     val sorted = blocks.sortedWith(compareBy({ it.start }, { it.end }))
     val merged = mutableListOf<ClassBlock>()
     var current = sorted.first()
-    for (next in sorted.drop(1)) {
+    for (index in 1 until sorted.size) {
+        val next = sorted[index]
         if (!next.start.isAfter(current.end.plusMinutes(mergeGapMinutes))) {
             if (next.end.isAfter(current.end)) {
                 current = current.copy(end = next.end)
@@ -210,10 +208,12 @@ private fun ClassInterval.toBlockOn(date: LocalDate): ClassBlock =
 /** Typed course times first, then timing-profile slots, then any lone reminder times. */
 private fun CourseItem.classInterval(timingProfile: TermTimingProfile): ClassInterval? {
     typedClock()?.let { (start, end) -> return ClassInterval(start = start, end = end) }
-    val start = timingProfile.slotContaining(time.startNode)?.let { parseLocalTime(it.startTime) }
+    val first = timingProfile.slotContaining(time.startNode)
+    val last = if (time.endNode == time.startNode) first else timingProfile.slotContaining(time.endNode)
+    val start = first?.startLocalTimeOrNull() ?: first?.startTime?.let(::parseLocalTime)
         ?: reminderStartTime?.let(::parseLocalTime)
         ?: return null
-    val end = timingProfile.slotContaining(time.endNode)?.let { parseLocalTime(it.endTime) }
+    val end = last?.endLocalTimeOrNull() ?: last?.endTime?.let(::parseLocalTime)
         ?: reminderEndTime?.let(::parseLocalTime)
         ?: return null
     if (!end.isAfter(start)) return null

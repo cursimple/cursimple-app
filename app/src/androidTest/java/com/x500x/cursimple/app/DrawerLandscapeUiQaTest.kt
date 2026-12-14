@@ -1,6 +1,8 @@
 package com.x500x.cursimple.app
 
 import android.app.UiAutomation
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -67,6 +69,12 @@ class DrawerLandscapeUiQaTest {
         val density = context.resources.displayMetrics.density
         assertTrue("drawer rows must stay within 360dp: $bounds", bounds.right <= 360 * density + 1f)
         assertTrue("last drawer row must scroll into view: $bounds", bounds.bottom <= context.resources.displayMetrics.heightPixels)
+        settings.performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText(activity.getString(R.string.settings_language)).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithContentDescription(activity.getString(R.string.main_switch_week)).assertIsDisplayed()
     }
 
     private fun save(name: String) {

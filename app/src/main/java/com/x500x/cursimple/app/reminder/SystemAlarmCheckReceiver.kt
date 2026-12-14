@@ -5,7 +5,6 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import com.x500x.cursimple.app.ClassScheduleApplication
 import com.x500x.cursimple.app.notice.MemoReminderScheduler
 import com.x500x.cursimple.core.kernel.model.TermTimingProfile
@@ -16,6 +15,7 @@ import com.x500x.cursimple.core.reminder.model.ReminderSyncReason
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDateTime
@@ -75,7 +75,8 @@ class SystemAlarmEnvironmentReceiver : BroadcastReceiver() {
                     if (intent.action == AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED) {
                         ReminderWatchdogAlarm.cancel(app)
                     }
-                    ReminderGuardJobService.applyPreference(app)
+                    val guardEnabled = app.appContainer.userPreferencesRepository.preferencesFlow.first().alarmKeepAliveEnabled
+                    ReminderGuardJobService.applyPreference(app, guardEnabled)
                     ReminderGuardForegroundService.startIfEnabled(app)
                 }
                 Intent.ACTION_TIME_CHANGED,
@@ -134,7 +135,7 @@ object SystemAlarmCheckScheduler {
         if (!target.isAfter(now)) {
             target = target.plusDays(1)
         }
-        scheduleExact(
+        scheduleCheck(
             context = context,
             action = SystemAlarmCheckReceiver.ACTION_DAILY_NEXT_DAY_CHECK,
             requestCode = REQUEST_DAILY_NEXT_DAY_CHECK,
@@ -163,7 +164,7 @@ object SystemAlarmCheckScheduler {
             }
             .firstOrNull { it.atZone(zone).toInstant().toEpochMilli() > nowMillis + MIN_FUTURE_DELAY_MILLIS }
             ?: return
-        scheduleExact(
+        scheduleCheck(
             context = context,
             action = SystemAlarmCheckReceiver.ACTION_AFTER_CLASS_CHECK,
             requestCode = REQUEST_AFTER_CLASS_CHECK,
@@ -172,7 +173,7 @@ object SystemAlarmCheckScheduler {
         )
     }
 
-    private fun scheduleExact(
+    private fun scheduleCheck(
         context: Context,
         action: String,
         requestCode: Int,
@@ -181,13 +182,6 @@ object SystemAlarmCheckScheduler {
     ) {
         val appContext = context.applicationContext
         val alarmManager = appContext.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        if (!alarmManager.canScheduleExactAlarmCompat()) {
-            ReminderLogger.warn(
-                "$eventName.permission_missing",
-                mapOf("sdk" to Build.VERSION.SDK_INT, "triggerAtMillis" to triggerAtMillis),
-            )
-            return
-        }
         val pendingIntent = PendingIntent.getBroadcast(
             appContext,
             requestCode,
@@ -197,21 +191,16 @@ object SystemAlarmCheckScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
+            if (action == SystemAlarmCheckReceiver.ACTION_AFTER_CLASS_CHECK) {
+                alarmManager.set(AlarmManager.RTC, triggerAtMillis, pendingIntent)
             } else {
-                alarmManager.setExact(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
             }
             ReminderLogger.info(eventName, mapOf("triggerAtMillis" to triggerAtMillis))
         }.onFailure { error ->
             ReminderLogger.warn(eventName + ".failure", mapOf("triggerAtMillis" to triggerAtMillis), error)
         }
     }
-
-    private fun AlarmManager.canScheduleExactAlarmCompat(): Boolean =
-        Build.VERSION.SDK_INT < Build.VERSION_CODES.S || runCatching {
-            canScheduleExactAlarms()
-        }.getOrDefault(false)
 
     private val DAILY_CHECK_TIME: LocalTime = LocalTime.of(22, 0)
     private const val REQUEST_DAILY_NEXT_DAY_CHECK = 74_220

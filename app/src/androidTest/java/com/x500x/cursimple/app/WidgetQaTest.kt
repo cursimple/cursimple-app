@@ -50,6 +50,7 @@ import com.x500x.cursimple.core.kernel.model.ScheduleEvent
 import com.x500x.cursimple.core.kernel.model.TermTimingProfile
 import com.x500x.cursimple.feature.widget.CalendarWidgetReceiver
 import com.x500x.cursimple.feature.widget.MemoTodoWidgetReceiver
+import com.x500x.cursimple.feature.widget.ScheduleGlanceWidgetReceiver
 import com.x500x.cursimple.core.kernel.model.MemoNote
 import com.x500x.cursimple.feature.widget.ComponentWidgetAvailability
 import com.x500x.cursimple.feature.widget.WidgetCatalog
@@ -132,6 +133,65 @@ class WidgetQaTest {
         Thread.sleep(2500)
         captureActivity(activity, "widget-calendar-open-day.png")
         activity.finishAndWait()
+    }
+
+    @Test fun todayWidgetHeaderPicksDateAndBodyUsesPreferredScheduleView() {
+        val repository = (context.applicationContext as ClassScheduleApplication)
+            .appContainer.widgetPreferencesRepository
+        val original = runBlocking { repository.themePreferencesFlow.first() }
+        val today = LocalDate.of(2026, 9, 15)
+        val (id, view) = bind(ScheduleGlanceWidgetReceiver::class.java, 330, 148)
+        try {
+            refresh {
+                repository.setWidgetOpenAppOnDoubleClickEnabled(true)
+                repository.setOpenTodayWidgetInDayView(false)
+                ScheduleGlanceWidgetReceiver.updateWidgets(context, intArrayOf(id))
+            }
+            capture(view, 330, 148, "widget-today-two-rows.png")
+            instrumentation.runOnMainSync {
+                val header = view.findViewById<ViewGroup>(WidgetR.id.widget_date_header)
+                assertTrue(header.isClickable)
+                assertTrue(header.findViewById<View>(WidgetR.id.widget_title).width > 0)
+                val subtitle = header.findViewById<View>(WidgetR.id.widget_subtitle)
+                assertEquals(View.VISIBLE, subtitle.visibility)
+                assertTrue(subtitle.height > 0)
+            }
+            val pickerMonitor = instrumentation.addMonitor(WidgetDatePickerActivity::class.java.name, null, false)
+            click(view, WidgetR.id.widget_date_header, waitMs = 0)
+            val picker = instrumentation.waitForMonitorWithTimeout(pickerMonitor, 10_000)
+            assertNotNull("Widget header did not open the date picker", picker)
+            assertEquals(today.toString(), picker!!.intent.getStringExtra(WidgetDeepLinks.EXTRA_SHOWN_DATE))
+            picker.finishAndWait()
+
+            refresh {
+                repository.setWidgetDayOffset(id, 1, today.toString())
+                ScheduleGlanceWidgetReceiver.updateWidgets(context, intArrayOf(id))
+            }
+            val weekMonitor = instrumentation.addMonitor(MainActivity::class.java.name, null, false)
+            click(view, WidgetR.id.widget_root, waitMs = 0)
+            val week = instrumentation.waitForMonitorWithTimeout(weekMonitor, 10_000)
+            assertNotNull("Widget body did not open the timetable", week)
+            assertEquals(today.plusDays(1).toString(), week!!.intent.getStringExtra(WidgetDeepLinks.EXTRA_OPEN_SCHEDULE_DATE))
+            compose.onNodeWithTag("schedule-current-week").assertIsDisplayed()
+            week.finishAndWait()
+
+            runBlocking { repository.setOpenTodayWidgetInDayView(true) }
+            val dayMonitor = instrumentation.addMonitor(MainActivity::class.java.name, null, false)
+            click(view, WidgetR.id.widget_root, waitMs = 0)
+            val day = instrumentation.waitForMonitorWithTimeout(dayMonitor, 10_000)
+            assertNotNull("Widget body did not open the selected day view", day)
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithTag("schedule-current-week").fetchSemanticsNodes().isEmpty() &&
+                    compose.onAllNodesWithText("近代史纲要").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("近代史纲要").assertIsDisplayed()
+            day!!.finishAndWait()
+        } finally {
+            runBlocking {
+                repository.setOpenTodayWidgetInDayView(original.openTodayWidgetInDayView)
+                repository.setWidgetOpenAppOnDoubleClickEnabled(original.openAppOnDoubleClickEnabled)
+            }
+        }
     }
 
     @Test fun transparentBackgroundKeepsContentOpaqueAndRestoresOpacity() = runBlocking {

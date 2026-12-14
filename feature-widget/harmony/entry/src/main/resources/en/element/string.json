@@ -1,0 +1,31 @@
+{
+  "string": [
+    { "name": "next", "value": "Next class" },
+    { "name": "next_desc", "value": "See your current or next class and room." },
+    { "name": "today", "value": "Today" },
+    { "name": "today_desc", "value": "See the classes left today." },
+    { "name": "live", "value": "In class" },
+    { "name": "connect", "value": "Tap to import a timetable" },
+    { "name": "free", "value": "No more classes today" },
+    { "name": "finished", "value": "All imported classes have ended" },
+    { "name": "refresh", "value": "Refresh" },
+    { "name": "manage", "value": "CurSimple widgets" },
+    { "name": "instructions", "value": "Export HarmonyOS widget data from widget help in CurSimple and select the saved JSON file here. Import it again after schedule changes. Times use this device’s time zone." },
+    { "name": "choose", "value": "Choose timetable file" },
+    { "name": "total", "value": "Showing up to 3 of %d classes" },
+    { "name": "add_next", "value": "Add Next class to home screen" },
+    { "name": "add_today", "value": "Add Today to home screen" },
+    { "name": "add_manually", "value": "Open the home screen widget picker, search for CurSimple and select a widget." },
+    { "name": "replace", "value": "Confirm to use this timetable for all CurSimple widgets on this device." },
+    { "name": "apply", "value": "Confirm import" },
+    { "name": "cancel", "value": "Cancel" },
+    { "name": "clear", "value": "Clear widget data" },
+    { "name": "clear_detail", "value": "Clear the local widget copy? Your original timetable and export file will remain." },
+    { "name": "invalid", "value": "Could not read this file. Select a CurSimple widget export up to 1 MB." },
+    { "name": "updated", "value": "Sent updates to %d widgets." },
+    { "name": "ready", "value": "Timetable saved on this device. You can add widgets now." },
+    { "name": "cleared", "value": "Widget data cleared." },
+    { "name": "save_failed", "value": "Could not change local data. Check available storage and try again." },
+    { "name": "failed", "value": "Could not update all widgets. Try again." }
+  ]
+}

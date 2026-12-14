@@ -67,6 +67,10 @@ class WidgetPreferencesViewModel(
         }
     }
 
+    fun setOpenTodayWidgetInDayView(enabled: Boolean) {
+        viewModelScope.launch { repository.setOpenTodayWidgetInDayView(enabled) }
+    }
+
     fun setWidgetShowEvents(enabled: Boolean) {
         viewModelScope.launch {
             repository.setWidgetShowEvents(enabled)

@@ -9,10 +9,11 @@ import com.x500x.cursimple.core.kernel.model.TemporaryScheduleOverrideType
 import com.x500x.cursimple.core.kernel.model.DEFAULT_TERM_WEEK_COUNT
 import com.x500x.cursimple.core.kernel.model.HolidayCalendarSettings
 import com.x500x.cursimple.core.kernel.model.coursesScheduledOn
+import com.x500x.cursimple.core.kernel.model.endLocalTimeOrNull
 import com.x500x.cursimple.core.kernel.model.moveToNodeRange
+import com.x500x.cursimple.core.kernel.model.startLocalTimeOrNull
 import java.time.DayOfWeek
 import java.time.LocalDate
-import java.time.LocalTime
 import java.time.temporal.TemporalAdjusters
 import com.x500x.cursimple.core.plugin.ui.PluginTimetableRowSetting
 import com.x500x.cursimple.core.plugin.ui.PluginUiSchema
@@ -21,8 +22,10 @@ import kotlinx.serialization.json.Json
 internal fun decodePluginTimetableRows(raw: String): Map<String, Map<String, Boolean>> =
     runCatching { Json.decodeFromString<Map<String, Map<String, Boolean>>>(raw) }.getOrDefault(emptyMap())
 
+private val rowIdPattern = Regex("[A-Za-z0-9_.-]{1,64}")
+
 fun validPluginTimetableRows(rows: List<PluginTimetableRowSetting>): List<PluginTimetableRowSetting> = rows.filter {
-    it.id.matches(Regex("[A-Za-z0-9_.-]{1,64}")) && it.startNode > 0 && it.endNode >= it.startNode && it.slotLabel.isNotBlank()
+    it.id.matches(rowIdPattern) && it.startNode > 0 && it.endNode >= it.startNode && it.slotLabel.isNotBlank()
 }.distinctBy { it.id }
 
 /** Require a recorded importer or a per-timetable legacy confirmation, plus the complete format. */
@@ -55,35 +58,48 @@ private fun pluginTimetableFormatMatches(schema: PluginUiSchema, profile: TermTi
     if (required.zipWithNext().any { (a, b) -> a.endNode >= b.startNode }) return false
     if (!actual.zip(required).all { (slot, expected) -> matchesTimetableSlot(slot, expected) }) return false
     return schema.timetableRows.all { row ->
-        required.any { slot -> matchesTimetableSlot(slot, ClassSlotTime(row.startNode, row.endNode, row.startTime, row.endTime, row.slotLabel)) }
+        val expected = ClassSlotTime(row.startNode, row.endNode, row.startTime, row.endTime, row.slotLabel)
+        required.any { slot -> matchesTimetableSlot(slot, expected) }
     }
 }
 
 private fun matchesTimetableSlot(actual: ClassSlotTime, expected: ClassSlotTime): Boolean {
-    val start = runCatching { LocalTime.parse(expected.startTime) }.getOrNull() ?: return false
-    val end = runCatching { LocalTime.parse(expected.endTime) }.getOrNull() ?: return false
+    val start = expected.startLocalTimeOrNull() ?: return false
+    val end = expected.endLocalTimeOrNull() ?: return false
     return end > start && actual.startNode == expected.startNode && actual.endNode == expected.endNode &&
         actual.label.trim() == expected.label.trim() &&
-        runCatching { LocalTime.parse(actual.startTime) }.getOrNull() == start &&
-        runCatching { LocalTime.parse(actual.endTime) }.getOrNull() == end
+        actual.startLocalTimeOrNull() == start && actual.endLocalTimeOrNull() == end
 }
 
 /** Courses and individual moves force visibility even after imports change a previously empty row. */
 fun pluginRowHasCourses(row: PluginTimetableRowSetting, courses: List<CourseItem>, overrides: List<TemporaryScheduleOverride>,
     termStartDate: LocalDate? = null, maxWeekCount: Int = DEFAULT_TERM_WEEK_COUNT): Boolean {
-    val visible = courses.filterNot { it.hidden || it.reminderOnly }
+    val movedIds = overrides.mapNotNullTo(hashSetOf()) { rule ->
+        val range = rule.moveToNodeRange() ?: return@mapNotNullTo null
+        rule.moveCourseId?.takeIf { range.first <= row.endNode && range.last >= row.startNode }
+    }
+    var weeks = maxWeekCount.coerceAtLeast(1)
+    val candidates = courses.filter { course ->
+        if (course.hidden || course.reminderOnly) return@filter false
+        if (termStartDate != null && overrides.isNotEmpty()) weeks = maxOf(weeks, course.weeks.maxOrNull() ?: 1)
+        course.id in movedIds || (course.time.startNode <= row.endNode && course.time.endNode >= row.startNode)
+    }
+    if (candidates.isEmpty()) return false
     if (termStartDate != null) {
-        val weeks = maxOf(maxWeekCount, visible.flatMap { it.weeks }.maxOrNull() ?: 1).coerceAtLeast(1)
-        val bounded = visible.map { if (it.weeks.isEmpty()) it.copy(weeks = (1..weeks).toList()) else it }
+        if (overrides.isEmpty()) return candidates.any { course ->
+            course.time.dayOfWeek in 1..7 && (course.weeks.isEmpty() || course.weeks.any { it > 0 })
+        }
+        val fullTerm by lazy(LazyThreadSafetyMode.NONE) { (1..weeks).toList() }
+        val bounded = candidates.map { if (it.weeks.isEmpty()) it.copy(weeks = fullTerm) else it }
         val first = termStartDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
         return (0 until weeks * 7).any { day ->
             coursesScheduledOn(first.plusDays(day.toLong()), bounded, overrides, HolidayCalendarSettings.NONE, termStartDate)
                 .any { it.time.startNode <= row.endNode && it.time.endNode >= row.startNode }
         }
     }
-    if (visible.any { it.time.startNode <= row.endNode && it.time.endNode >= row.startNode }) return true
+    if (candidates.any { it.time.startNode <= row.endNode && it.time.endNode >= row.startNode }) return true
     return overrides.any { rule -> rule.type == TemporaryScheduleOverrideType.MoveCourse &&
-        visible.any { it.id == rule.moveCourseId } && runCatching { LocalDate.parse(rule.targetDate) }.isSuccess &&
+        candidates.any { it.id == rule.moveCourseId } && runCatching { LocalDate.parse(rule.targetDate) }.isSuccess &&
         rule.moveToNodeRange()?.let { it.first <= row.endNode && it.last >= row.startNode } == true }
 }
 

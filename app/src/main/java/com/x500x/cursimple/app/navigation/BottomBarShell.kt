@@ -1,12 +1,15 @@
 package com.x500x.cursimple.app.navigation
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -50,12 +53,20 @@ import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -65,6 +76,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -75,7 +87,10 @@ import com.x500x.cursimple.core.data.navigation.BottomBarSize
 import com.x500x.cursimple.core.data.navigation.NavDestination
 import com.x500x.cursimple.feature.plugin.ui.AppCircleIconButton
 import com.x500x.cursimple.feature.plugin.ui.AppOutlinedButton
+import com.x500x.cursimple.feature.plugin.ui.AppMotion
 import com.x500x.cursimple.feature.plugin.ui.appItemMotion
+import com.x500x.cursimple.feature.plugin.ui.pressFeedback
+import com.x500x.cursimple.feature.plugin.ui.rememberAppHaptics
 
 sealed interface BarTab {
     data class Destination(val destination: NavDestination) : BarTab
@@ -108,39 +123,88 @@ fun AppBottomBar(
     size: BottomBarSize = BottomBarSize.Medium,
 ) {
     val metrics = size.metrics()
+    val selectedIndex = when (selected) {
+        is BarTab.Destination -> items.indexOf(selected.destination).takeIf { it >= 0 } ?: items.size
+        BarTab.Me -> items.size
+    }
+    val motionEnabled = AppMotion.isMotionEnabled(LocalContext.current)
+    val position by animateFloatAsState(
+        targetValue = selectedIndex.toFloat(),
+        animationSpec = if (motionEnabled) {
+            spring(dampingRatio = 0.78f, stiffness = 420f)
+        } else snap(),
+        label = "bottom_bar_indicator_position",
+    )
+    val indicatorColor = MaterialTheme.colorScheme.primaryContainer
     // Stock NavigationBar has a fixed 80dp height, so the bar is drawn here to honour the size setting.
     Surface(
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 3.dp,
         modifier = modifier.testTag("bottom-bar"),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .windowInsetsPadding(NavigationBarDefaults.windowInsets)
-                .height(metrics.height)
-                .selectableGroup(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            items.forEach { destination ->
-                val tab = BarTab.Destination(destination)
-                BarItem(
-                    selected = selected == tab,
-                    label = stringResource(destination.labelRes),
-                    metrics = metrics,
-                    onClick = { onSelect(tab) },
-                    modifier = Modifier.weight(1f).testTag("bar-tab-${destination.id}"),
-                ) { Icon(destination.icon, contentDescription = null, modifier = Modifier.size(metrics.icon)) }
-            }
-            BarItem(
-                selected = selected == BarTab.Me,
-                label = stringResource(R.string.nav_me),
-                metrics = metrics,
-                onClick = { onSelect(BarTab.Me) },
-                modifier = Modifier.weight(1f).testTag("bar-tab-me"),
+        BoxWithConstraints(Modifier.fillMaxWidth().windowInsetsPadding(NavigationBarDefaults.windowInsets)) {
+            val density = LocalDensity.current
+            val compactLabels = (maxWidth / (items.size + 1)).value < 78f * density.fontScale
+            val labelSize = if (compactLabels) minOf(metrics.label.value, 10f).sp else metrics.label
+            val labelHeight = with(density) { (labelSize * 1.4f).toDp() }
+            val labelLines = if (density.fontScale > 1.15f && !compactLabels) 2 else 1
+            val labelSpace = labelHeight * labelLines
+            val barHeight = maxOf(metrics.height, metrics.indicatorHeight + labelSpace + 10.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(barHeight)
+                    .drawBehind {
+                        val cellWidth = this.size.width / (items.size + 1)
+                        if (cellWidth <= 8.dp.toPx()) return@drawBehind
+                        val index = if (layoutDirection == LayoutDirection.Rtl) items.size - position else position
+                        val width = minOf(metrics.indicatorWidth.toPx(), cellWidth - 8.dp.toPx())
+                        val height = metrics.indicatorHeight.toPx()
+                        val top = (this.size.height - height - labelSpace.toPx() - 2.dp.toPx()) / 2f
+                        drawRoundRect(
+                            color = indicatorColor,
+                            topLeft = Offset((index + 0.5f) * cellWidth - width / 2, top),
+                            size = Size(width, height),
+                            cornerRadius = CornerRadius(height / 2),
+                        )
+                    }
+                    .selectableGroup(),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                BadgedBox(badge = { if (meBadge) Badge(modifier = Modifier.testTag("me-update-dot")) }) {
-                    Icon(Icons.Rounded.AccountCircle, contentDescription = null, modifier = Modifier.size(metrics.icon))
+                items.forEach { destination ->
+                    val tab = BarTab.Destination(destination)
+                    BarItem(
+                        selected = selected == tab,
+                        label = stringResource(destination.labelRes),
+                        shortLabel = if (compactLabels) when (destination) {
+                            NavDestination.Schedule -> stringResource(R.string.nav_tab_schedule_short)
+                            NavDestination.Courses -> stringResource(R.string.nav_tab_courses_short)
+                            NavDestination.Reminders -> stringResource(R.string.nav_tab_reminders_short)
+                            NavDestination.Components -> stringResource(R.string.nav_tab_components_short)
+                            else -> null
+                        } else null,
+                        metrics = metrics,
+                        labelSize = labelSize,
+                        labelLines = labelLines,
+                        labelSpace = labelSpace,
+                        onClick = { onSelect(tab) },
+                        modifier = Modifier.weight(1f).testTag("bar-tab-${destination.id}"),
+                    ) { Icon(destination.icon, contentDescription = null, modifier = Modifier.size(metrics.icon)) }
+                }
+                BarItem(
+                    selected = selected == BarTab.Me,
+                    label = stringResource(R.string.nav_me),
+                    shortLabel = null,
+                    metrics = metrics,
+                    labelSize = labelSize,
+                    labelLines = labelLines,
+                    labelSpace = labelSpace,
+                    onClick = { onSelect(BarTab.Me) },
+                    modifier = Modifier.weight(1f).testTag("bar-tab-me"),
+                ) {
+                    BadgedBox(badge = { if (meBadge) Badge(modifier = Modifier.testTag("me-update-dot")) }) {
+                        Icon(Icons.Rounded.AccountCircle, contentDescription = null, modifier = Modifier.size(metrics.icon))
+                    }
                 }
             }
         }
@@ -151,37 +215,40 @@ fun AppBottomBar(
 private fun BarItem(
     selected: Boolean,
     label: String,
+    shortLabel: String?,
     metrics: BarMetrics,
+    labelSize: TextUnit,
+    labelLines: Int,
+    labelSpace: Dp,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     icon: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val indicator by animateColorAsState(
-        if (selected) colors.primaryContainer else Color.Transparent,
-        animationSpec = tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-        label = "bar-indicator",
-    )
+    val haptics = rememberAppHaptics()
+    val motionEnabled = AppMotion.isMotionEnabled(LocalContext.current)
+    val colorSpec = if (motionEnabled) {
+        androidx.compose.animation.core.tween<Color>(AppMotion.SWITCH_MILLIS, easing = AppMotion.EmphasizedDecelerate)
+    } else snap()
     val content by animateColorAsState(
-        if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
-        animationSpec = tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-        label = "bar-icon",
+        targetValue = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
+        animationSpec = colorSpec,
+        label = "bottom_bar_icon_color",
     )
-    val indicatorWidth by androidx.compose.animation.core.animateDpAsState(
-        targetValue = if (selected) metrics.indicatorWidth else (metrics.indicatorWidth * 0.72f),
-        animationSpec = androidx.compose.animation.core.spring(
-            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
-            stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
-        ),
-        label = "bar-indicator-width",
+    val labelColor by animateColorAsState(
+        targetValue = if (selected) colors.primary else colors.onSurfaceVariant,
+        animationSpec = colorSpec,
+        label = "bottom_bar_label_color",
     )
-    val iconScale by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (selected) 1.06f else 1.0f,
-        animationSpec = androidx.compose.animation.core.spring(
-            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
-            stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
-        ),
-        label = "bar-icon-scale",
+    val iconScale by animateFloatAsState(
+        targetValue = if (selected) 1.08f else 1f,
+        animationSpec = if (motionEnabled) spring(dampingRatio = 0.78f, stiffness = 420f) else snap(),
+        label = "bottom_bar_icon_scale",
+    )
+    val iconLift by animateFloatAsState(
+        targetValue = if (selected) -1f else 0f,
+        animationSpec = if (motionEnabled) spring(dampingRatio = 0.78f, stiffness = 420f) else snap(),
+        label = "bottom_bar_icon_lift",
     )
     // The rounded cell is both the press surface and the click target.
     Column(
@@ -191,29 +258,39 @@ private fun BarItem(
             .fillMaxHeight()
             .padding(horizontal = 4.dp, vertical = 4.dp)
             .clip(RoundedCornerShape(16.dp))
-            .selectable(selected = selected, role = Role.Tab, onClick = onClick),
+            .selectable(selected = selected, role = Role.Tab) {
+                haptics.click()
+                onClick()
+            }
+            .semantics { if (shortLabel != null && label != shortLabel) contentDescription = label },
     ) {
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .size(indicatorWidth, metrics.indicatorHeight)
-                .clip(RoundedCornerShape(50))
-                .background(indicator),
+                .fillMaxWidth()
+                .height(metrics.indicatorHeight),
         ) {
-            CompositionLocalProvider(LocalContentColor provides content) {
-                Box(modifier = Modifier.graphicsLayer { scaleX = iconScale; scaleY = iconScale }) {
-                    icon()
-                }
+            Box(
+                modifier = Modifier.graphicsLayer {
+                    scaleX = iconScale
+                    scaleY = iconScale
+                    translationY = iconLift.dp.toPx()
+                },
+            ) {
+                CompositionLocalProvider(LocalContentColor provides content, content = icon)
             }
         }
         Text(
-            text = label,
-            fontSize = metrics.label,
-            lineHeight = metrics.label * 1.25f,
+            text = shortLabel ?: label,
+            style = MaterialTheme.typography.labelMedium,
+            fontSize = labelSize,
+            lineHeight = labelSize * 1.4f,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) colors.primary else colors.onSurfaceVariant,
-            maxLines = 1,
+            color = labelColor,
+            textAlign = TextAlign.Center,
+            maxLines = labelLines,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.heightIn(min = labelSpace),
         )
     }
 }
@@ -242,6 +319,7 @@ fun MeScreen(
     onOpenUpdate: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val haptics = rememberAppHaptics()
     LazyColumn(
         modifier = modifier.fillMaxSize().testTag("me-screen"),
         contentPadding = PaddingValues(16.dp),
@@ -264,7 +342,10 @@ fun MeScreen(
                     ) {
                         Box {
                             AppCircleIconButton(
-                                onClick = { onShortcut(shortcut.id) },
+                                onClick = {
+                                    haptics.click()
+                                    onShortcut(shortcut.id)
+                                },
                                 modifier = Modifier.semantics { contentDescription = label },
                             ) {
                                 Icon(shortcut.icon, contentDescription = null, modifier = Modifier.size(22.dp))
@@ -287,14 +368,20 @@ fun MeScreen(
         }
         items(overflow, key = { it.id }) { destination ->
             Box(appItemMotion()) {
+                val press = remember { MutableInteractionSource() }
                 Surface(
-                    onClick = { onOpen(destination) },
+                    onClick = {
+                        haptics.click()
+                        onOpen(destination)
+                    },
+                    interactionSource = press,
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 56.dp)
+                        .pressFeedback(press)
                         .testTag("me-item-${destination.id}"),
                 ) {
                     Row(
@@ -350,6 +437,7 @@ private fun MeSummaryCard(
     updateBadge: Boolean,
     onOpenUpdate: () -> Unit,
 ) {
+    val haptics = rememberAppHaptics()
     Surface(
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.primaryContainer,
@@ -364,7 +452,7 @@ private fun MeSummaryCard(
                 modifier = Modifier
                     .size(56.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(Color.White),
+                    .background(MaterialTheme.colorScheme.surface),
                 contentAlignment = Alignment.Center,
             ) {
                 Image(
@@ -390,11 +478,16 @@ private fun MeSummaryCard(
                         maxLines = 1,
                         modifier = Modifier.padding(end = 8.dp),
                     )
+                    val versionPress = remember { MutableInteractionSource() }
                     Surface(
-                        onClick = onOpenUpdate,
+                        onClick = {
+                            haptics.click()
+                            onOpenUpdate()
+                        },
+                        interactionSource = versionPress,
                         shape = RoundedCornerShape(50),
                         color = if (updateBadge) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                        modifier = Modifier.heightIn(min = 36.dp),
+                        modifier = Modifier.heightIn(min = 48.dp).pressFeedback(versionPress),
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,

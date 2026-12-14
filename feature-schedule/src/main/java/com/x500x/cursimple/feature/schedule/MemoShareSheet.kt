@@ -33,6 +33,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import com.x500x.cursimple.feature.plugin.ui.AppAtomicText
+import com.x500x.cursimple.feature.plugin.ui.pressFeedback
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -148,6 +149,8 @@ internal fun MemoShareSheet(
     AppModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
         modifier = Modifier.testTag("memo-share-sheet"),
     ) {
         Column(
@@ -242,14 +245,25 @@ private fun MemoShareOptionRow(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
+    val haptics = com.x500x.cursimple.feature.plugin.ui.rememberAppHaptics()
+    val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Surface(
-        onClick = onClick,
+        onClick = {
+            haptics.click()
+            onClick()
+        },
+        interactionSource = press,
         enabled = enabled && !running,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, if (running) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(
+            1.dp,
+            if (running) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+        ),
         modifier = Modifier
             .fillMaxWidth()
+            .let { mod -> with(mod) { pressFeedback(press) } }
             .alpha(if (enabled) 1f else 0.5f)
             .semantics { role = Role.Button }
             .testTag("memo-share-${option.format.name.lowercase()}"),

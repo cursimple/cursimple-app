@@ -6,8 +6,31 @@ import com.x500x.cursimple.core.kernel.model.DEFAULT_TERM_WEEK_COUNT
 import com.x500x.cursimple.feature.plugin.ui.AppOutlinedButton
 import android.content.Context
 import android.widget.Toast
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import com.x500x.cursimple.feature.plugin.ui.AppMotion
+import com.x500x.cursimple.feature.plugin.ui.AppMotion.sharedAxisX
+import com.x500x.cursimple.feature.plugin.ui.pressFeedback
+import com.x500x.cursimple.feature.plugin.ui.rememberAppHaptics
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -95,6 +118,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -146,14 +170,18 @@ fun CourseDetailDialog(
     /** Use the current-week label only when the viewed week is actually current. */
     currentWeekNumber: Int? = null,
     isManual: (CourseItem) -> Boolean,
-    /** Plugin display name for courses from a plugin timetable; shown in place of the generic label. */
+    /** Plugin or school display name for imported courses. */
     sourceName: String? = null,
+    /** Distinguishes dedicated plugin import from general portal or external import. */
+    importOrigin: ScheduleImportOrigin? = null,
     examReminderEnabled: Boolean = false,
     mutedExamCourseIds: Set<String> = emptySet(),
     targetDate: LocalDate? = null,
     dayIsHoliday: Boolean = false,
+    isMovedIn: (CourseItem) -> Boolean = { false },
     isTemporarilyCancelled: (CourseItem) -> Boolean = { false },
     noteTextOf: (CourseItem) -> String = { "" },
+    sessionNoteTextOf: ((CourseItem) -> String)? = null,
     noteMaxLength: Int = COURSE_NOTE_MAX_LENGTH,
     isPluginOverride: (CourseItem) -> Boolean = { false },
     existingCourses: List<CourseItem> = emptyList(),
@@ -166,6 +194,7 @@ fun CourseDetailDialog(
     countHolidays: Boolean = true,
     courseEndWarningMode: com.x500x.cursimple.core.kernel.model.CourseEndWarningMode = com.x500x.cursimple.core.kernel.model.CourseEndWarningMode.Off,
     onSaveNote: (CourseItem, String) -> Unit = { _, _ -> },
+    onSaveSessionNote: ((CourseItem, LocalDate, String) -> Unit)? = null,
     onSaveCourse: (CourseItem) -> Unit = {},
     sourceWeekOf: (CourseItem) -> Int? = { visibleWeekNumber },
     onRestorePluginCourse: (CourseItem) -> Unit = {},
@@ -189,18 +218,27 @@ fun CourseDetailDialog(
     attendance: com.x500x.cursimple.core.data.attendance.AttendanceData = com.x500x.cursimple.core.data.attendance.AttendanceData(),
     onMarkAttendance: (String, String, com.x500x.cursimple.core.data.attendance.AttendanceStatus?) -> Unit = { _, _, _ -> },
     onSetAbsenceAllowance: (String, Int?) -> Unit = { _, _ -> },
+    showPersonalSections: Boolean = true,
 ) {
     if (courses.isEmpty()) return
     // Reset selection when course IDs change so an old index cannot select another cell's course.
     val courseIdsKey = remember(courses) { courses.joinToString("|") { it.id } }
     var selectedIndex by rememberSaveable(courseIdsKey) { mutableIntStateOf(0) }
+    var slideForward by remember(courseIdsKey) { mutableStateOf(true) }
     val course = courses[selectedIndex.coerceIn(0, courses.size - 1)]
+    val context = LocalContext.current
+    val motionEnabled = AppMotion.isMotionEnabled(context)
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val density = LocalDensity.current
+    val haptics = rememberAppHaptics()
     val progress = remember(course, targetDate, existingCourses, termStartDate, sessionWeekCount,
         temporaryScheduleOverrides, holidayCalendar, countHolidays) {
         targetDate?.let { date -> courseSessionProgress(course, date, existingCourses.ifEmpty { listOf(course) },
             termStartDate, sessionWeekCount, temporaryScheduleOverrides, holidayCalendar, countHolidays) }
     }
+    val progressEmphasis = courseSessionEmphasis(progress)
     val sourceWeekNumber = sourceWeekOf(course)
+    val movedIn = isMovedIn(course)
     var editing by remember(course.id) { mutableStateOf(false) }
     // The inline editor's buttons live in a pinned bar, so saving never needs a scroll to the end.
     var editActions by remember(course.id) { mutableStateOf<CourseEditActions?>(null) }
@@ -215,16 +253,19 @@ fun CourseDetailDialog(
     val palette = remember(course.title, course.category, accents, customColor, course.colorEndArgb) {
         courseColor(course.title, accents.coursePalette, customColor, course.colorEndArgb)
     }
-    val headerContainer = if (course.category == CourseCategory.Exam) {
+    val targetHeaderContainer = if (course.category == CourseCategory.Exam) {
         MaterialTheme.colorScheme.errorContainer
     } else {
         palette.container
     }
-    val headerContent = if (course.category == CourseCategory.Exam) {
+    val targetHeaderContent = if (course.category == CourseCategory.Exam) {
         MaterialTheme.colorScheme.onErrorContainer
     } else {
         palette.onContainer
     }
+    val headerColorSpec = if (motionEnabled) tween<Color>(240, easing = AppMotion.EmphasizedDecelerate) else snap()
+    val headerContainer by animateColorAsState(targetHeaderContainer, headerColorSpec, label = "detail_header_container")
+    val headerContent by animateColorAsState(targetHeaderContent, headerColorSpec, label = "detail_header_content")
     val isThisWeek = sourceWeekNumber?.let { course.isActiveInWeek(it) }
     val manual = isManual(course)
     val pluginOverride = manual && isPluginOverride(course)
@@ -233,23 +274,26 @@ fun CourseDetailDialog(
     } else {
         "?"
     }
-    val context = LocalContext.current
     // Prefer the timetable's timing-slot name, otherwise use period numbers.
     val slotName = remember(course.time, timingProfile, context) {
         context.courseSlotLabelText(timingProfile, course.time.startNode, course.time.endNode)
     }
-    val nodeRange = slotName ?: if (course.time.startNode == course.time.endNode) {
-        stringResource(R.string.schedule_node_single, course.time.startNode)
-    } else {
-        stringResource(R.string.schedule_node_range, course.time.startNode, course.time.endNode)
-    }
+    val nodeRange = slotName ?: schedulePeriodText(course.time.startNode, course.time.endNode)
     val classTime = remember(course, timingProfile) { resolveClassTime(course, timingProfile) }
     val classTimeText = remember(classTime, context) { context.classTimeText(classTime) }
-    // Avoid repeating period-only time text in both subtitle and body.
-    val headerTimeText = (classTime as? ClassTimeInfo.Range)?.let { classTimeText }
-    val weeksText = remember(course.weeks, context) {
+    val detailTimeText = remember(course, weekday, nodeRange, classTime, classTimeText) {
+        when {
+            course.typedClock() != null -> "$weekday $classTimeText"
+            classTime is ClassTimeInfo.Range -> "$weekday $nodeRange $classTimeText"
+            else -> "$weekday $nodeRange"
+        }
+    }
+    val regularWeeksText = remember(course.weeks, context) {
         context.weeksDetailText(describeWeeksDetail(course.weeks))
     }
+    val weeksText = if (movedIn && sourceWeekNumber != null) {
+        stringResource(R.string.schedule_course_detail_moved_weeks, sourceWeekNumber, regularWeeksText)
+    } else regularWeeksText
     val today = LocalAppZone.current.today()
     val examCountdown = remember(course, targetDate, today) {
         if (course.category == CourseCategory.Exam && targetDate != null) {
@@ -282,6 +326,16 @@ fun CourseDetailDialog(
         )
     }
 
+    val entrance = remember(motionEnabled) { Animatable(if (motionEnabled) 0f else 1f) }
+    LaunchedEffect(motionEnabled) {
+        if (motionEnabled) {
+            entrance.snapTo(0f)
+            entrance.animateTo(1f, tween(250, easing = AppMotion.EmphasizedDecelerate))
+        } else {
+            entrance.snapTo(1f)
+        }
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -292,6 +346,15 @@ fun CourseDetailDialog(
             Surface(
                 // Wrap short content instead of always filling a fixed height.
                 modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().heightIn(max = minOf(maxHeight, 640.dp))
+                    .graphicsLayer {
+                        val p = entrance.value
+                        alpha = p
+                        val scale = 0.94f + 0.06f * p
+                        scaleX = scale
+                        scaleY = scale
+                        translationY = with(density) { 18.dp.toPx() } * (1f - p)
+                    }
+                    .animateContentSize(AppMotion.contentSizeSpec(motionEnabled))
                     .pointerInput(Unit) { detectTapGestures {} }
                     // Same-slot courses can be flipped with a horizontal swipe as well as the arrows.
                     .pointerInput(courses.size, editing) {
@@ -310,7 +373,10 @@ fun CourseDetailDialog(
                             },
                             onDragEnd = {
                                 if (!editing && kotlin.math.abs(travelled) >= threshold) {
-                                    selectedIndex = if (travelled < 0) {
+                                    val forward = travelled < 0
+                                    slideForward = forward
+                                    haptics.tick()
+                                    selectedIndex = if (forward) {
                                         (selectedIndex + 1) % courses.size
                                     } else {
                                         (selectedIndex - 1 + courses.size) % courses.size
@@ -323,47 +389,83 @@ fun CourseDetailDialog(
                     .testTag("course-detail-card"),
                 shape = RoundedCornerShape(28.dp),
                 color = MaterialTheme.colorScheme.background,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                shadowElevation = 20.dp,
                 tonalElevation = 0.dp,
             ) {
                 Column(Modifier.fillMaxWidth()) {
-                    val chipSurface = MaterialTheme.colorScheme.surface.copy(alpha = 0.62f)
+                    val chipSurface = MaterialTheme.colorScheme.surface.copy(alpha = 0.68f)
                     Column(Modifier.fillMaxWidth().background(headerContainer)) {
                         Column(
-                            modifier = Modifier.padding(start = 16.dp, end = 10.dp, top = 8.dp, bottom = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (courses.size > 1) {
                                     AppCircleIconButton(
-                                        onClick = { selectedIndex = (selectedIndex - 1 + courses.size) % courses.size; editing = false },
+                                        onClick = {
+                                            haptics.tick()
+                                            slideForward = false
+                                            selectedIndex = (selectedIndex - 1 + courses.size) % courses.size
+                                            editing = false
+                                        },
                                         size = 40.dp, containerColor = headerContent, borderColor = Color.Transparent, contentColor = headerContainer,
                                     ) {
                                         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, stringResource(R.string.schedule_same_slot_prev), modifier = Modifier.size(24.dp))
                                     }
                                     AppCircleIconButton(
-                                        onClick = { selectedIndex = (selectedIndex + 1) % courses.size; editing = false },
+                                        onClick = {
+                                            haptics.tick()
+                                            slideForward = true
+                                            selectedIndex = (selectedIndex + 1) % courses.size
+                                            editing = false
+                                        },
                                         size = 40.dp, containerColor = headerContent, borderColor = Color.Transparent, contentColor = headerContainer,
                                     ) {
                                         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, stringResource(R.string.schedule_same_slot_next), modifier = Modifier.size(24.dp))
                                     }
                                     // Count and position on two lines so neither is shrunk or cut on a narrow screen.
-                                    Column(Modifier.weight(1f)) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         AppAtomicText(
                                             text = stringResource(R.string.schedule_course_detail_same_slot, courses.size).trimEnd('：', ':', ' '),
                                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                             color = headerContent,
                                         )
-                                        AppAtomicText(
-                                            text = stringResource(R.string.schedule_same_slot_position, selectedIndex.coerceIn(0, courses.size - 1) + 1, courses.size),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = headerContent,
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            AppAtomicText(
+                                                text = stringResource(R.string.schedule_same_slot_position, selectedIndex.coerceIn(0, courses.size - 1) + 1, courses.size),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = headerContent,
+                                            )
+                                            if (courses.size <= 6) {
+                                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                    val activeDotIndex = selectedIndex.coerceIn(0, courses.size - 1)
+                                                    repeat(courses.size) { dotIdx ->
+                                                        val activeDot = dotIdx == activeDotIndex
+                                                        val dotWidth by animateDpAsState(
+                                                            targetValue = if (activeDot) 14.dp else 5.dp,
+                                                            animationSpec = if (motionEnabled) tween(220, easing = AppMotion.EmphasizedDecelerate) else snap(),
+                                                            label = "same_slot_dot_width",
+                                                        )
+                                                        Box(
+                                                            Modifier
+                                                                .size(width = dotWidth, height = 5.dp)
+                                                                .clip(CircleShape)
+                                                                .background(headerContent.copy(alpha = if (activeDot) 0.92f else 0.35f)),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 } else {
                                     CourseTitle(course.titleForWeek(sourceWeekNumber), headerContent, Modifier.weight(1f).padding(vertical = 4.dp))
                                 }
                                 AppCircleIconButton(
-                                    onClick = onDismiss,
+                                    onClick = { haptics.click(); onDismiss() },
                                     size = 40.dp, containerColor = chipSurface, borderColor = Color.Transparent, contentColor = headerContent,
                                 ) {
                                     Icon(
@@ -380,35 +482,21 @@ fun CourseDetailDialog(
                                 course.titleForWeek(sourceWeekNumber).trim() != course.title.trim()
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
                                 StatusChip(
                                     activeInVisibleWeek = isThisWeek,
                                     visibleWeekNumber = visibleWeekNumber,
                                     viewingCurrentWeek = visibleWeekNumber != null &&
                                         visibleWeekNumber == currentWeekNumber,
-                                    manual = manual,
                                     headerContent = headerContent,
                                     // Whole-day holiday state takes priority over per-course cancellation.
                                     notOccurringLabel = when {
-                                        dayIsHoliday -> stringResource(R.string.schedule_status_on_holiday)
+                                        dayIsHoliday && !movedIn -> stringResource(R.string.schedule_status_on_holiday)
                                         targetDate != null && isTemporarilyCancelled(course) ->
                                             stringResource(R.string.schedule_status_cancelled)
                                         else -> null
                                     },
-                                )
-                                HeaderPill(
-                                    text = stringResource(
-                                        R.string.schedule_course_detail_header,
-                                        if (course.category == CourseCategory.Exam) {
-                                            stringResource(R.string.schedule_course_detail_exam_prefix)
-                                        } else {
-                                            ""
-                                        },
-                                        weekday,
-                                        nodeRange,
-                                    ) + headerTimeText.orEmpty().let { if (it.isBlank()) "" else " · $it" },
-                                    content = headerContent,
                                 )
                                 if (progress != null && progress.current != null) {
                                     SessionProgressPill(
@@ -416,8 +504,21 @@ fun CourseDetailDialog(
                                         current = progress.current,
                                         total = progress.total,
                                         content = headerContent,
+                                        emphasis = progressEmphasis,
                                         modifier = Modifier.testTag("course-session-progress"),
                                     )
+                                    if (progressEmphasis != SessionProgressEmphasis.Normal) {
+                                        val isFinal = progressEmphasis == SessionProgressEmphasis.FinalSession
+                                        HeaderPill(
+                                            text = stringResource(
+                                                if (isFinal) R.string.schedule_course_session_final
+                                                else R.string.schedule_course_session_second_to_last,
+                                            ),
+                                            content = if (isFinal) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onTertiary,
+                                            containerOverride = if (isFinal) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary,
+                                            modifier = Modifier.testTag("course-session-countdown"),
+                                        )
+                                    }
                                 } else {
                                     HeaderPill(
                                         text = if (progress == null) {
@@ -447,7 +548,7 @@ fun CourseDetailDialog(
                                 }
                                 if (titleOverridden) {
                                     HeaderPill(
-                                        text = stringResource(R.string.schedule_course_override_badge) + " · " +
+                                        text = stringResource(R.string.schedule_course_override_badge) + "，" +
                                             stringResource(R.string.schedule_course_override_default, course.title),
                                         content = headerContent,
                                     )
@@ -548,94 +649,142 @@ fun CourseDetailDialog(
                                 }
                             }
                         }
-                        if (!readOnly && editing) {
-                            CourseEditSection(
-                                course = course,
-                                existingCourses = remember(existingCourses, course.id) {
-                                    existingCourses.filterNot { it.id == course.id }
-                                },
-                                maxNodeCount = maxNodeCount,
-                                maxWeekCount = maxWeekCount,
-                                slotTimes = timingProfile?.slotTimes.orEmpty(),
-                                convertsToManual = !manual,
-                                sourceWeekNumber = sourceWeekNumber,
-                                viewingCurrentWeek = visibleWeekNumber != null && visibleWeekNumber == currentWeekNumber,
-                                legacyColorArgb = legacyColor,
-                                onCancel = { editing = false },
-                                actionsHost = { editActions = it },
-                                onSave = {
-                                    onSaveCourse(it)
-                                    // The editor now owns the colors; drop the older per-title pick so it cannot resurface.
-                                    if (legacyColor != null) {
-                                        onSetCustomCourseColor(course.id, null)
-                                        onSetCustomCourseColor(course.title, null)
-                                    }
-                                    editing = false
-                                },
-                            )
-                        } else {
-                            Crossfade(targetState = CourseFactsSnapshot(course, classTimeText, weeksText, examCountdown, sourceWeekNumber, manual, pluginOverride),
-                                animationSpec = tween(180), label = "course-detail-facts") { shown ->
-                                val loc = shown.course.locationForWeek(shown.sourceWeek)
-                                val teach = shown.course.teacherForWeek(shown.sourceWeek)
-                                val locOverridden = shown.sourceWeek != null && loc.trim() != shown.course.location.trim()
-                                val teachOverridden = shown.sourceWeek != null && teach.trim() != shown.course.teacher.trim()
-                                CourseFactsCard(
-                                    classTimeText = shown.time,
-                                    weeksText = shown.weeks,
-                                    examCountdown = shown.countdown,
-                                    location = loc,
-                                    defaultLocation = shown.course.location,
-                                    locationOverridden = locOverridden,
-                                    teacher = teach,
-                                    defaultTeacher = shown.course.teacher,
-                                    teacherOverridden = teachOverridden,
-                                    details = shown.course.details,
-                                    manual = shown.manual,
-                                    pluginOverride = shown.pluginOverride,
+                        AnimatedContent(
+                            targetState = !readOnly && editing,
+                            transitionSpec = {
+                                if (!motionEnabled) ContentTransform(EnterTransition.None, ExitTransition.None)
+                                else fadeIn(tween(200, easing = AppMotion.EmphasizedDecelerate)) togetherWith
+                                    fadeOut(tween(130, easing = AppMotion.EmphasizedAccelerate))
+                            },
+                            label = "course-detail-mode",
+                        ) { inEditMode ->
+                            if (inEditMode) {
+                                val cleanSource = sourceName?.trim()?.takeIf { it.isNotEmpty() }
+                                val originKind = resolveCourseDetailSourceKind(
+                                    manual = false,
+                                    pluginOverride = false,
+                                    aiRecognized = course.aiRecognized,
+                                    importOrigin = importOrigin,
                                     sourceName = sourceName,
-                                    isExam = shown.course.category == CourseCategory.Exam,
                                 )
-                            }
-
-                            CourseNoteSection(
-                                courseKey = course.id,
-                                savedNote = noteTextOf(course),
-                                maxLength = noteMaxLength,
-                                onSave = { text -> onSaveNote(course, text) },
-                                readOnly = readOnly,
-                            )
-
-                            CourseTodosSection(
-                                course = course,
-                                todos = remember(memos, course.title) { courseTodosFor(memos, course) },
-                                onSave = onSaveMemo,
-                                classDate = targetDate,
-                                readOnly = readOnly,
-                                today = LocalAppZone.current.today(),
-                            )
-
-                            if (!readOnly && course.category == CourseCategory.Course && !course.reminderOnly) {
-                                val limitToast = stringResource(R.string.attendance_limit_toast)
-                                val toastContext = LocalContext.current
-                                CourseAttendanceSection(
+                                val pluginNamedText = cleanSource?.let { stringResource(R.string.schedule_source_plugin_named, it) }
+                                val genericNamedText = cleanSource?.let { stringResource(R.string.schedule_source_generic_named, it) }
+                                val originLabel = resolveCourseDetailSourceLabel(
+                                    kind = originKind,
+                                    sourceName = sourceName,
+                                    aiLabel = stringResource(R.string.schedule_library_source_ai),
+                                    manualLabel = stringResource(R.string.schedule_source_manual),
+                                    editedLabel = stringResource(R.string.schedule_source_plugin_edited),
+                                    pluginLabel = stringResource(R.string.schedule_source_plugin),
+                                    pluginNamedLabel = { pluginNamedText ?: it },
+                                    genericLabel = stringResource(R.string.schedule_source_generic),
+                                    genericNamedLabel = { genericNamedText ?: it },
+                                )
+                                CourseEditSection(
                                     course = course,
-                                    sessionDate = targetDate,
-                                    today = LocalAppZone.current.today(),
-                                    attendance = attendance,
-                                    onMark = onMarkAttendance,
-                                    onSetAllowance = onSetAbsenceAllowance,
-                                    onLimitReached = { Toast.makeText(toastContext, limitToast, Toast.LENGTH_SHORT).show() },
+                                    existingCourses = remember(existingCourses, course.id) {
+                                        existingCourses.filterNot { it.id == course.id }
+                                    },
+                                    maxNodeCount = maxNodeCount,
+                                    maxWeekCount = maxWeekCount,
+                                    slotTimes = timingProfile?.slotTimes.orEmpty(),
+                                    convertsToManual = !manual,
+                                    originBadgeText = originLabel,
+                                    sourceWeekNumber = sourceWeekNumber,
+                                    viewingCurrentWeek = visibleWeekNumber != null && visibleWeekNumber == currentWeekNumber,
+                                    legacyColorArgb = legacyColor,
+                                    onCancel = { editing = false },
+                                    actionsHost = { editActions = it },
+                                    onSave = {
+                                        haptics.confirm()
+                                        onSaveCourse(it)
+                                        // The editor now owns the colors; drop the older per-title pick so it cannot resurface.
+                                        if (legacyColor != null) {
+                                            onSetCustomCourseColor(course.id, null)
+                                            onSetCustomCourseColor(course.title, null)
+                                        }
+                                        editing = false
+                                    },
                                 )
-                            }
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    AnimatedContent(
+                                        targetState = CourseFactsSnapshot(course, detailTimeText, weeksText, examCountdown, sourceWeekNumber, manual, pluginOverride),
+                                        contentKey = { it.course.id to it.sourceWeek },
+                                        transitionSpec = { sharedAxisX(slideForward, motionEnabled, rtl) },
+                                        modifier = Modifier.fillMaxWidth().clipToBounds(),
+                                        label = "course-detail-facts",
+                                    ) { shown ->
+                                        val loc = shown.course.locationForWeek(shown.sourceWeek)
+                                        val teach = shown.course.teacherForWeek(shown.sourceWeek)
+                                        val locOverridden = shown.sourceWeek != null && loc.trim() != shown.course.location.trim()
+                                        val teachOverridden = shown.sourceWeek != null && teach.trim() != shown.course.teacher.trim()
+                                        CourseFactsCard(
+                                            classTimeText = shown.time,
+                                            weeksText = shown.weeks,
+                                            examCountdown = shown.countdown,
+                                            location = loc,
+                                            locationOverridden = locOverridden,
+                                            teacher = teach,
+                                            teacherOverridden = teachOverridden,
+                                            details = shown.course.details,
+                                            manual = shown.manual,
+                                            pluginOverride = shown.pluginOverride,
+                                            sourceName = sourceName,
+                                            importOrigin = importOrigin,
+                                            aiRecognized = shown.course.aiRecognized,
+                                            isExam = shown.course.category == CourseCategory.Exam,
+                                        )
+                                    }
 
-                            if (!readOnly && course.category == CourseCategory.Exam) {
-                                ExamReminderMuteRow(
-                                    enabled = examReminderEnabled,
-                                    muted = course.id in mutedExamCourseIds,
-                                    onMute = { onMuteExamReminder(course) },
-                                    onRestore = { onRestoreExamReminder(course) },
-                                )
+                                    if (showPersonalSections) {
+                                        val supportsSessionNote = targetDate != null && sessionNoteTextOf != null
+                                        CourseNoteSection(
+                                            courseKey = "${course.id}|${targetDate ?: ""}",
+                                            sessionDate = targetDate.takeIf { supportsSessionNote },
+                                            savedSessionNote = if (supportsSessionNote) sessionNoteTextOf.invoke(course) else "",
+                                            savedCourseNote = noteTextOf(course),
+                                            maxLength = noteMaxLength,
+                                            onSaveSession = targetDate?.let { date ->
+                                                onSaveSessionNote?.let { save -> { text: String -> save(course, date, text) } }
+                                            },
+                                            onSaveCourse = { text -> onSaveNote(course, text) },
+                                            readOnly = readOnly,
+                                        )
+
+                                        CourseTodosSection(
+                                            course = course,
+                                            todos = remember(memos, course.title) { courseTodosFor(memos, course) },
+                                            onSave = onSaveMemo,
+                                            classDate = targetDate,
+                                            readOnly = readOnly,
+                                            today = LocalAppZone.current.today(),
+                                        )
+                                    }
+
+                                    if (!readOnly && course.category == CourseCategory.Course && !course.reminderOnly) {
+                                        val limitToast = stringResource(R.string.attendance_limit_toast)
+                                        val toastContext = LocalContext.current
+                                        CourseAttendanceSection(
+                                            course = course,
+                                            sessionDate = targetDate,
+                                            today = LocalAppZone.current.today(),
+                                            attendance = attendance,
+                                            onMark = onMarkAttendance,
+                                            onSetAllowance = onSetAbsenceAllowance,
+                                            onLimitReached = { Toast.makeText(toastContext, limitToast, Toast.LENGTH_SHORT).show() },
+                                        )
+                                    }
+
+                                    if (!readOnly && course.category == CourseCategory.Exam) {
+                                        ExamReminderMuteRow(
+                                            enabled = examReminderEnabled,
+                                            muted = course.id in mutedExamCourseIds,
+                                            onMute = { onMuteExamReminder(course) },
+                                            onRestore = { onRestoreExamReminder(course) },
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -830,6 +979,7 @@ private fun CourseEditSection(
     maxWeekCount: Int,
     slotTimes: List<ClassSlotTime>,
     convertsToManual: Boolean,
+    originBadgeText: String,
     sourceWeekNumber: Int? = null,
     viewingCurrentWeek: Boolean = false,
     legacyColorArgb: Long? = null,
@@ -866,12 +1016,13 @@ private fun CourseEditSection(
             if (convertsToManual) {
                 Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
                     Text(
-                        text = stringResource(R.string.schedule_source_plugin),
+                        text = originBadgeText,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -1025,38 +1176,48 @@ private fun CourseFactsCard(
     weeksText: String,
     examCountdown: ExamCountdown?,
     location: String,
-    defaultLocation: String,
     locationOverridden: Boolean,
     teacher: String,
-    defaultTeacher: String,
     teacherOverridden: Boolean,
     details: List<CourseDetailField>,
     manual: Boolean,
     pluginOverride: Boolean,
     sourceName: String? = null,
+    importOrigin: ScheduleImportOrigin? = null,
     isExam: Boolean = false,
+    aiRecognized: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
     val unset = stringResource(R.string.schedule_metadata_unset)
-    val sourceText = if (!manual && !pluginOverride && !sourceName.isNullOrBlank()) {
-        sourceName
-    } else {
-        stringResource(
-            when {
-                pluginOverride -> R.string.schedule_source_plugin_edited
-                manual -> R.string.schedule_source_manual
-                else -> R.string.schedule_source_plugin
-            },
-        )
-    }
+    val cleanSource = sourceName?.trim()?.takeIf { it.isNotEmpty() }
+    val sourceKind = resolveCourseDetailSourceKind(
+        manual = manual,
+        pluginOverride = pluginOverride,
+        aiRecognized = aiRecognized,
+        importOrigin = importOrigin,
+        sourceName = sourceName,
+    )
+    val pluginNamedText = cleanSource?.let { stringResource(R.string.schedule_source_plugin_named, it) }
+    val genericNamedText = cleanSource?.let { stringResource(R.string.schedule_source_generic_named, it) }
+    val sourceText = resolveCourseDetailSourceLabel(
+        kind = sourceKind,
+        sourceName = sourceName,
+        aiLabel = stringResource(R.string.schedule_library_source_ai),
+        manualLabel = stringResource(R.string.schedule_source_manual),
+        editedLabel = stringResource(R.string.schedule_source_plugin_edited),
+        pluginLabel = stringResource(R.string.schedule_source_plugin),
+        pluginNamedLabel = { pluginNamedText ?: it },
+        genericLabel = stringResource(R.string.schedule_source_generic),
+        genericNamedLabel = { genericNamedText ?: it },
+    )
     val seat = if (isExam) {
         details.firstOrNull { it.label.contains("座") || it.label.contains("Seat", ignoreCase = true) }
     } else null
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().testTag("course-detail-facts"),
         shape = RoundedCornerShape(18.dp),
-        color = scheme.surfaceVariant.copy(alpha = 0.5f),
-        border = BorderStroke(1.dp, scheme.outlineVariant),
+        color = scheme.surface,
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.7f)),
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -1137,18 +1298,12 @@ private fun CourseFactsCard(
                 title = stringResource(R.string.schedule_course_detail_location),
                 body = location.ifBlank { unset },
                 badge = if (locationOverridden) stringResource(R.string.schedule_course_override_badge) else null,
-                defaultHint = if (locationOverridden) {
-                    stringResource(R.string.schedule_course_override_default, defaultLocation.ifBlank { unset })
-                } else null,
             )
             DetailRow(
                 icon = Icons.Rounded.Person,
                 title = stringResource(R.string.schedule_course_detail_teacher),
                 body = teacher.ifBlank { unset },
                 badge = if (teacherOverridden) stringResource(R.string.schedule_course_override_badge) else null,
-                defaultHint = if (teacherOverridden) {
-                    stringResource(R.string.schedule_course_override_default, defaultTeacher.ifBlank { unset })
-                } else null,
             )
             details.filter { it !== seat }.forEach { field ->
                 val isSourceTerm = field.label in setOf("来源学期", "Source Term", "來源學期")
@@ -1158,22 +1313,82 @@ private fun CourseFactsCard(
                     body = field.value,
                 )
             }
-            HorizontalDivider(color = scheme.outlineVariant)
+            HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.7f))
             Row(
+                modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.testTag("course-detail-source-row"),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Source,
-                    contentDescription = null,
-                    tint = scheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier.size(14.dp),
-                )
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(
+                            when (sourceKind) {
+                                CourseDetailSourceKind.Manual -> scheme.tertiaryContainer.copy(alpha = 0.85f)
+                                CourseDetailSourceKind.ManualEdited -> scheme.secondaryContainer
+                                CourseDetailSourceKind.AiRecognized,
+                                CourseDetailSourceKind.PluginImport,
+                                CourseDetailSourceKind.GenericImport,
+                                CourseDetailSourceKind.ExternalImport -> scheme.primaryContainer.copy(alpha = 0.7f)
+                            },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = when (sourceKind) {
+                            CourseDetailSourceKind.AiRecognized -> Icons.Rounded.AutoAwesome
+                            CourseDetailSourceKind.Manual, CourseDetailSourceKind.ManualEdited -> Icons.Rounded.Edit
+                            CourseDetailSourceKind.PluginImport,
+                            CourseDetailSourceKind.GenericImport,
+                            CourseDetailSourceKind.ExternalImport -> Icons.Rounded.Source
+                        },
+                        contentDescription = null,
+                        tint = when (sourceKind) {
+                            CourseDetailSourceKind.Manual -> scheme.onTertiaryContainer
+                            CourseDetailSourceKind.ManualEdited -> scheme.onSecondaryContainer
+                            CourseDetailSourceKind.AiRecognized,
+                            CourseDetailSourceKind.PluginImport,
+                            CourseDetailSourceKind.GenericImport,
+                            CourseDetailSourceKind.ExternalImport -> scheme.primary
+                        },
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
                 Text(
-                    text = stringResource(R.string.schedule_course_detail_source) + " · " + sourceText,
-                    style = MaterialTheme.typography.labelSmall,
+                    text = stringResource(R.string.schedule_course_detail_source),
+                    style = MaterialTheme.typography.labelMedium,
                     color = scheme.onSurfaceVariant,
+                    modifier = Modifier.widthIn(min = 56.dp),
                 )
+                Surface(
+                    shape = CircleShape,
+                    color = when (sourceKind) {
+                        CourseDetailSourceKind.Manual -> scheme.tertiaryContainer
+                        CourseDetailSourceKind.ManualEdited -> scheme.secondaryContainer
+                        CourseDetailSourceKind.AiRecognized -> scheme.primaryContainer
+                        CourseDetailSourceKind.PluginImport -> scheme.primaryContainer.copy(alpha = 0.55f)
+                        CourseDetailSourceKind.GenericImport,
+                        CourseDetailSourceKind.ExternalImport -> scheme.surfaceVariant
+                    },
+                ) {
+                    Text(
+                        text = sourceText,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = when (sourceKind) {
+                            CourseDetailSourceKind.Manual -> scheme.onTertiaryContainer
+                            CourseDetailSourceKind.ManualEdited -> scheme.onSecondaryContainer
+                            CourseDetailSourceKind.AiRecognized,
+                            CourseDetailSourceKind.PluginImport -> scheme.onPrimaryContainer
+                            CourseDetailSourceKind.GenericImport,
+                            CourseDetailSourceKind.ExternalImport -> scheme.onSurfaceVariant
+                        },
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
             }
         }
     }
@@ -1263,63 +1478,101 @@ private fun FlowRowScope.DetailAction(
     danger: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val haptics = rememberAppHaptics()
+    val press = remember { MutableInteractionSource() }
     val tint = if (danger) scheme.error else scheme.onSurface
     val shape = RoundedCornerShape(16.dp)
-    Column(
+    Surface(
+        onClick = {
+            if (danger) haptics.heavy() else haptics.click()
+            onClick()
+        },
+        interactionSource = press,
         modifier = Modifier
             .weight(1f)
             .widthIn(min = 56.dp)
             .heightIn(min = 48.dp)
             .fillMaxRowHeight()
-            .clip(shape)
-            .background(if (danger) scheme.errorContainer else scheme.surface)
-            .border(1.dp, if (danger) scheme.error.copy(alpha = 0.3f) else scheme.outlineVariant, shape)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+            .pressFeedback(press, 0.94f),
+        shape = shape,
+        color = if (danger) scheme.errorContainer else scheme.surface,
+        border = BorderStroke(1.dp, if (danger) scheme.error.copy(alpha = 0.35f) else scheme.outlineVariant.copy(alpha = 0.8f)),
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (danger) scheme.onErrorContainer else scheme.primary,
-            modifier = Modifier.size(18.dp),
-        )
-        // Two lines at most: long labels ("Cancel once") wrap at large font sizes instead of being cut off.
-        Text(
-            text = label,
-            modifier = Modifier.fillMaxWidth(),
-            style = MaterialTheme.typography.labelSmall.copy(textAlign = TextAlign.Center, fontWeight = FontWeight.Bold),
-            color = if (danger) scheme.onErrorContainer else tint,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (danger) scheme.onErrorContainer else scheme.primary,
+                modifier = Modifier.size(18.dp),
+            )
+            // Two lines at most: long labels ("Cancel once") wrap at large font sizes instead of being cut off.
+            Text(
+                text = label,
+                modifier = Modifier.fillMaxWidth(),
+                style = MaterialTheme.typography.labelSmall.copy(textAlign = TextAlign.Center, fontWeight = FontWeight.Bold),
+                color = if (danger) scheme.onErrorContainer else tint,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
 @Composable
 private fun CourseNoteSection(
     courseKey: String,
-    savedNote: String,
+    sessionDate: LocalDate?,
+    savedSessionNote: String,
+    savedCourseNote: String,
     maxLength: Int,
-    onSave: (String) -> Unit,
+    onSaveSession: ((String) -> Unit)?,
+    onSaveCourse: (String) -> Unit,
     readOnly: Boolean = false,
 ) {
+    val sessionScopedAvailable = sessionDate != null && onSaveSession != null
+    // Default to annotating only the opened session when opened from a dated timetable slot.
+    var editingSessionScope by remember(courseKey, sessionScopedAvailable) { mutableStateOf(sessionScopedAvailable) }
     var editing by remember(courseKey) { mutableStateOf(false) }
-    var draft by remember(courseKey, savedNote) { mutableStateOf(savedNote) }
+    val activeSaved = if (editingSessionScope && sessionScopedAvailable) savedSessionNote else savedCourseNote
+    var draft by remember(courseKey, editingSessionScope, activeSaved) { mutableStateOf(activeSaved) }
     val draftLength = courseNoteLength(draft)
     val tooLong = draftLength > maxLength
     val scheme = MaterialTheme.colorScheme
-    val hasNote = savedNote.isNotBlank()
+    val motionEnabled = AppMotion.isMotionEnabled(LocalContext.current)
+    val haptics = rememberAppHaptics()
+    val hasSessionNote = sessionDate != null && savedSessionNote.isNotBlank()
+    val hasCourseNote = savedCourseNote.isNotBlank()
+    val hasAnyNote = hasSessionNote || hasCourseNote
+    val colorSpec = if (motionEnabled) tween<Color>(200, easing = AppMotion.EmphasizedDecelerate) else snap()
     // A saved note reads as an amber sticky note; an empty one stays neutral.
-    val container = if (hasNote && !editing) scheme.tertiaryContainer.copy(alpha = 0.55f) else scheme.surface
-    val accent = if (hasNote && !editing) scheme.tertiary else scheme.primary
+    val container by animateColorAsState(
+        if (hasAnyNote && !editing) scheme.tertiaryContainer.copy(alpha = 0.55f) else scheme.surface,
+        colorSpec,
+        label = "course_note_container",
+    )
+    val borderColor by animateColorAsState(
+        if (hasAnyNote && !editing) scheme.tertiary.copy(alpha = 0.35f) else scheme.outlineVariant.copy(alpha = 0.7f),
+        colorSpec,
+        label = "course_note_border",
+    )
+    val accent = if (hasAnyNote && !editing) scheme.tertiary else scheme.primary
+    val scopeBadgeText = if (sessionDate != null) {
+        stringResource(R.string.schedule_note_scope_session_date, sessionDate.monthValue, sessionDate.dayOfMonth)
+    } else {
+        stringResource(R.string.schedule_note_scope_course)
+    }
 
     Surface(
-        modifier = Modifier.fillMaxWidth().testTag("course-note-card"),
+        modifier = Modifier.fillMaxWidth().animateContentSize(AppMotion.contentSizeSpec(motionEnabled)).testTag("course-note-card"),
         shape = RoundedCornerShape(18.dp),
         color = container,
-        border = BorderStroke(1.dp, if (hasNote && !editing) scheme.tertiary.copy(alpha = 0.35f) else scheme.outlineVariant),
+        border = BorderStroke(1.dp, borderColor),
     ) {
         Column(
             modifier = Modifier.padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 12.dp).padding(end = 6.dp),
@@ -1336,18 +1589,40 @@ private fun CourseNoteSection(
                     text = stringResource(R.string.schedule_note_title),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
-                    color = if (hasNote && !editing) scheme.onTertiaryContainer else scheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
+                    color = if (hasAnyNote && !editing) scheme.onTertiaryContainer else scheme.onSurfaceVariant,
                     maxLines = 1,
                 )
+                if (sessionDate != null) {
+                    Surface(
+                        shape = CircleShape,
+                        color = if (hasAnyNote && !editing) scheme.surface.copy(alpha = 0.7f) else scheme.surfaceVariant,
+                        modifier = Modifier.semantics(mergeDescendants = true) {}.testTag("course-note-scope-badge"),
+                    ) {
+                        Text(
+                            text = scopeBadgeText,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (hasAnyNote && !editing) scheme.onTertiaryContainer else scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.weight(1f))
                 if (!readOnly && !editing) {
                     TextButton(
-                        onClick = { editing = true },
+                        onClick = {
+                            haptics.click()
+                            editingSessionScope = sessionScopedAvailable
+                            draft = if (sessionScopedAvailable) savedSessionNote else savedCourseNote
+                            editing = true
+                        },
                         modifier = Modifier.heightIn(min = 40.dp),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                     ) {
                         Text(
-                            stringResource(if (hasNote) R.string.schedule_action_edit else R.string.schedule_action_add),
+                            stringResource(if (if (sessionScopedAvailable) hasSessionNote else hasCourseNote) R.string.schedule_action_edit else R.string.schedule_action_add),
                             fontWeight = FontWeight.Bold,
                         )
                     }
@@ -1355,12 +1630,37 @@ private fun CourseNoteSection(
             }
 
             if (!readOnly && editing) {
+                if (sessionScopedAvailable) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        com.x500x.cursimple.feature.plugin.ui.AppFilterChip(
+                            selected = editingSessionScope,
+                            onClick = {
+                                haptics.click()
+                                editingSessionScope = true
+                                draft = savedSessionNote
+                            },
+                            label = { Text(stringResource(R.string.schedule_note_scope_session), maxLines = 1) },
+                            modifier = Modifier.testTag("course-note-scope-session"),
+                        )
+                        com.x500x.cursimple.feature.plugin.ui.AppFilterChip(
+                            selected = !editingSessionScope,
+                            onClick = {
+                                haptics.click()
+                                editingSessionScope = false
+                                draft = savedCourseNote
+                            },
+                            label = { Text(stringResource(R.string.schedule_note_scope_course), maxLines = 1) },
+                            modifier = Modifier.testTag("course-note-scope-course"),
+                        )
+                    }
+                }
                 AppOutlinedTextField(
                     value = draft,
                     onValueChange = { draft = it },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 96.dp),
+                        .heightIn(min = 96.dp)
+                        .testTag("course-note-input"),
                     placeholder = { Text(stringResource(R.string.schedule_note_hint)) },
                     isError = tooLong,
                     supportingText = {
@@ -1378,11 +1678,11 @@ private fun CourseNoteSection(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (hasNote) {
+                    if (activeSaved.isNotBlank()) {
                         AppOutlinedButton(
                             onClick = {
                                 draft = ""
-                                onSave("")
+                                if (editingSessionScope && sessionScopedAvailable) onSaveSession("") else onSaveCourse("")
                                 editing = false
                             },
                             shape = CircleShape,
@@ -1394,7 +1694,7 @@ private fun CourseNoteSection(
                     Spacer(modifier = Modifier.weight(1f))
                     AppOutlinedButton(
                         onClick = {
-                            draft = savedNote
+                            draft = activeSaved
                             editing = false
                         },
                         shape = CircleShape,
@@ -1405,8 +1705,13 @@ private fun CourseNoteSection(
                         onClick = {
                             when (val result = validateCourseNote(draft, maxLength)) {
                                 is CourseNoteInput.Accepted -> {
+                                    haptics.confirm()
                                     draft = result.text
-                                    onSave(result.text)
+                                    if (editingSessionScope && sessionScopedAvailable) {
+                                        onSaveSession(result.text)
+                                    } else {
+                                        onSaveCourse(result.text)
+                                    }
                                     editing = false
                                 }
 
@@ -1421,12 +1726,63 @@ private fun CourseNoteSection(
                     }
                 }
             } else {
-                Text(
-                    text = savedNote.ifBlank { stringResource(R.string.schedule_note_empty) },
-                    modifier = Modifier.padding(end = 4.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (hasNote) scheme.onTertiaryContainer else scheme.onSurfaceVariant,
-                )
+                if (hasSessionNote) {
+                    Text(
+                        text = savedSessionNote,
+                        modifier = Modifier.padding(end = 4.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onTertiaryContainer,
+                    )
+                } else if (sessionDate != null && !hasCourseNote) {
+                    Text(
+                        text = stringResource(R.string.schedule_note_session_empty),
+                        modifier = Modifier.padding(end = 4.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+                if (hasCourseNote) {
+                    if (sessionDate != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(top = if (hasSessionNote) 4.dp else 0.dp),
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = scheme.surface.copy(alpha = 0.7f),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.schedule_note_scope_course),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = scheme.onTertiaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
+                            Text(
+                                text = savedCourseNote,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = scheme.onTertiaryContainer,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = savedCourseNote,
+                            modifier = Modifier.padding(end = 4.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = scheme.onTertiaryContainer,
+                        )
+                    }
+                } else if (sessionDate == null) {
+                    Text(
+                        text = stringResource(R.string.schedule_note_empty),
+                        modifier = Modifier.padding(end = 4.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }
@@ -1491,19 +1847,18 @@ private fun ExamReminderMuteRow(
     }
 }
 
-/** The status badge describes the viewed week, not always the current real week. */
+/** The status badge describes the viewed week, independent of course source. */
 @Composable
 private fun StatusChip(
     activeInVisibleWeek: Boolean?,
     visibleWeekNumber: Int?,
     viewingCurrentWeek: Boolean,
-    manual: Boolean,
     headerContent: Color,
     // Resolved holiday or cancellation status takes priority over active-week labeling.
     notOccurringLabel: String? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val neutral = scheme.surface.copy(alpha = 0.62f)
+    val neutral = scheme.surface.copy(alpha = 0.68f)
     val label: String
     val container: Color
     val content: Color
@@ -1521,10 +1876,6 @@ private fun StatusChip(
             }
             container = neutral; content = headerContent
         }
-        manual -> {
-            label = stringResource(R.string.schedule_status_manual)
-            container = scheme.tertiaryContainer; content = scheme.onTertiaryContainer
-        }
         else -> {
             label = if (viewingCurrentWeek || visibleWeekNumber == null) {
                 stringResource(R.string.schedule_status_this_week)
@@ -1534,7 +1885,76 @@ private fun StatusChip(
             container = scheme.primary; content = scheme.onPrimary; active = true
         }
     }
-    HeaderPill(text = label, content = content, containerOverride = container, icon = if (active) Icons.Rounded.Check else null)
+    HeaderPill(
+        text = label,
+        content = content,
+        modifier = Modifier.testTag("course-status-chip"),
+        containerOverride = container,
+        icon = if (active) Icons.Rounded.Check else null,
+    )
+}
+
+/** Timetable-level origin for imported courses in [com.x500x.cursimple.core.kernel.model.TermSchedule]. */
+enum class ScheduleImportOrigin {
+    Plugin,
+    Generic,
+    External,
+}
+
+fun com.x500x.cursimple.core.kernel.model.TermSchedule?.toImportOrigin(): ScheduleImportOrigin = when {
+    this == null -> ScheduleImportOrigin.Generic
+    !sourcePluginId.isNullOrBlank() || !legacyDisplayPluginId.isNullOrBlank() -> ScheduleImportOrigin.Plugin
+    externalImport -> ScheduleImportOrigin.External
+    else -> ScheduleImportOrigin.Generic
+}
+
+internal enum class CourseDetailSourceKind {
+    ManualEdited,
+    AiRecognized,
+    Manual,
+    PluginImport,
+    GenericImport,
+    ExternalImport,
+}
+
+internal fun resolveCourseDetailSourceKind(
+    manual: Boolean,
+    pluginOverride: Boolean,
+    aiRecognized: Boolean,
+    importOrigin: ScheduleImportOrigin? = null,
+    sourceName: String? = null,
+): CourseDetailSourceKind = when {
+    pluginOverride -> CourseDetailSourceKind.ManualEdited
+    aiRecognized -> CourseDetailSourceKind.AiRecognized
+    manual -> CourseDetailSourceKind.Manual
+    else -> when (importOrigin) {
+        ScheduleImportOrigin.Plugin -> CourseDetailSourceKind.PluginImport
+        ScheduleImportOrigin.Generic -> CourseDetailSourceKind.GenericImport
+        ScheduleImportOrigin.External -> CourseDetailSourceKind.ExternalImport
+        null -> if (!sourceName.isNullOrBlank()) CourseDetailSourceKind.PluginImport else CourseDetailSourceKind.GenericImport
+    }
+}
+
+internal fun resolveCourseDetailSourceLabel(
+    kind: CourseDetailSourceKind,
+    sourceName: String?,
+    aiLabel: String,
+    manualLabel: String,
+    editedLabel: String,
+    pluginLabel: String,
+    pluginNamedLabel: (String) -> String,
+    genericLabel: String,
+    genericNamedLabel: (String) -> String,
+): String {
+    val cleanName = sourceName?.trim()?.takeIf { it.isNotEmpty() }
+    return when (kind) {
+        CourseDetailSourceKind.ManualEdited -> editedLabel
+        CourseDetailSourceKind.AiRecognized -> aiLabel
+        CourseDetailSourceKind.Manual -> manualLabel
+        CourseDetailSourceKind.PluginImport -> cleanName?.let(pluginNamedLabel) ?: pluginLabel
+        CourseDetailSourceKind.GenericImport -> cleanName?.let(genericNamedLabel) ?: genericLabel
+        CourseDetailSourceKind.ExternalImport -> cleanName ?: genericLabel
+    }
 }
 
 /** Course name in the header: 18sp keeps one or two lines readable without dominating the card. */
@@ -1551,38 +1971,72 @@ private fun CourseTitle(text: String, color: Color, modifier: Modifier) {
     )
 }
 
-/** A compact pill in the course header; tinted by the header's own colours so it works in every theme. */
-/** Session count pill: the label is regular weight and the "n/total" figure is large and heavy so it reads at a glance. */
+private val HeaderPillHeightSp = 28.sp
+
+/**
+ * Session count pill: keeps the exact same pill box height as [HeaderPill]/[StatusChip] across
+ * all sessions; the second-to-last session enlarges the "n/total" figure, and the final session
+ * additionally emphasizes the count in bold error red.
+ */
 @Composable
 private fun SessionProgressPill(
     label: String,
     current: Int,
     total: Int,
     content: Color,
+    emphasis: SessionProgressEmphasis = SessionProgressEmphasis.Normal,
     modifier: Modifier = Modifier,
 ) {
+    val pillHeight = with(LocalDensity.current) { HeaderPillHeightSp.toDp() }
+    val isFinalSession = emphasis == SessionProgressEmphasis.FinalSession
+    val isLastTwoSessions = emphasis != SessionProgressEmphasis.Normal
+    val containerColor = when (emphasis) {
+        SessionProgressEmphasis.FinalSession -> MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
+        SessionProgressEmphasis.SecondToLastSession -> MaterialTheme.colorScheme.surface.copy(alpha = 0.78f)
+        SessionProgressEmphasis.Normal -> MaterialTheme.colorScheme.surface.copy(alpha = 0.62f)
+    }
+    val border = if (isFinalSession) BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)) else null
+    val labelColor = if (isFinalSession) MaterialTheme.colorScheme.error else content
+    val countColor = if (isFinalSession) MaterialTheme.colorScheme.error else content
+    val countStyle = if (isLastTwoSessions) {
+        MaterialTheme.typography.titleMedium.copy(
+            fontSize = 18.sp,
+            lineHeight = 18.sp,
+            platformStyle = PlatformTextStyle(includeFontPadding = false),
+        )
+    } else {
+        MaterialTheme.typography.titleSmall.copy(
+            lineHeight = 16.sp,
+            platformStyle = PlatformTextStyle(includeFontPadding = false),
+        )
+    }
     Surface(
-        modifier = modifier.semantics(mergeDescendants = true) {},
+        modifier = modifier.height(pillHeight).semantics(mergeDescendants = true) {},
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.62f),
+        color = containerColor,
+        border = border,
     ) {
         Row(
-            modifier = Modifier.heightIn(min = 24.dp).padding(horizontal = 9.dp, vertical = 3.dp),
+            modifier = Modifier.padding(horizontal = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = content,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+                color = labelColor,
+                fontWeight = if (isFinalSession) FontWeight.Bold else if (isLastTwoSessions) FontWeight.Medium else FontWeight.Normal,
                 maxLines = 1,
             )
             Text(
                 text = "$current/$total",
-                style = MaterialTheme.typography.titleSmall,
-                color = content,
-                fontWeight = FontWeight.ExtraBold,
+                style = countStyle,
+                color = countColor,
+                fontWeight = if (isFinalSession) FontWeight.Black else FontWeight.ExtraBold,
                 maxLines = 1,
+                modifier = Modifier.testTag("course-session-progress-count"),
             )
         }
     }
@@ -1596,20 +2050,23 @@ private fun HeaderPill(
     containerOverride: Color? = null,
     icon: ImageVector? = null,
 ) {
+    val pillHeight = with(LocalDensity.current) { HeaderPillHeightSp.toDp() }
     Surface(
-        modifier = modifier,
+        modifier = modifier.height(pillHeight).semantics(mergeDescendants = true) {},
         shape = CircleShape,
         color = containerOverride ?: MaterialTheme.colorScheme.surface.copy(alpha = 0.62f),
     ) {
         Row(
-            modifier = Modifier.heightIn(min = 24.dp).padding(horizontal = 8.dp, vertical = 3.dp),
+            modifier = Modifier.padding(horizontal = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             if (icon != null) Icon(icon, contentDescription = null, tint = content, modifier = Modifier.size(13.dp))
             Text(
                 text = text,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
                 color = content,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
@@ -1619,70 +2076,63 @@ private fun HeaderPill(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DetailRow(
     icon: ImageVector,
     title: String,
     body: String,
     badge: String? = null,
-    defaultHint: String? = null,
 ) {
     Row(
-        verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
+        Box(
             modifier = Modifier
-                .padding(top = 1.dp)
-                .size(18.dp),
-        )
+                .size(28.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp),
+            )
+        }
         // Minimum label width aligns values without truncating longer labels.
         Text(
             text = title,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier
-                .padding(top = 1.dp)
-                .widthIn(min = 56.dp),
+            modifier = Modifier.widthIn(min = 56.dp),
         )
-        Column(
+        FlowRow(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = body,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (badge != null) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                    ) {
-                        Text(
-                            text = badge,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
-                    }
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (badge != null) {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                ) {
+                    Text(
+                        text = badge,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
                 }
-            }
-            if (defaultHint != null) {
-                Text(
-                    text = defaultHint,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         }
     }
@@ -1730,11 +2180,12 @@ internal fun Context.classTimeText(info: ClassTimeInfo): String = when (info) {
     is ClassTimeInfo.Range -> getString(R.string.schedule_class_time_range, info.startTime, info.endTime)
     is ClassTimeInfo.MajorPeriod -> getString(R.string.schedule_major_period_single, info.index)
     is ClassTimeInfo.MajorPeriodRange -> getString(R.string.schedule_major_period_range, info.start, info.end)
-    is ClassTimeInfo.NodeRange -> getString(R.string.schedule_node_range, info.start, info.end)
+    is ClassTimeInfo.NodeRange -> resources.schedulePeriodText(info.start, info.end)
 }
 
 internal sealed interface WeeksDetail {
     object Unspecified : WeeksDetail
+    data class Explicit(val weeks: List<Int>) : WeeksDetail
     data class Consecutive(val first: Int, val last: Int, val count: Int, val weeksList: String) : WeeksDetail
     data class Odd(val first: Int, val last: Int, val count: Int, val weeksList: String) : WeeksDetail
     data class Even(val first: Int, val last: Int, val count: Int, val weeksList: String) : WeeksDetail
@@ -1744,6 +2195,7 @@ internal sealed interface WeeksDetail {
 internal fun describeWeeksDetail(weeks: List<Int>): WeeksDetail {
     if (weeks.isEmpty()) return WeeksDetail.Unspecified
     val sorted = weeks.sorted().distinct()
+    if (sorted.size < 3) return WeeksDetail.Explicit(sorted)
     val first = sorted.first()
     val last = sorted.last()
     val full = (first..last).toList()
@@ -1760,6 +2212,11 @@ internal fun describeWeeksDetail(weeks: List<Int>): WeeksDetail {
 
 internal fun Context.weeksDetailText(detail: WeeksDetail): String = when (detail) {
     WeeksDetail.Unspecified -> getString(R.string.schedule_weeks_detail_unspecified)
+    is WeeksDetail.Explicit -> resources.getQuantityString(
+        R.plurals.schedule_weeks_detail_explicit,
+        detail.weeks.size,
+        detail.weeks.joinToString(getString(R.string.schedule_weeks_detail_separator)),
+    )
     is WeeksDetail.Consecutive ->
         resources.getQuantityString(
             R.plurals.schedule_weeks_detail_consecutive,

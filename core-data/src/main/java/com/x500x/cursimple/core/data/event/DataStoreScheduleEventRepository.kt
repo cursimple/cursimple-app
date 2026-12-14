@@ -8,11 +8,15 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.x500x.cursimple.core.data.AppBackupStores
+import com.x500x.cursimple.core.data.SnapshotDecoder
+import com.x500x.cursimple.core.data.compactStoreJson
 import com.x500x.cursimple.core.data.PreferencesStoreSnapshot
 import com.x500x.cursimple.core.data.exportSnapshot
 import com.x500x.cursimple.core.data.restoreSnapshot
 import com.x500x.cursimple.core.data.term.TermProfileRepository
 import com.x500x.cursimple.core.kernel.model.ScheduleEvent
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -52,32 +56,58 @@ internal fun reorderStoredEvents(
 class DataStoreScheduleEventRepository(
     context: Context,
     private val termProfileRepository: TermProfileRepository? = null,
-    private val json: Json = Json { ignoreUnknownKeys = true; encodeDefaults = true },
+    private val json: Json = compactStoreJson,
 ) : ScheduleEventRepository {
 
     private val store = context.applicationContext.scheduleEventsDataStore
     private val serializer = ListSerializer(ScheduleEvent.serializer())
+    private val eventDecoder = SnapshotDecoder(json, serializer)
 
-    override val libraryFlow: Flow<ScheduleEventLibrary> = if (termProfileRepository != null) {
+    override val libraryFlow: Flow<ScheduleEventLibrary> = (if (termProfileRepository != null) {
         combine(store.data, termProfileRepository.activeTermIdFlow) { prefs, termId ->
             decodeLibrary(prefs, termId)
         }
     } else {
         store.data.map { decodeLibrary(it, "") }
-    }
+    }).distinctUntilChanged().flowOn(Dispatchers.Default)
     override val eventsFlow: Flow<List<ScheduleEvent>> = libraryFlow.map { it.events }.distinctUntilChanged()
 
     override suspend fun upsert(event: ScheduleEvent) {
         val termId = termProfileRepository?.activeTermId().orEmpty()
+        upsertFor(termId, event)
+    }
+
+    suspend fun upsertFor(termId: String, event: ScheduleEvent, insertOnly: Boolean = false): Boolean {
+        var saved = false
         store.edit { prefs ->
             val current = decode(prefs, termId)
             val next = if (current.any { it.id == event.id }) {
+                if (insertOnly) return@edit
                 current.map { if (it.id == event.id) event else it }
             } else {
                 current + event
             }
             prefs[eventsKey(termId)] = json.encodeToString(serializer, next)
+            saved = true
         }
+        return saved
+    }
+
+    suspend fun editUnownedEventFor(
+        termId: String,
+        id: String,
+        change: (ScheduleEvent) -> ScheduleEvent?,
+    ): ScheduleEvent? {
+        var previous: ScheduleEvent? = null
+        store.edit { prefs ->
+            val current = decode(prefs, termId)
+            val event = current.firstOrNull { it.id == id && it.source == null } ?: return@edit
+            val updated = change(event)
+            prefs[eventsKey(termId)] = json.encodeToString(serializer,
+                current.mapNotNull { if (it.id == id) updated else it })
+            previous = updated ?: event
+        }
+        return previous
     }
 
     override suspend fun remove(eventId: String) {
@@ -121,6 +151,8 @@ class DataStoreScheduleEventRepository(
     /** Read one specific term's events (merging terms). */
     suspend fun eventsFor(termId: String): List<ScheduleEvent> = decode(store.data.first(), termId)
 
+    suspend fun libraryFor(termId: String): ScheduleEventLibrary = decodeLibrary(store.data.first(), termId)
+
     /** Write one specific term's events (merging terms); a blank id has no bucket. */
     suspend fun replaceAllFor(termId: String, events: List<ScheduleEvent>) {
         if (termId.isBlank()) return
@@ -157,7 +189,7 @@ class DataStoreScheduleEventRepository(
     }
 
     private fun decodeList(raw: String): List<ScheduleEvent> =
-        runCatching { json.decodeFromString(serializer, raw) }.getOrDefault(emptyList())
+        eventDecoder.decodeOrNull(raw).orEmpty()
 
     private fun eventsKey(termId: String) = stringPreferencesKey(scheduleEventsPreferenceKey(termId))
 

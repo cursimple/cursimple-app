@@ -44,6 +44,7 @@ internal fun ExtensionFeedSettingsScreen(
     onSave: (ExtensionFeedSettings) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    showTopBar: Boolean = true,
 ) {
     var draft by rememberSaveable(stateSaver = Saver<ExtensionFeedSettings, String>(
         save = { Json.encodeToString(ExtensionFeedSettings.serializer(), it) },
@@ -55,12 +56,21 @@ internal fun ExtensionFeedSettingsScreen(
     val count = extensionFeedItems(data.copy(host = data.host.copy(feed = draft)), BeijingTime.nowMillis(BeijingTime.zone), BeijingTime.zone).size
     BackHandler(onBack = onBack)
     Column(modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.plugin_action_back)) }
-            Column(Modifier.weight(1f)) {
-                Text(stringResource(R.string.extension_feed_settings_title), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                Text(stringResource(R.string.extension_feed_settings_scope), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (showTopBar) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.plugin_action_back)) }
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.extension_feed_settings_title), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.extension_feed_settings_scope), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
+        } else {
+            Text(
+                stringResource(R.string.extension_feed_settings_scope),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
+            )
         }
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             item {

@@ -10,10 +10,14 @@ import com.x500x.cursimple.core.kernel.model.TemporaryScheduleOverride
 import com.x500x.cursimple.core.kernel.model.TemporaryScheduleOverrideType
 import com.x500x.cursimple.core.kernel.model.TermTimingProfile
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
 
 class ClassNoticePlannerTest {
 
@@ -80,6 +84,79 @@ class ClassNoticePlannerTest {
         holidayCalendar = holidayCalendar,
         advanceMinutes = advanceMinutes,
     )
+
+    private fun planAt(
+        clock: String,
+        courses: List<CourseItem>,
+        timing: TermTimingProfile? = profile,
+        advance: Int = 10,
+    ) = ClassNoticePlanner.plan(
+        LocalDateTime.parse(clock).atZone(ZoneId.of("Asia/Shanghai")), courses, timing,
+        termStart, emptyList(), HolidayCalendarSettings.NONE, advance,
+    )
+
+    @Test fun `提醒点前一毫秒只排程，到点和迟到都能补发，开课后不补发`() {
+        val courses = listOf(
+            course("上午", 1, 1, 2, weeks = listOf(1)),
+            course("下午", 1, 5, 6, weeks = listOf(1)),
+        )
+        val before = planAt("2026-09-07T07:49:59.999", courses)
+        assertNull(before.due)
+        assertEquals("上午", before.next?.displayTitle())
+        for (time in listOf("07:50", "07:57:15", "07:59:59.999")) {
+            val due = planAt("2026-09-07T$time", courses)
+            assertEquals("上午", due.due?.displayTitle())
+            assertEquals("下午", due.next?.displayTitle())
+        }
+        assertNull(planAt("2026-09-07T08:00", courses).due)
+    }
+
+    @Test fun `精确时间不依赖作息且不会带上不匹配的节次`() {
+        val lab = course("实验", 1, 1, 2, weeks = listOf(1))
+            .copy(reminderStartTime = "08:37", reminderEndTime = "09:15")
+        val other = course("无时间", 1, 3, 4, weeks = listOf(1))
+        for (timing in listOf(null, profile.copy(slotTimes = emptyList()), profile)) {
+            val plan = planAt("2026-09-07T08:27", listOf(other, lab), timing)
+            assertEquals("08:37-09:15", plan.due?.timeRangeText())
+            assertTrue(requireNotNull(plan.due).slots.isEmpty())
+        }
+        val matching = lab.copy(reminderStartTime = "08:00", reminderEndTime = "09:35")
+        assertEquals(1, planAt("2026-09-07T07:50", listOf(matching)).due?.slots?.size)
+        val day = ClassNoticePlanner.classesOnDate(termStart, listOf(other, lab), null, termStart,
+            emptyList(), HolidayCalendarSettings.NONE)
+        assertEquals("实验", day.single().displayTitle())
+        assertNull(planAt("2026-09-07T08:27", listOf(lab.copy(reminderEndTime = null)), null).due)
+    }
+
+    @Test fun `跨午夜提醒和下一节互不覆盖`() {
+        val midnight = course("午夜", 2, 1, 2, weeks = listOf(1))
+            .copy(reminderStartTime = "00:05", reminderEndTime = "00:35")
+        val courses = listOf(midnight, course("晨课", 2, 3, 4, weeks = listOf(1)))
+        val plan = planAt("2026-09-07T23:55", courses)
+        assertEquals("午夜", plan.due?.displayTitle())
+        assertEquals("晨课", plan.next?.displayTitle())
+        assertEquals("午夜", planAt("2026-09-08T00:04", courses).due?.displayTitle())
+    }
+
+    @Test fun `跨夏令时跳时按实际流逝分钟算提前量`() {
+        val now = ZonedDateTime.parse("2026-03-08T01:55:00-05:00[America/New_York]")
+        val lab = course("实验", 7, 1, 2).copy(reminderStartTime = "03:05", reminderEndTime = "04:05")
+        fun plan(advance: Int) = ClassNoticePlanner.plan(
+            now, listOf(lab), null, null, emptyList(), HolidayCalendarSettings.NONE, advance,
+        )
+        assertNull(plan(9).due)
+        assertEquals("实验", plan(10).due?.displayTitle())
+    }
+
+    @Test fun `剩余分钟统一向上取整且延后必须在课前`() {
+        assertEquals(0, classNoticeMinutesUntil(0, 1))
+        assertEquals(0, classNoticeMinutesUntil(1, 1))
+        assertEquals(1, classNoticeMinutesUntil(1, 0))
+        assertEquals(1, classNoticeMinutesUntil(60_000, 0))
+        assertEquals(2, classNoticeMinutesUntil(60_001, 0))
+        assertFalse(ClassNoticeScheduler.canSnooze(600_000, 0))
+        assertTrue(ClassNoticeScheduler.canSnooze(600_001, 0))
+    }
 
     @Test
     fun `取当天还没上的最近一节`() {

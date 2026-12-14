@@ -65,3 +65,6 @@ internal fun JsonObject.stringField(key: String): String? =
 
 /** A working overlay the plugin page asks the sign-in sheet to show. */
 internal data class PluginPageLoginBusy(val title: String, val text: String)
+
+/** Full-screen interactive portal preview opened from a plugin home page. */
+internal data class PluginPagePreviewRequest(val url: String, val title: String = "")

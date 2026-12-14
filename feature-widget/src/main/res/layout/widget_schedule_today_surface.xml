@@ -58,10 +58,13 @@
                 android:src="@drawable/widget_ic_chevron_left" />
 
             <LinearLayout
+                android:id="@+id/widget_date_header"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:foreground="@drawable/widget_bg_surface_ripple"
                 android:gravity="center"
+                android:minHeight="48dp"
                 android:orientation="vertical"
                 android:paddingStart="8dp"
                 android:paddingEnd="8dp">

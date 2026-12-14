@@ -54,6 +54,8 @@ data class PluginHomeSpec(
     val page: String,
     val runUrl: String,
     val loginUrl: String,
+    /** The home script can refresh its saved snapshot without keeping its UI open. */
+    val backgroundRefresh: Boolean = false,
 )
 
 /**

@@ -6,7 +6,12 @@ import kotlinx.coroutines.flow.Flow
 interface CourseNoteRepository {
     val courseNotesFlow: Flow<List<CourseNote>>
 
-    suspend fun setNote(courses: List<CourseItem>, course: CourseItem, text: String)
+    suspend fun setNote(
+        courses: List<CourseItem>,
+        course: CourseItem,
+        text: String,
+        sessionDate: String? = null,
+    )
 
     suspend fun reconcile(courses: List<CourseItem>)
 }

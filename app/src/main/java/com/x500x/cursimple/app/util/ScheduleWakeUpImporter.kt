@@ -154,6 +154,7 @@ object ScheduleWakeUpImporter {
             termId = "term-wakeup-${System.currentTimeMillis()}",
             updatedAt = LocalDate.now().toString(),
             dailySchedules = dailySchedules,
+            sourceName = "WakeUp 导入",
             externalImport = true,
         )
 

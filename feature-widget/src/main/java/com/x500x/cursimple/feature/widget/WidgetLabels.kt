@@ -6,6 +6,7 @@ import android.text.Spanned
 import android.text.style.RelativeSizeSpan
 import androidx.annotation.StringRes
 import com.x500x.cursimple.core.kernel.model.TermTimingProfile
+import com.x500x.cursimple.core.kernel.model.formatScheduleNumberRange
 import com.x500x.cursimple.core.kernel.model.holidayNameResOfName
 import com.x500x.cursimple.core.kernel.mood.dayMood
 import com.x500x.cursimple.core.kernel.mood.dayMoodLine
@@ -311,11 +312,11 @@ internal fun widgetCourseStatusRes(status: CourseStatus, exam: Boolean): Int = w
 }
 
 internal fun Context.widgetNodeRangeText(startNode: Int, endNode: Int): String =
-    getString(R.string.widget_node_range, startNode, endNode)
+    getString(R.string.widget_node_range, formatScheduleNumberRange(startNode, endNode))
 
 /** Numeric period range after a slot name; empty without a matching timing slot. */
 internal fun widgetNodeNumbersText(profile: TermTimingProfile?, startNode: Int, endNode: Int): String =
-    if (profile?.slotsCovering(startNode, endNode).isNullOrEmpty()) "" else "$startNode-$endNode"
+    if (profile?.slotsCovering(startNode, endNode).isNullOrEmpty()) "" else formatScheduleNumberRange(startNode, endNode)
 
 /**
  * Prefer single-slot labels, otherwise ranges. Store plain text and apply styling during

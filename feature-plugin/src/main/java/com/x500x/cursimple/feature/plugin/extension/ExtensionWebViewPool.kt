@@ -18,14 +18,6 @@ object ExtensionWebViewPool {
     private var pooled: WebView? = null
 
     @SuppressLint("SetJavaScriptEnabled")
-    fun prewarm(context: Context) {
-        if (pooled != null) return
-        pooled = newWebView(context).apply {
-            loadDataWithBaseURL("https://cursimple-extension.invalid/", "<html></html>", "text/html", "UTF-8", null)
-        }
-    }
-
-    @SuppressLint("SetJavaScriptEnabled")
     fun acquire(context: Context): WebView = (pooled.also { pooled = null } ?: newWebView(context)).also {
         (it.parent as? ViewGroup)?.removeView(it)
         it.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)

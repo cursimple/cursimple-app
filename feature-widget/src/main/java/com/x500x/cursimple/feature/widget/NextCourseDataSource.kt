@@ -18,10 +18,10 @@ import com.x500x.cursimple.core.kernel.model.CourseCategory
 import com.x500x.cursimple.core.kernel.model.CourseItem
 import com.x500x.cursimple.core.kernel.model.TermTimingProfile
 import com.x500x.cursimple.core.kernel.model.allCoursesWith
+import com.x500x.cursimple.core.kernel.model.endLocalTimeOrNull
+import com.x500x.cursimple.core.kernel.model.startLocalTimeOrNull
 import com.x500x.cursimple.core.kernel.model.typedClock
-import com.x500x.cursimple.core.kernel.time.BeijingTime
 import kotlinx.coroutines.flow.first
-import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
 
@@ -51,6 +51,8 @@ internal data class NextCourseWidgetData(
     val badgeText: String?,
     val emptyTitle: String,
     val rows: List<NextCourseRow>,
+    val clock: WidgetClock,
+    val countdownAtMillis: Long?,
 ) {
     val themeAccent: ThemeAccent = widgetTheme.themeAccent
 }
@@ -61,10 +63,11 @@ internal fun nextCourseDateTimes(
     targetDate: LocalDate,
 ): Pair<LocalDateTime, LocalDateTime>? {
     val typed = course.typedClock()
-    val start = typed?.first ?: timingProfile?.courseStartTime(course) ?: return null
-    val end = typed?.second ?: timingProfile?.courseEndTime(course) ?: return null
-    if (!start.isBefore(end)) return null
-    return targetDate.atTime(start) to targetDate.atTime(end)
+    val start = typed?.first ?: timingProfile?.startSlotFor(course.time.startNode)?.startLocalTimeOrNull() ?: return null
+    val end = typed?.second ?: timingProfile?.endSlotFor(course.time.endNode)?.endLocalTimeOrNull() ?: return null
+    if (start == end) return null
+    val endDate = if (end < start) targetDate.plusDays(1) else targetDate
+    return targetDate.atTime(start) to endDate.atTime(end)
 }
 
 internal object NextCourseDataSource {
@@ -97,10 +100,9 @@ internal object NextCourseDataSource {
         val widgetTheme = widgetPreferencesRepository.themePreferencesFlow.first()
             .resolveAccent(userPrefs.themeAccent, userPrefs.themeCustomColorArgb)
             .resolveThemeMode(userPrefs.themeMode)
-        val zone = BeijingTime.zone
-        BeijingTime.setForcedNow(userPrefs.debugForcedDateTime)
-        val today = BeijingTime.todayIn(zone)
-        val now = BeijingTime.nowTimeIn(zone)
+        val clock = userPrefs.widgetClock()
+        val today = clock.today
+        val now = clock.now.toLocalTime()
         val termStart = resolveWidgetTermStartDate(
             termProfileRepository = termProfileRepository,
             timingProfile = timingProfile,
@@ -126,7 +128,16 @@ internal object NextCourseDataSource {
         val sourceDate = displayDay.sourceDate
         val displayCourses = displayDay.courses
 
-        val visibleEntries = if (displayDay.onHoliday) {
+        val carryOver = if (targetDate == today && timingProfile?.slotTimes.orEmpty().any { slot ->
+                val end = slot.endLocalTimeOrNull() ?: return@any false
+                val start = slot.startLocalTimeOrNull() ?: return@any false
+                now < end && end < start
+            }) {
+            val yesterday = coursesForDate(today.minusDays(1))
+            if (yesterday.onHoliday) emptyList()
+            else visibleNextCourseEntries(yesterday.courses, today, yesterday.targetDate, now, timingProfile)
+        } else emptyList()
+        val visibleEntries = carryOver + if (displayDay.onHoliday) {
             emptyList()
         } else {
             visibleNextCourseEntries(
@@ -140,13 +151,12 @@ internal object NextCourseDataSource {
         val live = visibleEntries.firstOrNull { it.status == CourseStatus.Live }?.course
         val firstUpcoming = visibleEntries.firstOrNull { it.status != CourseStatus.Live }?.course
 
+        val countdown = visibleEntries.firstOrNull()?.takeIf { live == null }?.times
+            ?.let { clock.millis(it.first) }
+            ?.takeIf { remainingMinutes(it - clock.nowMillis) in 1..NEXT_COUNTDOWN_MINUTES }
         val badgeText: String? = when {
             live != null -> appContext.getString(R.string.widget_status_live)
-            firstUpcoming != null -> {
-                val startAt = nextCourseDateTimes(firstUpcoming, timingProfile, targetDate)?.first
-                val mins = startAt?.let { Duration.between(today.atTime(now), it).toMinutes() }
-                if (mins != null && mins in 1..600) appContext.countdownText(mins) else null
-            }
+            countdown != null -> appContext.countdownText(remainingMinutes(countdown - clock.nowMillis))
             else -> null
         }
 
@@ -210,7 +220,7 @@ internal object NextCourseDataSource {
         val rows = visibleEntries.map { entry ->
             val course = entry.course
             val period = appContext.widgetNodeRangeText(course.time.startNode, course.time.endNode)
-            val dateTimes = nextCourseDateTimes(course, timingProfile, targetDate)
+            val dateTimes = entry.times
             val timeRange = dateTimes?.let { "${it.first.toLocalTime()} – ${it.second.toLocalTime()}" } ?: period
             val exam = course.category == CourseCategory.Exam
             val label = appContext.getString(widgetCourseStatusRes(entry.status, exam))
@@ -244,6 +254,8 @@ internal object NextCourseDataSource {
             badgeText = badgeText,
             emptyTitle = emptyTitle,
             rows = rows,
+            clock = clock,
+            countdownAtMillis = countdown?.takeUnless { clock.simulated },
         )
     }
 

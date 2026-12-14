@@ -69,7 +69,7 @@ internal fun CourseTitleField(
     onPickWeekTitles: (() -> Unit)? = null,
 ) {
     val options = remember(courses) { courses.map { course ->
-        CourseReuseOption(course.title.trim(), listOf(course.teacher.trim(), course.location.trim()).filter(String::isNotEmpty).joinToString(" · "), course)
+        CourseReuseOption(course.title.trim(), listOf(course.teacher.trim(), course.location.trim()).filter(String::isNotEmpty).joinToString("  "), course)
     } }
     CourseReuseTextField(
         value = value,

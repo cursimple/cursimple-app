@@ -2,11 +2,27 @@ package com.x500x.cursimple.core.data
 
 import com.x500x.cursimple.core.reminder.model.AlarmAlertMode
 import com.x500x.cursimple.core.reminder.model.ReminderAlarmBackend
+import com.x500x.cursimple.core.reminder.model.ReminderAlarmSettings
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class UserPreferencesTest {
+    @Test fun alarmSettingsPreserveTheSelectedSoundAndVibrationMode() {
+        val preferences = UserPreferences(
+            alarmBackend = ReminderAlarmBackend.SystemClockApp,
+            alarmRingtoneUri = "content://alarm/7",
+            alarmAlertMode = AlarmAlertMode.VibrateOnly,
+            alarmRingDurationSeconds = 45,
+            alarmRepeatIntervalSeconds = 180,
+            alarmRepeatCount = 2,
+        )
+        assertEquals(
+            ReminderAlarmSettings(ReminderAlarmBackend.SystemClockApp, "content://alarm/7", AlarmAlertMode.VibrateOnly, 45, 180, 2),
+            preferences.toReminderAlarmSettings(),
+        )
+    }
+
     @Test fun courseSessionCountIncludesHolidaysWithoutChangingReminderPolicy() {
         val defaults = UserPreferences()
         assertTrue(defaults.scheduleDisplay.courseSessionCountIncludeHolidays)

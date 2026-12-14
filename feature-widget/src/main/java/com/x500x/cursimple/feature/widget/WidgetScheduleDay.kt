@@ -8,10 +8,8 @@ import com.x500x.cursimple.core.kernel.model.locationForWeek
 import com.x500x.cursimple.core.kernel.model.teacherForWeek
 import com.x500x.cursimple.core.kernel.model.titleForWeek
 import com.x500x.cursimple.core.kernel.model.isCourseMovedAwayFrom
-import com.x500x.cursimple.core.kernel.model.filterTemporaryCancelledCourses
+import com.x500x.cursimple.core.kernel.model.isCourseTemporarilyCancelled
 import com.x500x.cursimple.core.kernel.model.resolveScheduleDay
-import com.x500x.cursimple.core.kernel.model.temporaryScheduleCourseSourceDate
-import com.x500x.cursimple.core.kernel.model.visibleScheduleCourses
 import java.time.LocalDate
 
 /** Resolved target/source dates, source teaching week, holiday state and displayed courses. */
@@ -23,11 +21,12 @@ internal data class WidgetScheduleDay(
     val courses: List<CourseItem>,
     /** Holiday courses remain visible but do not receive in-progress or countdown status. */
     val onHoliday: Boolean = false,
+    val makeUpWorkday: Boolean = false,
 )
 
 /** Reused while rendering several dates from the same course snapshot. */
 internal class WidgetCourseIndex(courses: List<CourseItem>) {
-    private val byWeekday = courses.groupBy { it.time.dayOfWeek }
+    private val byWeekday = courses.distinct().groupBy { it.time.dayOfWeek }
     private val byId by lazy(LazyThreadSafetyMode.NONE) {
         buildMap {
             for (weekday in 1..7) {
@@ -39,6 +38,14 @@ internal class WidgetCourseIndex(courses: List<CourseItem>) {
     fun onWeekday(weekday: Int): List<CourseItem> = byWeekday[weekday].orEmpty()
 
     fun findById(id: String): CourseItem? = byId[id]
+}
+
+private fun CourseItem.displayedIn(week: Int?): CourseItem {
+    val name = titleForWeek(week)
+    val room = locationForWeek(week)
+    val instructor = teacherForWeek(week)
+    return if (name == title && room == location && instructor == teacher) this
+    else copy(title = name, location = room, teacher = instructor)
 }
 
 /**
@@ -55,48 +62,44 @@ internal fun resolveWidgetScheduleDay(
     val resolution = resolveScheduleDay(targetDate, temporaryScheduleOverrides, holidayCalendar)
     val sourceDate = resolution.sourceDate
     val weekIndex = resolveWeekIndex(sourceDate, termStart)
-    // Partial swaps need both days' courses before per-course source resolution.
-    val candidates = (courseIndex.onWeekday(sourceDate.dayOfWeek.value) + courseIndex.onWeekday(targetDate.dayOfWeek.value))
-        .distinct()
-        .filterNot { isCourseMovedAwayFrom(targetDate, it, temporaryScheduleOverrides) }
-    val movedIn = coursesMovedToWithOrigin(
+    val movedIn = if (temporaryScheduleOverrides.isEmpty()) emptyList() else coursesMovedToWithOrigin(
         date = targetDate,
         overrides = temporaryScheduleOverrides,
         courseById = courseIndex::findById,
         isOriginallyActive = { course, from -> course.activeOnWeek(resolveWeekIndex(from, termStart)) },
-    ).map { (course, origin) ->
-        val week = resolveWeekIndex(origin, termStart)
-        course.copy(title = course.titleForWeek(week), location = course.locationForWeek(week), teacher = course.teacherForWeek(week))
-    }.visibleScheduleCourses()
-    val courses = filterTemporaryCancelledCourses(
-        date = targetDate,
-        courses = candidates,
-        overrides = temporaryScheduleOverrides,
-    )
-        .visibleScheduleCourses()
-        .mapNotNull { course ->
-            val courseSource = temporaryScheduleCourseSourceDate(
-                date = targetDate,
-                course = course,
-                sourceDate = sourceDate,
-                overrides = temporaryScheduleOverrides,
-            ) ?: return@mapNotNull null
-            course.takeIf { it.activeOnWeek(resolveWeekIndex(courseSource, termStart)) }
-                ?.let {
-                    val week = resolveWeekIndex(courseSource, termStart)
-                    it.copy(title = it.titleForWeek(week), location = it.locationForWeek(week), teacher = it.teacherForWeek(week))
-                }
-        }
-        .plus(movedIn)
-        .sortedBy { it.time.startNode }
+    ).mapNotNull { (course, origin) ->
+        if (course.reminderOnly) null else course.displayedIn(resolveWeekIndex(origin, termStart))
+    }
     // Explicit moves can make a holiday active for moved-in courses; otherwise keep the holiday unavailable state.
     val holidayOverridden = resolution.isHoliday && movedIn.isNotEmpty()
+    val courses = mutableListOf<CourseItem>()
+    if (!holidayOverridden) {
+        val ownWeek = if (resolution.makeUpNodeRange == null) weekIndex else resolveWeekIndex(targetDate, termStart)
+        fun addWeekday(weekday: Int) {
+            for (course in courseIndex.onWeekday(weekday)) {
+                if (course.reminderOnly) continue
+                val source = resolution.sourceDateFor(course) ?: continue
+                val week = if (source == sourceDate) weekIndex else ownWeek
+                if (!course.activeOnWeek(week)) continue
+                if (isCourseMovedAwayFrom(targetDate, course, temporaryScheduleOverrides)) continue
+                if (isCourseTemporarilyCancelled(targetDate, course, temporaryScheduleOverrides)) continue
+                courses.add(course.displayedIn(week))
+            }
+        }
+        addWeekday(sourceDate.dayOfWeek.value)
+        if (resolution.makeUpNodeRange != null && sourceDate.dayOfWeek != targetDate.dayOfWeek) {
+            addWeekday(targetDate.dayOfWeek.value)
+        }
+    }
+    courses.addAll(movedIn)
+    courses.sortBy { it.time.startNode }
     return WidgetScheduleDay(
         targetDate = targetDate,
         sourceDate = sourceDate,
         weekIndex = weekIndex,
         holidayLabel = if (resolution.isHoliday) widgetHolidayLabel(resolution.holidayName, resolution.holidayNameRes) else null,
-        courses = if (holidayOverridden) movedIn.sortedBy { it.time.startNode } else courses,
+        courses = courses,
         onHoliday = resolution.isHoliday && !holidayOverridden,
+        makeUpWorkday = resolution.isMakeUpWorkday,
     )
 }

@@ -20,6 +20,18 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 class ScheduleIcsBuilderTest {
+    @Test fun mixedWidthFoldingKeepsUnicodeAndContinuationByteLimits() {
+        for (length in 69..76) {
+            val source = "x".repeat(length) + "🌅汉éa".repeat(26)
+            val folded = ScheduleIcsBuilder.fold(source)
+            assertEquals(source, folded.replace("\r\n ", ""))
+            for (part in folded.split("\r\n")) {
+                assertTrue(part.toByteArray(Charsets.UTF_8).size <= 75)
+                assertEquals(part, String(part.toByteArray(Charsets.UTF_8), Charsets.UTF_8))
+            }
+        }
+    }
+
     private val labels = IcsTextLabels(
         exam = "类型：考试",
         teacherFormat = "教师：%s",
@@ -128,6 +140,21 @@ class ScheduleIcsBuilderTest {
         val ev = vevents(build(schedule = scheduleOf(typed)).content).single()
         assertTrue(ev.contains("DTSTART;TZID=Asia/Shanghai:20260907T121000"))
         assertTrue(ev.contains("DTEND;TZID=Asia/Shanghai:20260907T130000"))
+    }
+
+    @Test
+    fun `没有作息仍可导出有明确时间的课程并列出缺时间的课`() {
+        val typed = mondayCourse(id = "lab", title = "实验", weeks = listOf(1))
+            .copy(reminderStartTime = "12:17", reminderEndTime = "13:03")
+        val schedule = scheduleOf(mondayCourse(weeks = listOf(1)))
+        val result = build(schedule = schedule, manual = listOf(typed), profile = null)
+        val event = vevents(result.content).single()
+        assertTrue(event.contains("DTSTART;TZID=Asia/Shanghai:20260907T121700"))
+        assertTrue(event.contains("DTEND;TZID=Asia/Shanghai:20260907T130300"))
+        assertTrue(event.contains("SUMMARY:实验"))
+        assertEquals(R.string.ics_skip_no_timing, result.skipped.single().reason)
+        val sync = planScheduleOccurrences(termStart, schedule, listOf(typed), null, emptyList())
+        assertEquals(R.string.ics_failure_no_timing, sync.failureReason)
     }
 
     @Test

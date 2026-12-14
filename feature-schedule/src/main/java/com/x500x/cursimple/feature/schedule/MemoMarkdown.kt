@@ -207,7 +207,8 @@ private fun MemoCheckRow(
     boxOnly: Boolean,
     onClick: (() -> Unit)?,
 ) {
-    val decorated = textStyle.copy(textDecoration = if (checked) TextDecoration.LineThrough else null)
+    // Dim checked items without automatic strikethrough so text remains easy to read.
+    val decorated = textStyle
     if (boxOnly) {
         Row(
             modifier = Modifier

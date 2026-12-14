@@ -82,6 +82,17 @@ class LocalBackupArchiveTest {
     }
 
     @Test
+    fun `stream import rejects an oversized compressed manifest`() {
+        val archive = ByteArrayOutputStream()
+        ZipOutputStream(archive).use { zip ->
+            zip.putNextEntry(ZipEntry(LocalBackupArchive.MANIFEST_ENTRY))
+            zip.write((" ".repeat(70_000) + "{}").encodeToByteArray())
+        }
+        val error = runCatching { archive.toByteArray().inputStream().use(LocalBackupArchive::decode) }.exceptionOrNull()
+        assertEquals("backup_entry_too_large", error?.message)
+    }
+
+    @Test
     fun `all selection includes every store in source order`() {
         val selection = LocalBackupSelection.all(
             listOf(AppBackupStores.MEMOS, AppBackupStores.SCHEDULE),

@@ -62,7 +62,7 @@ internal suspend fun loadMemoTodos(context: Context): MemoTodoData {
 
 open class MemoTodoWidgetReceiver : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (handleVendorWidgetUpdate(context, intent) { updateWidgets(it) }) return
+        if (handleVendorWidgetUpdate(context, intent, Companion::updateWidgets)) return
         super.onReceive(context, intent)
     }
     override fun onEnabled(context: Context) { super.onEnabled(context); refresh(context) }

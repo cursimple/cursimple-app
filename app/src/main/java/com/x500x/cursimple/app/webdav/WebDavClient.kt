@@ -1,52 +1,42 @@
 package com.x500x.cursimple.app.webdav
 
-import com.xayah.libsardine.DavResource
 import com.x500x.cursimple.R
-import com.xayah.libsardine.impl.OkHttpSardine
-import com.xayah.libsardine.impl.SardineException
+import com.x500x.cursimple.app.util.ScheduleImportLimits
+import okhttp3.Credentials
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import java.io.IOException
 import java.net.URI
 import java.time.Duration
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
-import java.util.Date
 
-class WebDavClient(
-    private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .callTimeout(Duration.ofSeconds(25))
-        .build(),
-) {
+class WebDavClient(private val httpClient: OkHttpClient? = null) {
     fun test(config: WebDavConfig) {
         webDavRequire(config.isComplete, R.string.webdav_config_incomplete)
         runWebDav {
-            webDav(config).list(config.url.directoryUrl(), 0)
+            list(config, config.url.directoryUrl(), 0)
         }
     }
 
     fun uploadBackup(config: WebDavConfig, name: String, bytes: ByteArray): WebDavBackupFile {
-        return runWebDav {
-            val dav = webDav(config)
-            val backupDir = ensureBackupCollectionWith(dav, config)
+        return inBackupDirectory(config) { backupDir ->
             val target = backupDir.resolveFile(name)
-            dav.put(target, bytes, BACKUP_MEDIA_TYPE)
+            request(config, target, "PUT", bytes.toRequestBody(BACKUP_MEDIA_TYPE.toMediaType())) {}
             WebDavBackupFile(name = name, href = target, size = bytes.size.toLong(), lastModified = null)
         }
     }
 
     fun listBackups(config: WebDavConfig): List<WebDavBackupFile> {
-        return runWebDav {
-            val dav = webDav(config)
-            val backupDir = ensureBackupCollectionWith(dav, config)
-            dav.list(backupDir, 1)
-                .asSequence()
-                .filterNot(DavResource::isDirectory)
-                .mapNotNull { resource -> resource.toBackupFile(backupDir) }
-                .distinctBy(WebDavBackupFile::href)
-                .sortedByDescending(WebDavBackupFile::name)
-                .toList()
-        }
+        return inBackupDirectory(config) { backupDir -> list(config, backupDir, 1) }
     }
+
+    private fun list(config: WebDavConfig, directory: String, depth: Int): List<WebDavBackupFile> =
+        request(config, directory, "PROPFIND", propertyRequest, depth) { response ->
+            readBackupListing(response.body.byteStream(), directory)
+        }
 
     fun download(config: WebDavConfig, href: String): ByteArray {
         webDavRequire(config.isComplete, R.string.webdav_config_incomplete)
@@ -56,8 +46,8 @@ class WebDavClient(
             url = requireHttpsWebDavUrl(href.toAbsoluteAgainst(baseUrl)),
         )
         return runWebDav {
-            webDav(config).get(url).use { stream ->
-                com.x500x.cursimple.app.util.ScheduleImportLimits.read(stream, 50 * 1024 * 1024)
+            request(config, url, "GET") { response ->
+                ScheduleImportLimits.read(response.body.byteStream(), 50 * 1024 * 1024)
             }
         }
     }
@@ -70,50 +60,49 @@ class WebDavClient(
             baseUrl = baseUrl,
             url = requireHttpsWebDavUrl(href.toAbsoluteAgainst(baseUrl)),
         )
-        runWebDav { webDav(config).delete(url) }
+        runWebDav { request(config, url, "DELETE") {} }
     }
 
-    private fun webDav(config: WebDavConfig): OkHttpSardine {
-        return OkHttpSardine(httpClient).apply {
-            setCredentials(config.username, config.password, true)
+    private fun <T> request(
+        config: WebDavConfig,
+        url: String,
+        method: String,
+        body: RequestBody? = null,
+        depth: Int? = null,
+        read: (Response) -> T,
+    ): T {
+        val request = Request.Builder().url(url).method(method, body)
+            .header("Authorization", Credentials.basic(config.username, config.password, Charsets.UTF_8))
+            .apply { if (depth != null) header("Depth", depth.toString()) }
+            .build()
+        return (httpClient ?: sharedClient).newCall(request).execute().use { response ->
+            if (!response.isSuccessful && !(method == "MKCOL" && response.code == HTTP_METHOD_NOT_ALLOWED)) {
+                throw HttpFailure(response.code, response.message)
+            }
+            read(response)
         }
     }
 
-    private fun ensureBackupCollectionWith(dav: OkHttpSardine, config: WebDavConfig): String {
+    private fun <T> inBackupDirectory(config: WebDavConfig, operation: (String) -> T): T = runWebDav {
         webDavRequire(config.isComplete, R.string.webdav_config_incomplete)
         val appDir = config.url.directoryUrl().resolveDirectory(APP_DIR)
         val backupDir = appDir.resolveDirectory(BACKUP_DIR)
-        dav.createDirectoryIfMissing(appDir)
-        dav.createDirectoryIfMissing(backupDir)
-        return backupDir
-    }
-
-    private fun OkHttpSardine.createDirectoryIfMissing(url: String) {
         try {
-            createDirectory(url)
-        } catch (error: SardineException) {
-            if (error.statusCode != HTTP_METHOD_NOT_ALLOWED) throw error
+            operation(backupDir)
+        } catch (error: HttpFailure) {
+            if (error.statusCode != HTTP_NOT_FOUND && error.statusCode != HTTP_CONFLICT) throw error
+            request(config, appDir, "MKCOL") {}
+            request(config, backupDir, "MKCOL") {}
+            operation(backupDir)
         }
     }
 
     private inline fun <T> runWebDav(block: () -> T): T {
         return try {
             block()
-        } catch (error: SardineException) {
-            throw error.toReadableException()
         } catch (error: IOException) {
             throw error.toReadableException()
         }
-    }
-
-    private fun DavResource.toBackupFile(baseUrl: String): WebDavBackupFile? {
-        val name = name?.takeIf { it.endsWith(BACKUP_EXTENSION, ignoreCase = true) } ?: return null
-        return WebDavBackupFile(
-            name = name,
-            href = href.toString().toAbsoluteAgainst(baseUrl),
-            size = contentLength ?: 0L,
-            lastModified = modified?.formatWebDavDate(),
-        )
     }
 
     private fun String.directoryUrl(): String = normalizeSecureWebDavDirectoryUrl(this)
@@ -132,13 +121,11 @@ class WebDavClient(
         return runCatching { URI(baseUrl).resolve(this).toString() }.getOrDefault(this)
     }
 
-    private fun Date.formatWebDavDate(): String {
-        return DateTimeFormatter.RFC_1123_DATE_TIME.format(toInstant().atZone(ZoneOffset.UTC))
-    }
+    private class HttpFailure(val statusCode: Int, val responsePhrase: String) : IOException("$statusCode $responsePhrase")
 
     private fun IOException.toReadableException(): IOException {
         if (this is WebDavRequestException) return this
-        if (this is SardineException) {
+        if (this is HttpFailure) {
             val hintRes = when (statusCode) {
                 HTTP_BAD_REQUEST -> R.string.webdav_hint_bad_request
                 HTTP_UNAUTHORIZED -> R.string.webdav_hint_unauthorized
@@ -148,7 +135,7 @@ class WebDavClient(
             }
             val status = buildString {
                 append(statusCode)
-                responsePhrase?.takeIf(String::isNotBlank)?.let { append(" ").append(it) }
+                responsePhrase.takeIf(String::isNotBlank)?.let { append(" ").append(it) }
             }
             return if (hintRes == null) {
                 WebDavRequestException(R.string.webdav_request_failed_status, listOf(status), this)
@@ -168,15 +155,22 @@ class WebDavClient(
     }
 
     private companion object {
+        val sharedClient by lazy {
+            OkHttpClient.Builder().callTimeout(Duration.ofSeconds(25)).followSslRedirects(false).build()
+        }
+        val propertyRequest by lazy {
+            """<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getlastmodified/></d:prop></d:propfind>"""
+                .toRequestBody("application/xml; charset=utf-8".toMediaType())
+        }
         const val APP_DIR = "cursimple"
         const val BACKUP_DIR = "backups"
-        const val BACKUP_EXTENSION = ".json"
         const val BACKUP_MEDIA_TYPE = "application/vnd.cursimple.backup+json"
         const val HTTP_BAD_REQUEST = 400
         const val HTTP_UNAUTHORIZED = 401
         const val HTTP_FORBIDDEN = 403
         const val HTTP_NOT_FOUND = 404
         const val HTTP_METHOD_NOT_ALLOWED = 405
+        const val HTTP_CONFLICT = 409
     }
 }
 

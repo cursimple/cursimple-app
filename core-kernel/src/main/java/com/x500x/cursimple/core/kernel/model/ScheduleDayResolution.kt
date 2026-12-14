@@ -11,12 +11,10 @@ data class ScheduleDayResolution(
     val holidayNameRes: Int? = null,
     /** Mark make-up workdays that replace otherwise nonworking days. */
     val isMakeUpWorkday: Boolean = false,
-    /**
-     * Optional partial-swap interval; resolve actual courses through
-     * [temporaryScheduleCourseSourceDate].
-     */
     val makeUpNodeRange: IntRange? = null,
-)
+) {
+    fun sourceDateFor(course: CourseItem): LocalDate? = resolveCourseSource(date, course, sourceDate, makeUpNodeRange)
+}
 
 /**
  * Apply manual day declarations, then explicit make-up overrides, then downloaded or bundled
@@ -28,9 +26,10 @@ fun resolveScheduleDay(
     holidayCalendar: HolidayCalendarSettings,
 ): ScheduleDayResolution {
     val userEntry = holidayCalendar.userEntryOn(date)
+    val makeUp = matchingTemporaryScheduleOverride(date, overrides)
     val effectiveEntry = when {
         userEntry != null -> userEntry
-        matchingTemporaryScheduleOverride(date, overrides) != null -> null
+        makeUp != null -> null
         else -> holidayCalendar.syncedEntryOn(date) ?: holidayCalendar.builtInEntryOn(date)
     }
     val holiday = effectiveEntry?.kind == HolidayEntryKind.Holiday
@@ -39,7 +38,7 @@ fun resolveScheduleDay(
         date.dayOfWeek.value >= 6
     return ScheduleDayResolution(
         date = date,
-        sourceDate = if (holiday) date else resolveTemporaryScheduleSourceDate(date, overrides),
+        sourceDate = if (holiday) date else makeUp?.sourceDateFor(date) ?: date,
         isHoliday = holiday,
         holidayName = if (holiday) effectiveEntry?.name?.takeIf { it.isNotBlank() } else null,
         holidayNameRes = when {
@@ -47,7 +46,7 @@ fun resolveScheduleDay(
             else -> builtInHolidayNameResOn(date) ?: effectiveEntry?.name?.let(::holidayNameResOfName)
         },
         isMakeUpWorkday = makeUpWorkday,
-        makeUpNodeRange = if (holiday) null else matchingTemporaryScheduleOverride(date, overrides)?.makeUpNodeRange(),
+        makeUpNodeRange = if (holiday) null else makeUp?.makeUpNodeRange(),
     )
 }
 
@@ -63,28 +62,43 @@ fun coursesScheduledOn(
     termStartDate: LocalDate?,
     includeCancelled: Boolean = false,
 ): List<CourseItem> {
-    val resolution = resolveScheduleDay(date, overrides, holidayCalendar)
-    val coursesById = courses.distinctBy { it.id }.associateBy { it.id }
-    val activeOn: (CourseItem, LocalDate) -> Boolean = { course, day ->
-        termStartDate == null || course.isActiveInTermWeekNumber(resolveTermWeekNumber(termStartDate, day))
+    val result = mutableListOf<CourseItem>()
+    forEachScheduledCourse(date, courses, overrides, holidayCalendar, termStartDate, includeCancelled) { course, _ ->
+        result.add(course)
     }
-    val movedIn = coursesMovedTo(
-        date = date,
-        overrides = overrides,
-        courseById = coursesById::get,
-        isOriginallyActive = activeOn,
+    result.sortWith(compareBy({ it.time.startNode }, { it.time.endNode }))
+    return result
+}
+
+internal fun forEachScheduledCourse(
+    date: LocalDate,
+    courses: List<CourseItem>,
+    overrides: List<TemporaryScheduleOverride>,
+    holidayCalendar: HolidayCalendarSettings,
+    termStartDate: LocalDate?,
+    includeCancelled: Boolean,
+    visit: (CourseItem, LocalDate) -> Unit,
+) {
+    val day = resolveScheduleDay(date, overrides, holidayCalendar)
+    if (!day.isHoliday) {
+        val sourceWeek = termStartDate?.let { resolveTermWeekNumber(it, day.sourceDate) }
+        val ownWeek = if (day.makeUpNodeRange == null) sourceWeek else termStartDate?.let { resolveTermWeekNumber(it, date) }
+        for (course in courses) {
+            val source = day.sourceDateFor(course) ?: continue
+            val week = if (source == day.sourceDate) sourceWeek else ownWeek
+            if (week != null && !course.isActiveInTermWeekNumber(week)) continue
+            if (isCourseMovedAwayFrom(date, course, overrides)) continue
+            if (includeCancelled || !isCourseTemporarilyCancelled(date, course, overrides)) visit(course, source)
+        }
+    }
+    if (overrides.isEmpty()) return
+    val movedIn = coursesMovedToWithOrigin(
+        date, overrides, courseById = { id -> courses.firstOrNull { it.id == id } },
+        isOriginallyActive = { course, from ->
+            termStartDate == null || course.isActiveInTermWeekNumber(resolveTermWeekNumber(termStartDate, from))
+        },
     )
-    val staying = if (resolution.isHoliday) {
-        emptyList()
-    } else {
-        courses
-            .filterNot { isCourseMovedAwayFrom(date, it, overrides) }
-            .filter { course ->
-                val source = temporaryScheduleCourseSourceDate(date, course, resolution.sourceDate, overrides)
-                source != null && activeOn(course, source)
-            }
+    for ((course, from) in movedIn) {
+        if (includeCancelled || !isCourseTemporarilyCancelled(date, course, overrides)) visit(course, from)
     }
-    return (staying + movedIn)
-        .let { all -> if (includeCancelled) all else all.filterNot { isCourseTemporarilyCancelled(date, it, overrides) } }
-        .sortedWith(compareBy({ it.time.startNode }, { it.time.endNode }))
 }

@@ -46,6 +46,8 @@ import com.x500x.cursimple.core.plugin.storage.PluginFileStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -142,6 +144,12 @@ internal fun ExtensionOwnedDocument(
     val token = remember(record.packageRevision, page, source, origin) { UUID.randomUUID().toString() }
     // Keep the document instance stable while its route is cached.
     val webView = remember(record.packageRevision) { ExtensionWebViewPool.acquire(context) }
+    val exports = remember(webView) { mutableMapOf<String, Job>() }
+    DisposableEffect(token) { onDispose { exports.values.toList().forEach { it.cancel() } } }
+    suspend fun downloadOwner(): String? {
+        val session = store.get(record.pluginId)
+        return session.account?.id?.takeIf(String::isNotBlank)?.let { "$currentOrigin:$it" }
+    }
     BackHandler(enabled = interactive) {
         webView.evaluateJavascript("window.__CurSimpleComponentHasBack === true") { handled ->
             if (handled == "true") webView.evaluateJavascript("window.dispatchEvent(new Event('cursimple-back'));", null)
@@ -291,15 +299,52 @@ internal fun ExtensionOwnedDocument(
                             val entry = downloads.save(url, attachment.name, attachment.type, manifest.userAgent)
                             extensionJson.encodeToJsonElement(ExtensionDownload.serializer(), entry)
                         }
-                        "media.downloads" -> extensionJson.encodeToJsonElement(
-                            kotlinx.serialization.builtins.ListSerializer(ExtensionDownload.serializer()), downloads.list(),
-                        )
-                        "media.openSaved" -> {
-                            val (entry, file) = downloads.file((payload["id"] as? JsonPrimitive)?.contentOrNull.orEmpty())
-                            openMedia(file, entry.mime)
+                        "media.exportSlides" -> {
+                            check(currentInteractive && PluginPermission.NetworkFetch in manifest.permissions) { "组件无法导出课件" }
+                            val exportId = payload.fieldText("exportId")
+                            require(exportId.matches(Regex("[a-zA-Z0-9_-]{1,64}"))) { "导出标识无效" }
+                            check(exportId !in exports) { "已有课件正在导出" }
+                            val session = store.get(record.pluginId)
+                            val owner = session.account?.id?.takeIf { it.isNotBlank() && session.loggedIn }
+                                ?.let { "$currentOrigin:$it" } ?: error("请重新登录组件")
+                            val export = ExtensionSlideExport.parse(payload, manifest.allowedHosts)
+                            check(webView.tag == callToken && currentInteractive) { "已离开组件页面" }
+                            exports[exportId] = coroutineContext[Job] ?: error("导出不可用")
+                            try {
+                                val entry = withTimeout(10 * 60_000L) {
+                                    ExtensionSlideExport.export(export, context.cacheDir, progress = { count ->
+                                        withContext(Dispatchers.Main.immediate) {
+                                            if (webView.tag == callToken) webView.evaluateJavascript(
+                                                "window.dispatchEvent(new CustomEvent('cursimple-export-progress',{detail:{id:${JsonPrimitive(exportId)},completed:$count}}));", null,
+                                            )
+                                        }
+                                    }) { file ->
+                                        check(withContext(Dispatchers.Main.immediate) { currentActions.isCurrent(record) }) { "组件已更新或移除" }
+                                        store.withDownloadSession(record.pluginId, session) {
+                                            downloads.saveGenerated(owner, export.key, export.name, export.mime, file)
+                                        }
+                                    }
+                                }
+                                extensionJson.encodeToJsonElement(ExtensionDownload.serializer(), entry)
+                            } catch (_: TimeoutCancellationException) {
+                                error("课件导出超时，请重试")
+                            } finally {
+                                exports.remove(exportId)
+                            }
+                        }
+                        "media.cancelSlideExport" -> {
+                            exports[payload.fieldText("exportId")]?.cancel()
                             JsonPrimitive(true)
                         }
-                        "media.delete" -> JsonPrimitive(downloads.delete((payload["id"] as? JsonPrimitive)?.contentOrNull.orEmpty()))
+                        "media.downloads" -> extensionJson.encodeToJsonElement(
+                            kotlinx.serialization.builtins.ListSerializer(ExtensionDownload.serializer()), downloads.visibleTo(downloadOwner()),
+                        )
+                        "media.openSaved", "media.shareSaved" -> {
+                            val (entry, file) = downloads.file(payload.fieldText("id"), downloadOwner())
+                            if (command == "media.shareSaved") shareExtensionFile(context, file, entry.mime) else openMedia(file, entry.mime)
+                            JsonPrimitive(true)
+                        }
+                        "media.delete" -> JsonPrimitive(downloads.delete(payload.fieldText("id"), downloadOwner()))
                         // Save only images belonging to the current content.
                         "media.saveImage" -> {
                             val url = (payload["url"] as? JsonPrimitive)?.contentOrNull.orEmpty()
@@ -331,7 +376,8 @@ internal fun ExtensionOwnedDocument(
                     }
                     buildJsonObject { put("ok", true); put("value", value) }
                 } catch (cancelled: CancellationException) {
-                    throw cancelled
+                    if (command != "media.exportSlides") throw cancelled
+                    buildJsonObject { put("ok", false); put("error", "已取消课件导出") }
                 } catch (failure: Exception) {
                     buildJsonObject { put("ok", false); put("error", failure.message ?: "组件调用失败") }
                 }
@@ -478,7 +524,7 @@ internal fun componentUiHtml(html: String, snapshot: JsonObject, token: String, 
  window.__CurSimpleComponentHasBack=false;
  window.__CurSimpleComponentReply=function(id,response){if(id==='legacy-sync'&&window.CurSimpleExtensionUiSetSyncing)window.CurSimpleExtensionUiSetSyncing(false);const p=pending.get(id);if(!p)return;pending.delete(id);clearTimeout(p.timer);response.ok?p.resolve(response.value):p.reject(new Error(response.error||'组件调用失败'));};
  window.__CurSimpleComponentPush=function(value){state=value;listeners.forEach(fn=>fn(state));if(window.CurSimpleExtensionUiSetData)window.CurSimpleExtensionUiSetData(state.data);};
- window.CurSimpleComponent=Object.freeze({capabilities:Object.freeze({sessionFetch:true,nativeWebSocket:true,orientation:true,layouts:Object.freeze(${layoutCapabilitiesJson()})}),version:${com.x500x.cursimple.core.plugin.PluginApiVersion.CURRENT},get state(){return state;},subscribe(fn){listeners.add(fn);fn(state);return()=>listeners.delete(fn);},request(command,payload){if(command==='ui.navigation')window.__CurSimpleComponentHasBack=payload?.canGoBack===true;return new Promise((resolve,reject)=>{const id=String(++seq);const timer=setTimeout(()=>{pending.delete(id);reject(new Error('操作超时，请重试'));},(command==='sync'||command==='item.markRead'||command==='notification.test')?185000:(command==='network.session.fetch'?Math.min(60000,Math.max(1000,Number(payload?.timeoutMs)||20000))+5000:45000));pending.set(id,{resolve,reject,timer});window.CurSimpleExtensionUi.request(token,id,command,JSON.stringify(payload||{}));});}});
+ window.CurSimpleComponent=Object.freeze({capabilities:Object.freeze({sessionFetch:true,slideExport:true,nativeWebSocket:true,orientation:true,layouts:Object.freeze(${layoutCapabilitiesJson()})}),version:${com.x500x.cursimple.core.plugin.PluginApiVersion.CURRENT},get state(){return state;},subscribe(fn){listeners.add(fn);fn(state);return()=>listeners.delete(fn);},request(command,payload){if(command==='ui.navigation')window.__CurSimpleComponentHasBack=payload?.canGoBack===true;return new Promise((resolve,reject)=>{const id=String(++seq);const timer=setTimeout(()=>{pending.delete(id);reject(new Error('操作超时，请重试'));},(command==='sync'||command==='item.markRead'||command==='notification.test')?185000:(command==='media.exportSlides'?610000:command==='network.session.fetch'?Math.min(60000,Math.max(1000,Number(payload?.timeoutMs)||20000))+5000:45000));pending.set(id,{resolve,reject,timer});window.CurSimpleExtensionUi.request(token,id,command,JSON.stringify(payload||{}));});}});
  const nativeFetch=window.fetch.bind(window), hosts=${extensionJson.encodeToString(kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.serializer<String>()), manifest.allowedHosts)}, network=${PluginPermission.NetworkFetch in manifest.permissions};
  const allowed=h=>hosts.some(x=>h===x||h.endsWith('.'+x));
  window.fetch=function(url,init){const u=new URL(typeof url==='string'?url:url.url,location.href),local=u.origin===location.origin&&u.pathname.startsWith('$ASSET_PREFIX');if(!local&&(!network||u.protocol!=='https:'||!allowed(u.hostname)))return Promise.reject(new Error('请求地址不在组件声明的站点内'));return nativeFetch(url,init);};

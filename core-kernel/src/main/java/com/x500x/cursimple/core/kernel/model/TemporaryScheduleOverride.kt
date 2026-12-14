@@ -2,6 +2,7 @@ package com.x500x.cursimple.core.kernel.model
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
@@ -26,7 +27,14 @@ data class TemporaryScheduleOverride(
     @SerialName("moveCourseId") val moveCourseId: String? = null,
     @SerialName("moveToStartNode") val moveToStartNode: Int? = null,
     @SerialName("moveToEndNode") val moveToEndNode: Int? = null,
-)
+) {
+    @Transient internal val target: LocalDate? = parseOverrideDate(targetDate)
+    @Transient internal val source: LocalDate? = parseOverrideDate(sourceDate)
+    @Transient private val start: LocalDate? = parseOverrideDate(startDate)
+    @Transient private val end: LocalDate? = parseOverrideDate(endDate)
+    val firstTarget: LocalDate? get() = target ?: if (start != null && end != null) minOf(start, end) else null
+    val lastTarget: LocalDate? get() = target ?: if (start != null && end != null) maxOf(start, end) else null
+}
 
 @Serializable
 enum class TemporaryScheduleOverrideType {
@@ -45,49 +53,48 @@ fun TemporaryScheduleOverride.containsDate(date: LocalDate): Boolean {
     return sourceDateFor(date) != null
 }
 
+private fun TemporaryScheduleOverride.targets(date: LocalDate): Boolean {
+    return date >= (firstTarget ?: return false) && date <= (lastTarget ?: return false)
+}
+
+fun TemporaryScheduleOverride.changesIndividualCoursesOn(date: LocalDate): Boolean = when (type) {
+    TemporaryScheduleOverrideType.MoveCourse -> source == date || target == date
+    TemporaryScheduleOverrideType.CancelCourse -> targets(date)
+    TemporaryScheduleOverrideType.MakeUp -> false
+}
+
 fun TemporaryScheduleOverride.sourceDateFor(date: LocalDate): LocalDate? {
     if (type != TemporaryScheduleOverrideType.MakeUp) return null
 
-    val explicitTarget = parseOverrideDate(targetDate)
-    val explicitSource = parseOverrideDate(sourceDate)
-    if (explicitTarget != null || explicitSource != null) {
-        return if (explicitTarget == date) explicitSource else null
-    }
+    if (target != null || source != null) return if (target == date) source else null
 
     val legacySourceDayOfWeek = sourceDayOfWeek?.takeIf { it in 1..7 } ?: return null
-    val start = parseOverrideDate(startDate) ?: return null
-    val end = parseOverrideDate(endDate) ?: return null
-    val normalizedStart = minOf(start, end)
-    val normalizedEnd = maxOf(start, end)
-    if (date.isBefore(normalizedStart) || date.isAfter(normalizedEnd)) return null
+    if (date < (firstTarget ?: return null) || date > (lastTarget ?: return null)) return null
     // Legacy weekday records use a persisted Monday anchor, independent of display week start.
     return date
         .with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
         .plusDays((legacySourceDayOfWeek - 1).toLong())
 }
 
-fun TemporaryScheduleOverride.targetDates(): List<LocalDate> {
-    val explicitTarget = parseOverrideDate(targetDate)
-    if (explicitTarget != null) return listOf(explicitTarget)
-
-    val start = parseOverrideDate(startDate) ?: return emptyList()
-    val end = parseOverrideDate(endDate) ?: return emptyList()
-    val normalizedStart = minOf(start, end)
-    val normalizedEnd = maxOf(start, end)
-    val days = ChronoUnit.DAYS.between(normalizedStart, normalizedEnd).toInt()
-    return (0..days).map { offset -> normalizedStart.plusDays(offset.toLong()) }
+fun TemporaryScheduleOverride.targetDates(from: LocalDate = LocalDate.MIN, through: LocalDate = LocalDate.MAX): List<LocalDate> {
+    val first = maxOf(firstTarget ?: return emptyList(), from)
+    val last = minOf(lastTarget ?: return emptyList(), through)
+    if (last < first) return emptyList()
+    if (last == first) return listOf(first)
+    val days = ChronoUnit.DAYS.between(first, last).toInt()
+    return (0..days).map { offset -> first.plusDays(offset.toLong()) }
 }
 
 fun TemporaryScheduleOverride.cancelsCourseOn(date: LocalDate, course: CourseItem): Boolean {
     if (type != TemporaryScheduleOverrideType.CancelCourse) return false
-    if (date !in targetDates()) return false
     val requiredCourseId = cancelCourseId?.takeIf { it.isNotBlank() }
     if (requiredCourseId != null && requiredCourseId != course.id) return false
     val start = cancelStartNode ?: return false
     val end = cancelEndNode ?: start
     val normalizedStart = minOf(start, end)
     val normalizedEnd = maxOf(start, end)
-    return course.time.startNode <= normalizedEnd && course.time.endNode >= normalizedStart
+    if (course.time.startNode > normalizedEnd || course.time.endNode < normalizedStart) return false
+    return targets(date)
 }
 
 /** Null for whole-day swaps, otherwise the affected period interval. */
@@ -107,11 +114,12 @@ fun temporaryScheduleCourseSourceDate(
     sourceDate: LocalDate,
     overrides: List<TemporaryScheduleOverride>,
 ): LocalDate? {
-    if (sourceDate == date) {
-        return date.takeIf { course.time.dayOfWeek == date.dayOfWeek.value }
-    }
-    val range = matchingTemporaryScheduleOverride(date, overrides)?.makeUpNodeRange()
-        ?: return sourceDate.takeIf { course.time.dayOfWeek == sourceDate.dayOfWeek.value }
+    val range = if (sourceDate == date) null else matchingTemporaryScheduleOverride(date, overrides)?.makeUpNodeRange()
+    return resolveCourseSource(date, course, sourceDate, range)
+}
+
+internal fun resolveCourseSource(date: LocalDate, course: CourseItem, sourceDate: LocalDate, range: IntRange?): LocalDate? {
+    if (range == null || sourceDate == date) return sourceDate.takeIf { course.time.dayOfWeek == it.dayOfWeek.value }
     val inRange = course.time.startNode <= range.last && course.time.endNode >= range.first
     return when {
         inRange && course.time.dayOfWeek == sourceDate.dayOfWeek.value -> sourceDate
@@ -135,7 +143,7 @@ fun isCourseMovedAwayFrom(
 ): Boolean = overrides.any { rule ->
     rule.type == TemporaryScheduleOverrideType.MoveCourse &&
         rule.moveCourseId == course.id &&
-        parseOverrideDate(rule.sourceDate) == date
+        rule.source == date
 }
 
 /** Whether [course] was individually moved into [date]. */
@@ -146,7 +154,7 @@ fun isCourseMovedTo(
 ): Boolean = overrides.any { rule ->
     rule.type == TemporaryScheduleOverrideType.MoveCourse &&
         rule.moveCourseId == course.id &&
-        parseOverrideDate(rule.targetDate) == date
+        rule.target == date
 }
 
 /**
@@ -169,18 +177,21 @@ fun coursesMovedToWithOrigin(
     isOriginallyActive: (CourseItem, LocalDate) -> Boolean = { _, _ -> true },
 ): List<Pair<CourseItem, LocalDate>> = overrides.mapNotNull { rule ->
     if (rule.type != TemporaryScheduleOverrideType.MoveCourse) return@mapNotNull null
-    if (parseOverrideDate(rule.targetDate) != date) return@mapNotNull null
-    val from = parseOverrideDate(rule.sourceDate) ?: return@mapNotNull null
+    if (rule.target != date) return@mapNotNull null
+    val from = rule.source ?: return@mapNotNull null
     val courseId = rule.moveCourseId ?: return@mapNotNull null
     val course = courseById(courseId) ?: return@mapNotNull null
     if (!isOriginallyActive(course, from)) return@mapNotNull null
     val nodes = rule.moveToNodeRange() ?: return@mapNotNull null
+    val changedPeriods = nodes.first != course.time.startNode || nodes.last != course.time.endNode
     course.copy(
         time = course.time.copy(
             dayOfWeek = date.dayOfWeek.value,
             startNode = nodes.first,
             endNode = nodes.last,
         ),
+        reminderStartTime = course.reminderStartTime.takeUnless { changedPeriods && !course.reminderOnly },
+        reminderEndTime = course.reminderEndTime.takeUnless { changedPeriods && !course.reminderOnly },
     ) to from
 }
 
@@ -208,10 +219,10 @@ fun planCourseMove(
     val movedIn = overrides.lastOrNull { rule ->
         rule.type == TemporaryScheduleOverrideType.MoveCourse &&
             rule.moveCourseId == courseId &&
-            parseOverrideDate(rule.targetDate) == from
+            rule.target == from
     }
     if (movedIn != null) {
-        val origin = parseOverrideDate(movedIn.sourceDate) ?: from
+        val origin = movedIn.source ?: from
         if (to == origin && backToNaturalNodes) {
             return CourseMovePlan(removeIds = listOf(movedIn.id))
         }
@@ -260,7 +271,7 @@ fun planRestoreCourse(
 ): CancelCoursePlan? {
     val matching = overrides.filter { it.cancelsCourseOn(date, course) }
     if (matching.isEmpty()) return CancelCoursePlan()
-    if (matching.any { it.targetDates().size > 1 }) return null
+    if (matching.any { it.firstTarget != it.lastTarget }) return null
     val remaining = overrides - matching.toSet()
     val keepCancelled = matching
         .filter { it.cancelCourseId.isNullOrBlank() }
@@ -286,7 +297,7 @@ fun matchingTemporaryScheduleOverride(
     date: LocalDate,
     overrides: List<TemporaryScheduleOverride>,
 ): TemporaryScheduleOverride? {
-    return overrides.asReversed().firstOrNull { it.containsDate(date) }
+    return overrides.lastOrNull { it.containsDate(date) }
 }
 
 fun resolveTemporaryScheduleSourceDate(
@@ -325,4 +336,4 @@ fun weekdayLabel(dayOfWeek: Int): String = when (dayOfWeek) {
 }
 
 private fun parseOverrideDate(value: String): LocalDate? =
-    runCatching { LocalDate.parse(value) }.getOrNull()
+    if (value.isEmpty()) null else runCatching { LocalDate.parse(value) }.getOrNull()

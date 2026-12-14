@@ -96,9 +96,9 @@ internal fun pluginWebStatusText(status: PluginWebStatus): String = when (status
         stringResource(R.string.plugin_web_status_console_error, status.message.orEmpty())
     is PluginWebStatus.Packets -> buildString {
         append(stringResource(R.string.plugin_web_status_packets, status.captured, status.required))
-        if (status.cookies > 0) append(" · cookies ${status.cookies}")
-        if (status.localStorage > 0) append(" · localStorage ${status.localStorage}")
-        if (status.sessionStorage > 0) append(" · sessionStorage ${status.sessionStorage}")
+        if (status.cookies > 0) append("，cookies ${status.cookies}")
+        if (status.localStorage > 0) append("，localStorage ${status.localStorage}")
+        if (status.sessionStorage > 0) append("，sessionStorage ${status.sessionStorage}")
     }
     PluginWebStatus.WaitingData -> stringResource(R.string.plugin_web_status_waiting_data)
     is PluginWebStatus.Loading -> stringResource(R.string.plugin_web_status_loading, status.progress)

@@ -62,10 +62,11 @@
     <string name="widget_status_finished">已結束</string>
 
     <string name="widget_countdown_minutes">%1$d分鐘後</string>
+    <string name="widget_countdown_clock">還有 %1$s</string>
     <string name="widget_countdown_hours">%1$d小時後</string>
     <string name="widget_countdown_hours_minutes">%1$d小時%2$d分後</string>
 
-    <string name="widget_node_range">%1$d-%2$d節</string>
+    <string name="widget_node_range">%1$s節</string>
     <string name="widget_course_subtitle_placeholder">待定呀</string>
     <string name="widget_exam_title">考試 %1$s</string>
     <string name="widget_course_reminder_badge">鬧鐘</string>

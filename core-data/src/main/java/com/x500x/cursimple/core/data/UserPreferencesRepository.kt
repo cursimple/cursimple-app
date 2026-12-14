@@ -29,6 +29,7 @@ import com.x500x.cursimple.core.reminder.model.DEFAULT_APP_ALARM_REPEAT_INTERVAL
 import com.x500x.cursimple.core.reminder.model.DEFAULT_APP_ALARM_RING_DURATION_SECONDS
 import com.x500x.cursimple.core.reminder.model.AlarmAlertMode
 import com.x500x.cursimple.core.reminder.model.ReminderAlarmBackend
+import com.x500x.cursimple.core.reminder.model.ReminderAlarmSettings
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.time.LocalDate
@@ -420,6 +421,42 @@ private fun srgbChannelToLinear(channelByte: Int): Double {
     }
 }
 
+/**
+ * Contextual dismissible banner reminders displayed at the top of the schedule screen.
+ */
+data class ScheduleBannerPreferences(
+    val enabled: Boolean = true,
+    /** Show an upcoming-class banner shortly before class starts. */
+    val upcomingClassEnabled: Boolean = true,
+    /** Minutes ahead of class start when the upcoming-class banner appears. */
+    val upcomingClassMinutes: Int = DEFAULT_UPCOMING_MINUTES,
+    /** Show banners for holidays, makeup workdays, and traditional/public festivals. */
+    val festivalsEnabled: Boolean = true,
+    /** Show banners for the 24 solar terms with brief seasonal notes. */
+    val solarTermsEnabled: Boolean = true,
+    /** Show gentle daily schedule tips. */
+    val dailyTipsEnabled: Boolean = true,
+) {
+    companion object {
+        const val DEFAULT_UPCOMING_MINUTES = 15
+        const val MIN_UPCOMING_MINUTES = 5
+        const val MAX_UPCOMING_MINUTES = 90
+        val SUPPORTED_UPCOMING_MINUTES = listOf(10, 15, 20, 30, 45, 60)
+
+        fun coerceUpcomingMinutes(value: Int): Int =
+            value.coerceIn(MIN_UPCOMING_MINUTES, MAX_UPCOMING_MINUTES)
+    }
+}
+
+/** Per-day dismissed schedule banner keys persisted across restarts for the same day only. */
+data class DismissedScheduleBanners(
+    val date: String = "",
+    val ids: Set<String> = emptySet(),
+) {
+    fun dismissedFor(targetDate: LocalDate): Set<String> =
+        if (date == targetDate.toString()) ids else emptySet()
+}
+
 data class UserPreferences(
     val themeMode: ThemeMode = ThemeMode.Light,
     val themeAccent: ThemeAccent = ThemeAccent.Green,
@@ -435,6 +472,8 @@ data class UserPreferences(
     val scheduleBackground: ScheduleBackgroundPreferences = ScheduleBackgroundPreferences(),
     val scheduleDisplay: ScheduleDisplayPreferences = ScheduleDisplayPreferences(),
     val scheduleEventReminder: EventReminderPreferences = EventReminderPreferences(),
+    val scheduleBanner: ScheduleBannerPreferences = ScheduleBannerPreferences(),
+    val dismissedScheduleBanners: DismissedScheduleBanners = DismissedScheduleBanners(),
     val pluginTimetableRowVisibility: Map<String, Map<String, Boolean>> = emptyMap(),
     val scheduleCustomColorsAdaptToTheme: Boolean = false,
     val enabledPluginIds: Set<String> = emptySet(),
@@ -551,6 +590,13 @@ interface UserPreferencesRepository {
     suspend fun setClassNoticeEnabled(enabled: Boolean)
     suspend fun setScheduleEventReminderEnabled(enabled: Boolean)
     suspend fun setScheduleEventReminderAdvanceMinutes(minutes: Int)
+    suspend fun setScheduleBannerEnabled(enabled: Boolean) {}
+    suspend fun setScheduleBannerUpcomingClassEnabled(enabled: Boolean) {}
+    suspend fun setScheduleBannerUpcomingClassMinutes(minutes: Int) {}
+    suspend fun setScheduleBannerFestivalsEnabled(enabled: Boolean) {}
+    suspend fun setScheduleBannerSolarTermsEnabled(enabled: Boolean) {}
+    suspend fun setScheduleBannerDailyTipsEnabled(enabled: Boolean) {}
+    suspend fun dismissScheduleBanner(date: LocalDate, bannerId: String) {}
 
     suspend fun setClassNoticeAdvanceMinutes(minutes: Int)
 
@@ -669,9 +715,9 @@ interface UserPreferencesRepository {
     suspend fun setPluginUpdateOptions(autoCheck: Boolean, badge: Boolean, intervalHours: Int)
     suspend fun setIgnoredUpdateVersionCode(versionCode: Int?)
 
-    suspend fun setUpdateNotice(versionCode: Int, versionName: String)
+    suspend fun setUpdateNotice(versionCode: Int, versionName: String, expectedBetaChannel: Boolean? = null)
 
-    suspend fun clearUpdateNotice()
+    suspend fun clearUpdateNotice(expectedBetaChannel: Boolean? = null)
 
     suspend fun setMutedUpdateVersionCode(versionCode: Int?)
     suspend fun setPluginRegistryRepo(repo: String)
@@ -916,6 +962,15 @@ private fun MutablePreferences.restoreEntry(entry: PreferencesBackupEntry) {
         }
     }
 }
+
+fun UserPreferences.toReminderAlarmSettings(): ReminderAlarmSettings = ReminderAlarmSettings(
+    backend = alarmBackend,
+    ringtoneUri = alarmRingtoneUri,
+    alertMode = alarmAlertMode,
+    ringDurationSeconds = alarmRingDurationSeconds,
+    repeatIntervalSeconds = alarmRepeatIntervalSeconds,
+    repeatCount = alarmRepeatCount,
+)
 
 fun UserPreferences.reminderDayPolicy(): ReminderDayPolicy = ReminderDayPolicy(
     skipOnHoliday = skipRemindersOnHoliday,

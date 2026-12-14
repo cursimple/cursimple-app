@@ -57,7 +57,7 @@
                 android:textSize="14sp"
                 android:textStyle="bold" />
 
-            <TextView
+            <Chronometer
                 android:id="@+id/next_course_badge"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"

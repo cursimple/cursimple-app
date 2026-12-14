@@ -26,10 +26,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import com.x500x.cursimple.feature.plugin.ui.AppModalBottomSheet
+import com.x500x.cursimple.feature.plugin.ui.pressFeedback
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -62,6 +64,8 @@ internal fun TodayOverviewSheet(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("today-overview-sheet"),
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
     ) {
         LazyColumn(
             Modifier.fillMaxWidth().heightIn(max = 620.dp),
@@ -122,7 +126,11 @@ internal fun TodayOverviewSheet(
                                     val text = if (!slot.label.isNullOrBlank()) {
                                         slot.label
                                     } else if (slot.descriptionRes == R.string.schedule_today_free_nodes) {
-                                        stringResource(slot.descriptionRes, slot.startNode, slot.endNode)
+                                        if (slot.startNode == slot.endNode) {
+                                            stringResource(R.string.schedule_today_free_node, slot.startNode)
+                                        } else {
+                                            stringResource(slot.descriptionRes, slot.startNode, slot.endNode)
+                                        }
                                     } else {
                                         stringResource(slot.descriptionRes)
                                     }
@@ -246,11 +254,23 @@ private fun TimelineRow(
             }
         }
         val current = status == TodayItemStatus.Current
+        val haptics = com.x500x.cursimple.feature.plugin.ui.rememberAppHaptics()
+        val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
         Surface(
-            onClick = onClick,
+            onClick = {
+                haptics.click()
+                onClick()
+            },
+            interactionSource = press,
             shape = RoundedCornerShape(18.dp),
-            color = if (current) colors.primaryContainer else colors.surfaceVariant,
-            modifier = Modifier.weight(1f),
+            color = if (current) colors.primaryContainer else colors.surfaceVariant.copy(alpha = 0.55f),
+            border = androidx.compose.foundation.BorderStroke(
+                1.dp,
+                if (current) colors.primary.copy(alpha = 0.35f) else colors.outlineVariant.copy(alpha = 0.45f),
+            ),
+            modifier = Modifier
+                .weight(1f)
+                .let { mod -> with(mod) { pressFeedback(press) } },
         ) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(

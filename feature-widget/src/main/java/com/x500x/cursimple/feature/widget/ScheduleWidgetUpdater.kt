@@ -12,59 +12,65 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.x500x.cursimple.core.reminder.logging.ReminderLogger
 import kotlinx.coroutines.CoroutineScope
-import com.x500x.cursimple.core.data.event.DataStoreScheduleEventRepository
-import com.x500x.cursimple.core.data.term.DataStoreTermProfileRepository
-import com.x500x.cursimple.core.data.widget.DataStoreWidgetPreferencesRepository
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
 object ScheduleWidgetUpdater {
+    private val refreshLock = Mutex()
+
     suspend fun refreshAll(context: Context) = withContext(Dispatchers.Default) {
         val app = context.applicationContext
-        ScheduleWidgetDataSource.invalidate()
-        NextCourseDataSource.invalidate()
-        ReminderDataSource.invalidate()
-        ScheduleGlanceWidgetReceiver.updateWidgets(app)
-        val nextCourseData = NextCourseGlanceWidgetReceiver.updateWidgetsAndGetData(app)
-        CourseCapsuleWidgetReceiver.updateWidgets(app, sharedData = nextCourseData)
-        ReminderGlanceWidgetReceiver.updateWidgets(app)
-        CalendarWidgetReceiver.updateWidgets(app)
+        refreshLock.withLock { refresh(app, null) }
         PendingTaskWidgetReceiver.updateWidgets(app)
         MemoTodoWidgetReceiver.updateWidgets(app)
-        rescheduleBoundaryRefresh(app)
-        runCatching {
-            WidgetAlarmGuardScheduler.ensureScheduled(app)
-        }.onFailure { error ->
-            ReminderLogger.warn("widget.alarm_guard.ensure_on_refresh.failure", emptyMap(), error)
-        }
     }
 
     /** Events only reach the day list and the calendar. */
     suspend fun refreshForEvents(context: Context) = withContext(Dispatchers.Default) {
         val app = context.applicationContext
-        ScheduleWidgetDataSource.invalidate()
-        ScheduleGlanceWidgetReceiver.updateWidgets(app)
-        CalendarWidgetReceiver.updateWidgets(app)
-        rescheduleBoundaryRefresh(app)
+        refreshLock.withLock {
+            ScheduleWidgetDataSource.invalidate()
+            ScheduleGlanceWidgetReceiver.updateWidgets(app)
+            CalendarWidgetReceiver.updateWidgets(app)
+        }
     }
 
-    internal suspend fun rescheduleBoundaryRefresh(context: Context) {
-        runCatching {
-            val preferences = DataStoreWidgetPreferencesRepository(context)
-            // Null timing means unavailable data; preserve scheduled boundaries until an actual profile is read.
-            val profile = preferences.timingProfileFlow.first() ?: return@runCatching
-            val events = if (preferences.themePreferencesFlow.first().showEvents) {
-                DataStoreScheduleEventRepository(context, DataStoreTermProfileRepository(context)).eventsFlow.first()
-            } else {
-                emptyList()
+    internal suspend fun refreshDue(context: Context) = refreshLock.withLock {
+        val app = context.applicationContext
+        val due = WidgetBoundaryRefreshScheduler.due(app, System.currentTimeMillis())
+        if (due.isEmpty()) return@withLock
+        try {
+            refresh(app, due)
+        } finally {
+            WidgetBoundaryRefreshScheduler.ensureScheduled(app)
+        }
+    }
+
+    private suspend fun refresh(app: Context, due: Map<String, IntArray>?) {
+        if (due == null || "next" in due || CourseCapsuleWidgetReceiver.CATALOG_ID in due) {
+            NextCourseDataSource.invalidate()
+            val data = if (due == null || "next" in due) {
+                NextCourseGlanceWidgetReceiver.updateWidgetsAndGetData(app, due?.get("next"))
+            } else null
+            if (due == null || CourseCapsuleWidgetReceiver.CATALOG_ID in due) {
+                CourseCapsuleWidgetReceiver.updateWidgets(app, due?.get(CourseCapsuleWidgetReceiver.CATALOG_ID), data)
             }
-            WidgetBoundaryRefreshScheduler.reschedule(context, profile.slotTimes, events = events)
-        }.onFailure { error ->
-            ReminderLogger.warn("widget.boundary_refresh.reschedule.failure", emptyMap(), error)
+        }
+        if (due == null || "today" in due) {
+            ScheduleWidgetDataSource.invalidate()
+            ScheduleGlanceWidgetReceiver.updateWidgets(app, due?.get("today"))
+        }
+        if (due == null || "reminder" in due) {
+            ReminderDataSource.invalidate()
+            ReminderGlanceWidgetReceiver.updateWidgets(app, due?.get("reminder"))
+        }
+        if (due == null || CalendarWidgetReceiver.CATALOG_ID in due) {
+            CalendarWidgetReceiver.updateWidgets(app, due?.get(CalendarWidgetReceiver.CATALOG_ID))
         }
     }
 }
@@ -77,10 +83,11 @@ object ScheduleWidgetWorkScheduler {
         ).build()
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(
             UNIQUE_WORK_NAME,
-            ExistingPeriodicWorkPolicy.UPDATE,
+            ExistingPeriodicWorkPolicy.KEEP,
             request,
         )
         ScheduleWidgetRefreshAlarmScheduler.cancel(context)
+        WidgetBoundaryRefreshScheduler.initialize(context)
         WidgetAlarmGuardScheduler.ensureScheduled(context)
     }
 

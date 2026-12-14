@@ -11,6 +11,7 @@ import com.x500x.cursimple.core.data.event.ScheduleEventRepository
 import com.x500x.cursimple.core.data.memo.MemoRepository
 import com.x500x.cursimple.core.kernel.model.MemoNote
 import com.x500x.cursimple.core.kernel.model.ScheduleEvent
+import com.x500x.cursimple.core.data.ScheduleImportStore
 import com.x500x.cursimple.core.data.ScheduleRepository
 import com.x500x.cursimple.core.data.note.CourseNote
 import com.x500x.cursimple.core.data.note.CourseNoteIndex
@@ -22,7 +23,6 @@ import com.x500x.cursimple.core.kernel.model.CourseCategory
 import com.x500x.cursimple.core.kernel.model.CourseItem
 import com.x500x.cursimple.core.kernel.model.allCoursesWith
 import com.x500x.cursimple.core.kernel.model.CourseTimeSlot
-import com.x500x.cursimple.core.kernel.model.DailySchedule
 import com.x500x.cursimple.core.kernel.model.TermSchedule
 import com.x500x.cursimple.core.kernel.model.asExternalImport
 import com.x500x.cursimple.core.kernel.model.TermTimingProfile
@@ -56,6 +56,8 @@ import com.x500x.cursimple.core.reminder.model.ReminderRule
 import com.x500x.cursimple.core.reminder.model.ReminderSyncReason
 import com.x500x.cursimple.core.reminder.model.ReminderScopeType
 import com.x500x.cursimple.core.reminder.model.ReminderTimeRange
+import com.x500x.cursimple.core.reminder.emptySystemAlarmSyncSummary
+import com.x500x.cursimple.core.reminder.mergeManualCoursesForReminders
 import com.x500x.cursimple.core.reminder.model.SystemAlarmSyncSummary
 import com.x500x.cursimple.core.reminder.model.SystemAlarmRecord
 import com.x500x.cursimple.core.reminder.model.EditableAppAlarmSettings
@@ -153,7 +155,7 @@ class ScheduleViewModel(
     private val onAlarmSyncChecked: suspend () -> Unit = {},
     private val resolveTimingProfile: suspend () -> TermTimingProfile? = { null },
     private val timingProfileFlow: Flow<TermTimingProfile?> = flowOf(null),
-    private val createTermAndActivate: suspend (String) -> Unit = {},
+    private val scheduleImports: ScheduleImportStore,
     private val scheduleEventRepository: ScheduleEventRepository? = null,
     private val memoRepository: MemoRepository? = null,
     private val attendanceRepository: com.x500x.cursimple.core.data.attendance.AttendanceRepository? = null,
@@ -467,7 +469,7 @@ class ScheduleViewModel(
         }
     }
 
-    fun setCourseNote(course: CourseItem, text: String) {
+    fun setCourseNote(course: CourseItem, text: String, sessionDate: LocalDate? = null) {
         val repository = courseNoteRepository ?: return
         val accepted = when (val result = validateCourseNote(text)) {
             is CourseNoteInput.Accepted -> result.text
@@ -480,7 +482,7 @@ class ScheduleViewModel(
         }
         val courses = _uiState.value.noteMatchCourses()
         viewModelScope.launch {
-            runCatching { repository.setNote(courses, course, accepted) }
+            runCatching { repository.setNote(courses, course, accepted, sessionDate?.toString()) }
                 .onFailure { error ->
                     _uiState.update {
                         it.copy(statusMessage = error.message ?: text(R.string.schedule_status_note_save_failed))
@@ -630,7 +632,11 @@ class ScheduleViewModel(
     fun resizeManualCourse(courseId: String, time: CourseTimeSlot) {
         viewModelScope.launch {
             applyManualCourseTime(courseId, time) {
-                val changed = text(R.string.schedule_status_course_span_changed, time.startNode, time.endNode)
+                val localized = resources
+                val changed = localized.getString(
+                    R.string.schedule_status_course_span_changed,
+                    localized.resources.schedulePeriodText(time.startNode, time.endNode),
+                )
                 if (_uiState.value.timingProfile?.findSlot(time.startNode, time.endNode) == null) {
                     "$changed ${text(R.string.schedule_status_course_time_unresolved)}"
                 } else {
@@ -916,96 +922,42 @@ class ScheduleViewModel(
         schedule: TermSchedule?,
         manualCourses: List<CourseItem>,
         asNewTermNamed: String? = null,
+        startDate: LocalDate? = null,
         onComplete: (Result<Pair<Int, Int>>) -> Unit = {},
     ) {
         viewModelScope.launch {
             runCatching {
-                if (!asNewTermNamed.isNullOrBlank()) {
-                    createTermAndActivate(asNewTermNamed)
+                scheduleImports.save(schedule?.asExternalImport(), manualCourses, asNewTermNamed, startDate) {
+                    reconcileTodaySystemClockAlarms(ReminderSyncReason.ScheduleChanged)
                 }
-                writeImportedSchedule(schedule?.asExternalImport(), manualCourses)
+                (schedule?.dailySchedules?.sumOf { it.courses.size } ?: 0) to manualCourses.size
             }.let(onComplete)
         }
     }
 
-    /** Save identical or initial imports directly; ask only when replacing changed content. */
-    private suspend fun stageImportedSchedule(
-        schedule: TermSchedule?,
-        manualCourses: List<CourseItem>?,
-        timingProfile: TermTimingProfile? = null,
-        suggestedTermName: String = "",
-        importedTimingProfileName: String? = null,
-    ): Boolean {
-        val current = _uiState.value.schedule
-        val diff = diffSchedules(current, schedule)
-        val currentIsEmpty = current == null ||
-            current.dailySchedules.all { day -> day.courses.none { !it.hidden } }
-        if (currentIsEmpty || !diff.hasChanges) {
-            writeImportedSchedule(schedule, manualCourses)
-            if (importedTimingProfileName != null && timingProfile != null) {
-                onSchoolTimingImported(importedTimingProfileName, timingProfile)
-            }
-            return false
-        }
-        _uiState.update {
-            it.copy(
-                pendingImport = PendingScheduleImport(
-                    schedule = schedule,
-                    manualCourses = manualCourses,
-                    timingProfile = timingProfile,
-                    diff = diff,
-                    suggestedTermName = suggestedTermName,
-                    importedTimingProfileName = importedTimingProfileName,
-                ),
-            )
-        }
-        return true
-    }
+    fun confirmPendingImportOverwrite() = confirmPendingImport(null)
 
-    fun confirmPendingImportOverwrite() {
+    fun confirmPendingImportAsNewTerm(termName: String) = confirmPendingImport(termName)
+
+    private fun confirmPendingImport(termName: String?) {
         val pending = _uiState.value.pendingImport ?: return
         viewModelScope.launch {
-            _uiState.update { it.copy(pendingImport = null) }
-            runCatching {
-                writeImportedSchedule(pending.schedule, pending.manualCourses)
-                completePendingImportTiming(pending)
-            }
-                .onSuccess {
+            _uiState.update { it.copy(pendingImport = null, isSyncing = true) }
+            runCatching { savePluginImport(pending, termName) }
+                .onSuccess { profile ->
                     _uiState.update { state ->
                         state.copy(
+                            isSyncing = false,
                             schedule = pending.schedule ?: state.schedule,
-                            statusMessage = text(R.string.schedule_status_import_overwritten),
+                            timingProfile = profile ?: state.timingProfile,
+                            statusMessage = if (termName == null) text(R.string.schedule_status_import_overwritten)
+                                else text(R.string.schedule_status_import_new_term, termName),
                         )
                     }
                 }
                 .onFailure { error ->
                     _uiState.update {
-                        it.copy(statusMessage = text(R.string.schedule_status_import_failed, error.message.orEmpty()))
-                    }
-                }
-        }
-    }
-
-    fun confirmPendingImportAsNewTerm(termName: String) {
-        val pending = _uiState.value.pendingImport ?: return
-        viewModelScope.launch {
-            _uiState.update { it.copy(pendingImport = null) }
-            runCatching {
-                createTermAndActivate(termName)
-                writeImportedSchedule(pending.schedule, pending.manualCourses)
-                completePendingImportTiming(pending)
-            }
-                .onSuccess {
-                    _uiState.update { state ->
-                        state.copy(
-                            schedule = pending.schedule ?: state.schedule,
-                            statusMessage = text(R.string.schedule_status_import_new_term, termName),
-                        )
-                    }
-                }
-                .onFailure { error ->
-                    _uiState.update {
-                        it.copy(statusMessage = text(R.string.schedule_status_import_failed, error.message.orEmpty()))
+                        it.copy(isSyncing = false, statusMessage = text(R.string.schedule_status_import_failed, error.message.orEmpty()))
                     }
                 }
         }
@@ -1015,35 +967,25 @@ class ScheduleViewModel(
         _uiState.update { it.copy(pendingImport = null) }
     }
 
-    private suspend fun completePendingImportTiming(pending: PendingScheduleImport) {
-        val profile = pending.timingProfile ?: return
-        pending.importedTimingProfileName?.let { onSchoolTimingImported(it, profile) }
-        val schedule = mergeManualCoursesForReminders(pending.schedule, _uiState.value.manualCourses)
-        if (schedule != null) {
-            syncTodaySystemClockAlarms(
-                pluginId = _uiState.value.pluginId,
-                schedule = schedule,
-                timingProfile = profile,
-                reason = ReminderSyncReason.ScheduleChanged,
-            )
+    private suspend fun savePluginImport(pending: PendingScheduleImport, termName: String?): TermTimingProfile? =
+        scheduleImports.save(pending.schedule, pending.manualCourses, termName, null) {
+            val profile = normalizeTimingProfile(pending.timingProfile)
+            reconcileTodaySystemClockAlarms(ReminderSyncReason.ScheduleChanged)
+            if (pending.importedTimingProfileName != null && profile != null) {
+                onSchoolTimingImported(pending.importedTimingProfileName, profile)
+            }
+            val schedule = mergeManualCoursesForReminders(pending.schedule, _uiState.value.manualCourses)
+            if (schedule != null) {
+                syncTodaySystemClockAlarms(
+                    pluginId = _uiState.value.pluginId,
+                    schedule = schedule,
+                    timingProfile = profile,
+                    reason = ReminderSyncReason.ScheduleChanged,
+                )
+            }
+            onSyncCompleted(profile)
+            profile
         }
-        onSyncCompleted(profile)
-    }
-
-    private suspend fun writeImportedSchedule(
-        schedule: TermSchedule?,
-        manualCourses: List<CourseItem>?,
-    ): Pair<Int, Int> {
-        if (schedule != null) {
-            scheduleRepository.saveSchedule(schedule)
-        }
-        if (manualCourses != null) {
-            manualCourseRepository.replaceAll(manualCourses)
-        }
-        reconcileTodaySystemClockAlarms(ReminderSyncReason.ScheduleChanged)
-        val importedCourseCount = schedule?.dailySchedules?.sumOf { it.courses.size } ?: 0
-        return importedCourseCount to (manualCourses?.size ?: 0)
-    }
 
     fun removeReminderRule(ruleId: String) {
         viewModelScope.launch {
@@ -1590,31 +1532,25 @@ class ScheduleViewModel(
                     }
                     return
                 }
-                var syncedTimingProfile: TermTimingProfile? = null
-                var awaitingImportDecision = false
+                val current = _uiState.value.schedule
                 val schoolName = _uiState.value.pendingWebSession
                     ?.takeIf { it.pluginId == SchoolPortalCatalog.PLUGIN_ID }?.title
+                val pending: PendingScheduleImport
+                val awaitingImportDecision: Boolean
+                val syncedTimingProfile: TermTimingProfile?
                 try {
-                    syncedTimingProfile = normalizeTimingProfile(result.timingProfile)
-                    // Review changed imports before replacement; identical and initial imports save directly.
-                    awaitingImportDecision = withContext(ioDispatcher) {
-                        stageImportedSchedule(
-                            schedule = schedule,
-                            manualCourses = null,
-                            timingProfile = syncedTimingProfile,
-                            suggestedTermName = text(R.string.schedule_import_new_term_default),
-                            importedTimingProfileName = schoolName,
-                        )
-                    }
-                    if (!awaitingImportDecision) {
-                        syncTodaySystemClockAlarms(
-                            pluginId = _uiState.value.pluginId,
-                            schedule = mergeManualCoursesForReminders(schedule, _uiState.value.manualCourses) ?: schedule,
-                            timingProfile = syncedTimingProfile,
-                            reason = ReminderSyncReason.ScheduleChanged,
-                        )
-                        onSyncCompleted(syncedTimingProfile)
-                    }
+                    val diff = withContext(ioDispatcher) { diffSchedules(current, schedule) }
+                    pending = PendingScheduleImport(
+                        schedule = schedule,
+                        manualCourses = null,
+                        timingProfile = result.timingProfile,
+                        diff = diff,
+                        suggestedTermName = text(R.string.schedule_import_new_term_default),
+                        importedTimingProfileName = schoolName,
+                    )
+                    awaitingImportDecision = diff.hasChanges &&
+                        current?.dailySchedules?.any { day -> day.courses.any { !it.hidden } } == true
+                    syncedTimingProfile = if (awaitingImportDecision) null else savePluginImport(pending, null)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Throwable) {
@@ -1655,6 +1591,7 @@ class ScheduleViewModel(
                     it.copy(
                         isSyncing = false,
                         pendingWebSession = null,
+                        pendingImport = pending.takeIf { awaitingImportDecision },
                         schedule = if (awaitingImportDecision) it.schedule else schedule,
                         uiSchema = result.uiSchema,
                         timingProfile = syncedTimingProfile ?: it.timingProfile,
@@ -1848,40 +1785,6 @@ private fun courseTitleById(state: ScheduleUiState, courseId: String): String? =
         .firstOrNull { it.id == courseId }
         ?.title
 
-private fun mergeManualCoursesForReminders(
-    schedule: TermSchedule?,
-    manualCourses: List<CourseItem>,
-): TermSchedule? {
-    if (schedule == null && manualCourses.isEmpty()) return null
-    val allCourses = schedule.allCoursesWith(manualCourses)
-    val dailySchedules = allCourses
-        .groupBy { it.time.dayOfWeek }
-        .toSortedMap()
-        .map { (day, courses) ->
-            DailySchedule(
-                dayOfWeek = day,
-                courses = courses.sortedWith(
-                    compareBy<CourseItem> { it.time.startNode }
-                        .thenBy { it.time.endNode }
-                        .thenBy { it.title },
-                ),
-            )
-        }
-    return TermSchedule(
-        termId = schedule?.termId ?: "manual",
-        updatedAt = schedule?.updatedAt ?: OffsetDateTime.now().toString(),
-        dailySchedules = dailySchedules,
-    )
-}
-
-private fun emptySystemAlarmSyncSummary(): SystemAlarmSyncSummary = SystemAlarmSyncSummary(
-    submittedCount = 0,
-    createdCount = 0,
-    skippedExistingCount = 0,
-    skippedUnrepresentableCount = 0,
-    results = emptyList(),
-)
-
 internal fun String.placeholderGroupId(): String =
     replace(Regex("""(?:-[1-7])+$"""), "").lowercase(Locale.ROOT)
 
@@ -1891,7 +1794,7 @@ internal const val COURSE_RULE_PREFIX = "课程提醒："
 
 private const val LEGACY_COURSE_RULE_PREFIX = "提醒 "
 
-internal fun courseReminderCandidateScope(course: CourseItem): FirstCourseCandidateScope =
+fun courseReminderCandidateScope(course: CourseItem): FirstCourseCandidateScope =
     FirstCourseCandidateScope(
         daysOfWeek = listOf(course.time.dayOfWeek),
         weeks = course.weeks,
@@ -1900,16 +1803,16 @@ internal fun courseReminderCandidateScope(course: CourseItem): FirstCourseCandid
         titleContains = course.title.takeIf { it.isNotBlank() },
     )
 
-internal fun examReminderCandidateScope(course: CourseItem): FirstCourseCandidateScope =
+fun examReminderCandidateScope(course: CourseItem): FirstCourseCandidateScope =
     courseReminderCandidateScope(course).copy(categories = listOf(CourseCategory.Exam))
 
-internal fun ReminderRule.isExamReminderRule(): Boolean =
+fun ReminderRule.isExamReminderRule(): Boolean =
     scopeType == ReminderScopeType.FirstCourseOfPeriod &&
         !courseId.isNullOrBlank() &&
         firstCourseCandidate?.categories == listOf(CourseCategory.Exam) &&
         displayName?.startsWith(EXAM_RULE_PREFIX) == true
 
-internal fun ReminderRule.isCourseReminderRule(): Boolean =
+fun ReminderRule.isCourseReminderRule(): Boolean =
     scopeType == ReminderScopeType.FirstCourseOfPeriod &&
         !courseId.isNullOrBlank() &&
         firstCourseCandidate != null &&
@@ -1964,7 +1867,7 @@ private fun buildCourseScopedReminderRule(
     )
 }
 
-internal fun buildExamReminderRule(
+fun buildExamReminderRule(
     existing: ReminderRule?,
     course: CourseItem,
     pluginId: String,
@@ -1984,7 +1887,7 @@ internal fun buildExamReminderRule(
     newRuleId = newRuleId,
 )
 
-internal fun buildCourseReminderRule(
+fun buildCourseReminderRule(
     existing: ReminderRule?,
     course: CourseItem,
     pluginId: String,
@@ -2208,7 +2111,7 @@ class ScheduleViewModelFactory(
     private val onAlarmSyncChecked: suspend () -> Unit = {},
     private val resolveTimingProfile: suspend () -> TermTimingProfile? = { null },
     private val timingProfileFlow: Flow<TermTimingProfile?> = flowOf(null),
-    private val createTermAndActivate: suspend (String) -> Unit = {},
+    private val scheduleImports: ScheduleImportStore,
     private val scheduleEventRepository: ScheduleEventRepository? = null,
     private val memoRepository: MemoRepository? = null,
     private val attendanceRepository: com.x500x.cursimple.core.data.attendance.AttendanceRepository? = null,
@@ -2230,7 +2133,7 @@ class ScheduleViewModelFactory(
                 onAlarmSyncChecked = onAlarmSyncChecked,
                 resolveTimingProfile = resolveTimingProfile,
                 timingProfileFlow = timingProfileFlow,
-                createTermAndActivate = createTermAndActivate,
+                scheduleImports = scheduleImports,
                 scheduleEventRepository = scheduleEventRepository,
                 memoRepository = memoRepository,
                 attendanceRepository = attendanceRepository,

@@ -510,6 +510,7 @@ private fun GuideDemos(active: Boolean) {
             androidx.compose.runtime.key(demo.animationRes) {
                 GuideAnimation(
                     resource = demo.animationRes,
+                    poster = demo.posterRes,
                     active = active,
                     description = stringResource(R.string.guide_animation_description, stringResource(demo.titleRes)),
                     modifier = Modifier.fillMaxSize().testTag("first-run-animation-$selected"),

@@ -59,7 +59,7 @@ class ReminderNotificationTextTest {
     @Test
     fun messageStableTextKeepsDateWeekdayTimeAndNodes() {
         assertEquals(
-            "9月7日 周一 08:00-09:35 · 第1-2节 · A101",
+            "9月7日 周一 08:00-09:35 第1-2节 A101",
             sampleMessage().stableText(),
         )
     }
@@ -67,7 +67,7 @@ class ReminderNotificationTextTest {
     @Test
     fun messageStableTextFallsBackToPlaceholderRoom() {
         assertEquals(
-            "9月7日 周一 08:00-09:35 · 第1-2节 · 待定教室",
+            "9月7日 周一 08:00-09:35 第1-2节 待定教室",
             sampleMessage(location = "  ").stableText(),
         )
     }
@@ -92,6 +92,7 @@ class ReminderNotificationTextTest {
     fun chineseResourcesRenderTheSameMessageAsStableText() {
         val messages = listOf(
             sampleMessage(),
+            sampleMessage().copy(endNode = 1),
             sampleMessage(location = ""),
             sampleMessage(dayOfWeek = 7),
             sampleMessage(dayOfWeek = 8),
@@ -170,13 +171,18 @@ class ReminderNotificationTextTest {
 
     private fun renderMessageFromResources(message: ReminderNotificationMessage): String {
         val strings = readStrings(REMINDER_ZH)
+        val periods = if (message.startNode == message.endNode) {
+            strings.format("reminder_notification_node", message.startNode)
+        } else {
+            strings.format("reminder_notification_nodes", message.startNode, message.endNode)
+        }
         return strings.format(
             "reminder_notification_message",
             strings.format("reminder_notification_date", message.month, message.dayOfMonth),
             weekdayFromResources(message.dayOfWeek),
             message.startTime,
             message.endTime,
-            strings.format("reminder_notification_nodes", message.startNode, message.endNode),
+            periods,
             message.location.ifBlank { strings.getValue("reminder_notification_location_tbd") },
         )
     }

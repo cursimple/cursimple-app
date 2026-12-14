@@ -2,6 +2,8 @@ package com.x500x.cursimple.feature.schedule
 
 import com.x500x.cursimple.feature.plugin.ui.AppFilterChip
 import com.x500x.cursimple.feature.plugin.ui.AppOutlinedButton
+import com.x500x.cursimple.feature.plugin.ui.pressFeedback
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,12 +13,14 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -91,6 +95,7 @@ internal fun CourseActionSheet(
     AppModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Column(
@@ -328,37 +333,73 @@ private fun CourseActionRow(
     onClick: () -> Unit,
     tint: Color = MaterialTheme.colorScheme.onSurface,
 ) {
+    val haptics = com.x500x.cursimple.feature.plugin.ui.rememberAppHaptics()
+    val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val colors = MaterialTheme.colorScheme
+    val isDestructive = tint == colors.error
+    val containerColor = if (isDestructive) {
+        colors.errorContainer.copy(alpha = 0.55f)
+    } else {
+        colors.surfaceVariant.copy(alpha = 0.50f)
+    }
+    val borderColor = if (isDestructive) {
+        colors.error.copy(alpha = 0.28f)
+    } else {
+        colors.outlineVariant.copy(alpha = 0.45f)
+    }
+    val iconBg = if (isDestructive) colors.error.copy(alpha = 0.14f) else colors.primary.copy(alpha = 0.12f)
+    val iconTint = if (isDestructive) colors.error else colors.primary
     Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        onClick = {
+            haptics.click()
+            onClick()
+        },
+        interactionSource = press,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 58.dp)
+            .let { modifier -> with(modifier) { pressFeedback(press) } },
+        shape = RoundedCornerShape(18.dp),
+        color = containerColor,
+        border = androidx.compose.foundation.BorderStroke(1.dp, borderColor),
     ) {
         Row(
-            modifier = Modifier
-                .clickable(onClick = onClick)
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(22.dp),
-            )
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .background(iconBg, androidx.compose.foundation.shape.CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
-                    color = tint,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isDestructive) colors.onErrorContainer else colors.onSurface,
                 )
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (isDestructive) colors.onErrorContainer.copy(alpha = 0.8f) else colors.onSurfaceVariant,
                 )
             }
+            Icon(
+                imageVector = androidx.compose.material.icons.Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = colors.onSurfaceVariant.copy(alpha = 0.6f),
+                modifier = Modifier.size(20.dp),
+            )
         }
     }
 }
@@ -366,15 +407,11 @@ private fun CourseActionRow(
 @Composable
 private fun courseActionSubtitle(course: CourseItem, position: CourseTimeSlot): String {
     val weekday = stringResource(scheduleWeekdayFullRes(position.dayOfWeek))
-    val nodes = if (position.startNode == position.endNode) {
-        stringResource(R.string.schedule_node_single, position.startNode)
-    } else {
-        stringResource(R.string.schedule_node_range, position.startNode, position.endNode)
-    }
+    val nodes = schedulePeriodText(position.startNode, position.endNode)
     return listOfNotNull(
-        "$weekday · $nodes",
+        "$weekday $nodes",
         course.location.takeIf { it.isNotBlank() },
-    ).joinToString(" · ")
+    ).joinToString("  ")
 }
 
 /**
