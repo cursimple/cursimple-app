@@ -164,6 +164,12 @@ class CourseLibraryManagementUiTest {
 
         events.value = listOf(first, unmatched, pluginEvent)
         compose.waitUntilExactlyOneExists(hasTestTag("event-source-Plugin"))
+        compose.onNodeWithTag("event-source-clear").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithText("No events match the selected sources").assertIsDisplayed()
+        compose.onNodeWithTag("library-empty-action").performClick()
+        compose.onNodeWithTag("event-source-all").assertIsNotEnabled()
+        eventCard(first.title).assertExists()
+        eventCard(pluginEvent.title).assertExists()
         compose.onNodeWithTag("event-source-UserCreated").performClick()
         eventCard(first.title).assertDoesNotExist()
 

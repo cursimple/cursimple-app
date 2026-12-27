@@ -32,6 +32,8 @@ internal data class CourseActionRequest(
     val date: LocalDate? = null,
     /** Every course sharing the pressed cell, so the sheet can retarget without a second dialog. */
     val siblings: List<CourseItem> = emptyList(),
+    /** The displayed time identifies a temporary move and its original teaching week. */
+    val displayed: List<CourseItem> = emptyList(),
 )
 
 internal data class QuickAddPositionRequest(

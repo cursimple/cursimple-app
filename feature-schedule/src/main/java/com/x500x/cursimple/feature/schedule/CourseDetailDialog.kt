@@ -219,6 +219,11 @@ fun CourseDetailDialog(
     onMarkAttendance: (String, String, com.x500x.cursimple.core.data.attendance.AttendanceStatus?) -> Unit = { _, _, _ -> },
     onSetAbsenceAllowance: (String, Int?) -> Unit = { _, _ -> },
     showPersonalSections: Boolean = true,
+    onSaveCourses: (List<CourseItem>) -> Unit = { it.forEach(onSaveCourse) },
+    onSaveCoursesResult: (List<CourseItem>, (Boolean) -> Unit) -> Unit = { updates, done ->
+        onSaveCourses(updates)
+        done(true)
+    },
 ) {
     if (courses.isEmpty()) return
     // Reset selection when course IDs change so an old index cannot select another cell's course.
@@ -239,17 +244,17 @@ fun CourseDetailDialog(
     val progressEmphasis = courseSessionEmphasis(progress)
     val sourceWeekNumber = sourceWeekOf(course)
     val movedIn = isMovedIn(course)
-    var editing by remember(course.id) { mutableStateOf(false) }
+    var pendingEdit by remember(course.id) { mutableStateOf<CourseEditOptions?>(null) }
+    var editTarget by remember(course.id) { mutableStateOf<CourseEditTarget?>(null) }
+    val editing = editTarget != null
     // The inline editor's buttons live in a pinned bar, so saving never needs a scroll to the end.
-    var editActions by remember(course.id) { mutableStateOf<CourseEditActions?>(null) }
+    var editActions by remember(editTarget) { mutableStateOf<CourseEditActions?>(null) }
     var confirmRestore by remember(course.id) { mutableStateOf(false) }
     var deleteChoiceOpen by remember(course.id) { mutableStateOf(false) }
     var deleteScope by remember(course.id) { mutableStateOf<CourseDeleteScope?>(null) }
     var showColorPicker by remember(course.id) { mutableStateOf(false) }
     val accents = com.x500x.cursimple.feature.schedule.theme.LocalScheduleAccents.current
-    val legacyColor = scheduleCardStyle.customCourseColors[course.id]
-        ?: scheduleCardStyle.customCourseColors[course.title]
-    val customColor = course.colorArgb ?: legacyColor
+    val customColor = customCourseColor(course, scheduleCardStyle)
     val palette = remember(course.title, course.category, accents, customColor, course.colorEndArgb) {
         courseColor(course.title, accents.coursePalette, customColor, course.colorEndArgb)
     }
@@ -304,6 +309,14 @@ fun CourseDetailDialog(
     }
     val sourceTerm = remember(course.details) {
         course.details.firstOrNull { it.label in setOf("来源学期", "Source Term", "來源學期") }?.value
+    }
+
+    pendingEdit?.let { options ->
+        CourseEditScopeDialog(
+            options = options,
+            onChoose = { editTarget = it; pendingEdit = null },
+            onDismiss = { pendingEdit = null },
+        )
     }
 
     if (!readOnly && confirmRestore) {
@@ -407,7 +420,7 @@ fun CourseDetailDialog(
                                             haptics.tick()
                                             slideForward = false
                                             selectedIndex = (selectedIndex - 1 + courses.size) % courses.size
-                                            editing = false
+                                            editTarget = null
                                         },
                                         size = 40.dp, containerColor = headerContent, borderColor = Color.Transparent, contentColor = headerContainer,
                                     ) {
@@ -418,7 +431,7 @@ fun CourseDetailDialog(
                                             haptics.tick()
                                             slideForward = true
                                             selectedIndex = (selectedIndex + 1) % courses.size
-                                            editing = false
+                                            editTarget = null
                                         },
                                         size = 40.dp, containerColor = headerContent, borderColor = Color.Transparent, contentColor = headerContainer,
                                     ) {
@@ -610,8 +623,7 @@ fun CourseDetailDialog(
                                                 onClick = {
                                                     val oddCourse = course.copy(weeks = course.weeks.filter { it % 2 != 0 })
                                                     val evenCourse = otherCourse!!.copy(weeks = otherCourse.weeks.filter { it % 2 == 0 })
-                                                    onSaveCourse(oddCourse)
-                                                    onSaveCourse(evenCourse)
+                                                    onSaveCourses(listOf(oddCourse, evenCourse))
                                                 },
                                                 modifier = Modifier.weight(1f).testTag("course-conflict-odd-even"),
                                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
@@ -630,8 +642,7 @@ fun CourseDetailDialog(
                                                     val mid = if (all.isNotEmpty()) (all.first() + all.last()) / 2 else 8
                                                     val firstHalfCourse = course.copy(weeks = course.weeks.filter { it <= mid })
                                                     val secondHalfCourse = otherCourse.copy(weeks = otherCourse.weeks.filter { it > mid })
-                                                    onSaveCourse(firstHalfCourse)
-                                                    onSaveCourse(secondHalfCourse)
+                                                    onSaveCourses(listOf(firstHalfCourse, secondHalfCourse))
                                                 },
                                                 modifier = Modifier.weight(1f).testTag("course-conflict-half-term"),
                                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
@@ -650,15 +661,15 @@ fun CourseDetailDialog(
                             }
                         }
                         AnimatedContent(
-                            targetState = !readOnly && editing,
+                            targetState = editTarget.takeUnless { readOnly },
                             transitionSpec = {
                                 if (!motionEnabled) ContentTransform(EnterTransition.None, ExitTransition.None)
                                 else fadeIn(tween(200, easing = AppMotion.EmphasizedDecelerate)) togetherWith
                                     fadeOut(tween(130, easing = AppMotion.EmphasizedAccelerate))
                             },
                             label = "course-detail-mode",
-                        ) { inEditMode ->
-                            if (inEditMode) {
+                        ) { target ->
+                            if (target != null) {
                                 val cleanSource = sourceName?.trim()?.takeIf { it.isNotEmpty() }
                                 val originKind = resolveCourseDetailSourceKind(
                                     manual = false,
@@ -681,7 +692,9 @@ fun CourseDetailDialog(
                                     genericNamedLabel = { genericNamedText ?: it },
                                 )
                                 CourseEditSection(
-                                    course = course,
+                                    course = target.initial,
+                                    editMode = target.mode,
+                                    editHint = target.hint(),
                                     existingCourses = remember(existingCourses, course.id) {
                                         existingCourses.filterNot { it.id == course.id }
                                     },
@@ -690,20 +703,23 @@ fun CourseDetailDialog(
                                     slotTimes = timingProfile?.slotTimes.orEmpty(),
                                     convertsToManual = !manual,
                                     originBadgeText = originLabel,
-                                    sourceWeekNumber = sourceWeekNumber,
+                                    sourceWeekNumber = sourceWeekNumber.takeIf {
+                                        target.mode == CourseEditMode.Slot && !target.initial.hasWeekOverride(it)
+                                    },
                                     viewingCurrentWeek = visibleWeekNumber != null && visibleWeekNumber == currentWeekNumber,
-                                    legacyColorArgb = legacyColor,
-                                    onCancel = { editing = false },
+                                    onCancel = { editTarget = null },
                                     actionsHost = { editActions = it },
                                     onSave = {
                                         haptics.confirm()
-                                        onSaveCourse(it)
-                                        // The editor now owns the colors; drop the older per-title pick so it cannot resurface.
-                                        if (legacyColor != null) {
-                                            onSetCustomCourseColor(course.id, null)
-                                            onSetCustomCourseColor(course.title, null)
+                                        val updates = target.save(it)
+                                        onSaveCoursesResult(updates) { ok ->
+                                            if (ok) {
+                                                if (target.mode != CourseEditMode.Weeks) {
+                                                    clearEditedLegacyColors(updates, existingCourses, scheduleCardStyle.customCourseColors, onSetCustomCourseColor)
+                                                }
+                                                editTarget = null
+                                            }
                                         }
-                                        editing = false
                                     },
                                 )
                             } else {
@@ -793,7 +809,19 @@ fun CourseDetailDialog(
                             course = course,
                             palette = accents.coursePalette,
                             onChange = { appearance ->
-                                onSaveCourse(course.copy(colorArgb = appearance.fill, colorEndArgb = appearance.fillEnd, borderArgb = appearance.border))
+                                val target = timetableEditOptions(
+                                    course, existingCourses, sourceWeek = null, colors = scheduleCardStyle.customCourseColors,
+                                ).single
+                                val updates = target.save(target.initial.copy(
+                                    colorArgb = appearance.fill,
+                                    colorEndArgb = appearance.fillEnd,
+                                    borderArgb = appearance.border,
+                                ))
+                                onSaveCoursesResult(updates) { ok ->
+                                    if (ok) {
+                                        clearEditedLegacyColors(updates, existingCourses, scheduleCardStyle.customCourseColors, onSetCustomCourseColor)
+                                    }
+                                }
                             },
                             onDismiss = { showColorPicker = false },
                         )
@@ -814,7 +842,7 @@ fun CourseDetailDialog(
                                     AppOutlinedButton(
                                         onClick = actions.onCancel,
                                         shape = CircleShape,
-                                        modifier = Modifier.heightIn(min = 46.dp),
+                                        modifier = Modifier.heightIn(min = 48.dp),
                                     ) {
                                         Text(stringResource(R.string.schedule_action_cancel))
                                     }
@@ -822,9 +850,9 @@ fun CourseDetailDialog(
                                         AppOutlinedButton(
                                             onClick = actions.onApplyWeek,
                                             shape = CircleShape,
-                                            modifier = Modifier.heightIn(min = 46.dp).testTag("course-edit-apply-this-week"),
+                                            modifier = Modifier.heightIn(min = 48.dp).testTag("course-edit-apply-this-week"),
                                         ) {
-                                            Text(actions.applyWeekLabel, maxLines = 1, softWrap = false)
+                                            Text(actions.applyWeekLabel)
                                         }
                                     }
                                     Button(
@@ -832,7 +860,7 @@ fun CourseDetailDialog(
                                         enabled = actions.canSave,
                                         shape = CircleShape,
                                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
-                                        modifier = Modifier.heightIn(min = 46.dp).testTag("course-edit-save"),
+                                        modifier = Modifier.heightIn(min = 48.dp).testTag("course-edit-save"),
                                     ) {
                                         Text(stringResource(R.string.schedule_action_save), maxLines = 1, softWrap = false)
                                     }
@@ -848,7 +876,12 @@ fun CourseDetailDialog(
                                 showTemporaryCancel = targetDate != null,
                                 showDelete = canRemoveCourseFromSchedule(pluginOverride),
                                 showRestorePlugin = pluginOverride,
-                                onEdit = { editing = true },
+                                onEdit = {
+                                    val options = timetableEditOptions(
+                                        course, existingCourses.ifEmpty { courses }, sourceWeekNumber, scheduleCardStyle.customCourseColors,
+                                    )
+                                    if (options.whole == null) editTarget = options.single else pendingEdit = options
+                                },
                                 showColor = course.category != CourseCategory.Exam,
                                 onColor = { showColorPicker = true },
                                 hasReminder = hasCancellableReminder(course),
@@ -916,7 +949,11 @@ internal fun applyDraftToTargetWeek(
     val updatedWeekTitles = updateMap(baseCourse.title, draftCourse.title, draftCourse.weekTitles)
     val updatedWeekTeachers = updateMap(baseCourse.teacher, draftCourse.teacher, draftCourse.weekTeachers)
     val updatedWeekLocations = updateMap(baseCourse.location, draftCourse.location, draftCourse.weekLocations)
-    val effectiveWeeks = if (targetWeek in draftCourse.weeks) draftCourse.weeks else (draftCourse.weeks + targetWeek).sorted()
+    val effectiveWeeks = if (draftCourse.weeks.isEmpty() || targetWeek in draftCourse.weeks) {
+        draftCourse.weeks
+    } else {
+        (draftCourse.weeks + targetWeek).sorted()
+    }
 
     return draftCourse.copy(
         title = baseCourse.title,
@@ -974,6 +1011,8 @@ internal data class CourseEditActions(
 @Composable
 private fun CourseEditSection(
     course: CourseItem,
+    editMode: CourseEditMode,
+    editHint: String?,
     existingCourses: List<CourseItem>,
     maxNodeCount: Int,
     maxWeekCount: Int,
@@ -982,7 +1021,6 @@ private fun CourseEditSection(
     originBadgeText: String,
     sourceWeekNumber: Int? = null,
     viewingCurrentWeek: Boolean = false,
-    legacyColorArgb: Long? = null,
     onCancel: () -> Unit,
     onSave: (CourseItem) -> Unit,
     /** When set, the caller draws the buttons (pinned at the bottom) instead of the scrolling form. */
@@ -1063,6 +1101,8 @@ private fun CourseEditSection(
 
         CourseEditFormFields(
             initial = course,
+            editMode = editMode,
+            editHint = editHint,
             existingCourses = existingCourses,
             maxNodeCount = maxNodeCount,
             maxWeekCount = maxWeekCount,
@@ -1070,7 +1110,6 @@ private fun CourseEditSection(
             modifier = Modifier.fillMaxWidth(),
             slotTimes = slotTimes,
             sourceWeekNumber = sourceWeekNumber,
-            legacyColorArgb = legacyColorArgb,
         )
 
         if (hasFieldEdits && sourceWeekNumber != null) {
@@ -1108,7 +1147,8 @@ private fun CourseEditSection(
         val onApplyWeek: (() -> Unit)? = if (applyLabel != null) {
             {
                 draft?.let { currentDraft ->
-                    onSave(applyDraftToTargetWeek(course, currentDraft, sourceWeekNumber!!))
+                    val weekly = CourseEditTarget(listOf(course), weeks = listOfNotNull(sourceWeekNumber))
+                    onSave(weekly.save(currentDraft).single())
                     Toast.makeText(context, appliedFeedback, Toast.LENGTH_SHORT).show()
                 }
             }

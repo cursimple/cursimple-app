@@ -368,6 +368,16 @@ class AiScheduleImportClientTest {
         assertTrue(result.indexOf("First") < result.indexOf("Late"))
     }
 
+    @Test fun `office extraction bounds aggregate sheet data and page count before parsing`() {
+        fun sheets(count: Int, text: String) = buildZipBytes(*Array(count) { "xl/worksheets/sheet${it+1}.xml" to text })
+        val sheet = "<worksheet><row><c><v>Math</v></c></row></worksheet>"
+        assertTrue(extractFixture(sheets(512, sheet), AiDocumentKind.Xlsx).contains("Sheet 512"))
+        for (archive in listOf(sheets(513, sheet), sheets(5, sheet + " ".repeat(5 * 1024 * 1024)))) {
+            val error = runCatching { extractFixture(archive, AiDocumentKind.Xlsx) }.exceptionOrNull()
+            assertEquals(R.string.ai_error_document_complex, (error as AiImportException).messageRes)
+        }
+    }
+
     private fun extractFixture(bytes: ByteArray, kind: AiDocumentKind): String {
         val file = java.io.File.createTempFile("ai-office-test", ".zip")
         try {

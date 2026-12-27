@@ -38,10 +38,11 @@ class ScheduleMcpServerTest {
             assertNull(server.connection.value)
             server.start(0)
             assertNull(server.connection.value)
-            server.setForeground(true)
+            server.setServiceActive(true)
             assertNull(server.connection.value)
             server.start(0)
             val connection = requireNotNull(server.connection.value)
+            assertFalse(connection.toString().contains(connection.token))
             fun request(method: String, params: String? = null, token: String? = connection.token,
                         origin: String? = null, host: String? = null, notification: Boolean = false,
                         address: ScheduleMcpConnection = connection): Pair<Int, String> {
@@ -77,11 +78,11 @@ class ScheduleMcpServerTest {
             val writableNames = writable.map { it.jsonObject.getValue("name").jsonPrimitive.content }
             assertEquals(scheduleMcpToolDefinitions.size, writableNames.toSet().size)
             assertTrue(writableNames.containsAll(setOf("reorder_events", "save_timing_profile", "set_course_note", "set_memo_checklist_item")))
-            server.setForeground(false)
+            server.setServiceActive(false)
             assertNull(server.connection.value)
             assertFalse(server.allowsWrites.value)
             assertThrows(IOException::class.java) { request("ping") }
-            server.setForeground(true)
+            server.setServiceActive(true)
             assertNull(server.connection.value)
             server.start(0)
             val reopened = requireNotNull(server.connection.value)
@@ -107,7 +108,7 @@ class ScheduleMcpServerTest {
             buildJsonObject { put("updated", true) }
         }
         try {
-            server.setForeground(true)
+            server.setServiceActive(true)
             server.start(0)
             server.setAllowWrites(true)
             val connection = requireNotNull(server.connection.value)
@@ -130,7 +131,7 @@ class ScheduleMcpServerTest {
         }
     }
 
-    @Test fun `delayed start is discarded when a new foreground session begins`() = runBlocking {
+    @Test fun `delayed start is discarded when a new service session begins`() = runBlocking {
         val pending = ArrayDeque<Runnable>()
         val dispatcher = object : CoroutineDispatcher() {
             override fun dispatch(context: CoroutineContext, block: Runnable) {
@@ -140,16 +141,43 @@ class ScheduleMcpServerTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val server = ScheduleMcpServer(scope, "test", dispatcher) { _, _, _ -> buildJsonObject {} }
         try {
-            server.setForeground(true)
+            server.setServiceActive(true)
             val request = launch(start = CoroutineStart.UNDISPATCHED) { server.start(0) }
-            server.setForeground(false)
-            server.setForeground(true)
+            server.setServiceActive(false)
+            server.setServiceActive(true)
             pending.removeFirst().run()
             request.join()
             assertNull(server.connection.value)
         } finally {
             server.stop()
             scope.cancel()
+        }
+    }
+
+    @Test fun `authorization accepts case-insensitive bearer with extra spaces and explicit token`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val http = OkHttpClient()
+        val server = ScheduleMcpServer(scope, "test") { _, _, _ -> buildJsonObject {} }
+        try {
+            server.setServiceActive(true)
+            server.start(0, token = "fixed-token-123")
+            val connection = requireNotNull(server.connection.value)
+            assertEquals("fixed-token-123", connection.token)
+            fun ping(authorization: String?): Int {
+                val req = Request.Builder().url(connection.url)
+                    .post("""{"jsonrpc":"2.0","method":"ping","id":1}""".toRequestBody("application/json".toMediaType()))
+                authorization?.let { req.header("Authorization", it) }
+                return http.newCall(req.build()).execute().use { it.code }
+            }
+            assertEquals(200, ping("bearer   fixed-token-123"))
+            assertEquals(200, ping("BEARER fixed-token-123"))
+            assertEquals(401, ping("Basic fixed-token-123"))
+            assertEquals(401, ping("Bearer"))
+            assertEquals(401, ping("Bearer fixed-token-123 extra"))
+        } finally {
+            server.stop()
+            scope.cancel()
+            http.connectionPool.evictAll()
         }
     }
 }

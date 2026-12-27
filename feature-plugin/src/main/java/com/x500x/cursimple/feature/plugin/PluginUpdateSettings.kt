@@ -11,6 +11,8 @@ import androidx.compose.material3.*
 import com.x500x.cursimple.feature.plugin.ui.AppModalBottomSheet
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -33,11 +35,20 @@ import java.time.format.DateTimeFormatter
 @Composable
 fun PluginUpdateAutoCheck(viewModel: PluginMarketViewModel) {
     val owner = LocalLifecycleOwner.current
-    LaunchedEffect(viewModel, owner) {
+    val uiState by viewModel.uiState.collectAsState()
+    val autoCheck = uiState.autoCheckUpdates
+    val intervalHours = uiState.updateIntervalHours
+    LaunchedEffect(viewModel, owner, autoCheck, intervalHours) {
+        if (!autoCheck) return@LaunchedEffect
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            var foregroundOpen = true
             while (isActive) {
-                viewModel.refreshInstalledPluginVersions(automatic = true)
-                delay(60_000L)
+                viewModel.checkInstalledPluginUpdates(
+                    automatic = true,
+                    foregroundOpen = foregroundOpen,
+                )
+                foregroundOpen = false
+                delay(viewModel.nextInstalledUpdateDelayMillis())
             }
         }
     }

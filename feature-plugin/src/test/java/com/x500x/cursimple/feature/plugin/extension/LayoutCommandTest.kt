@@ -1,6 +1,7 @@
 package com.x500x.cursimple.feature.plugin.extension
 
 import com.x500x.cursimple.core.data.navigation.AppLayoutSelection
+import com.x500x.cursimple.core.data.navigation.BUILT_IN_BOTTOM_BAR
 import com.x500x.cursimple.core.data.navigation.NavDestination
 import com.x500x.cursimple.core.data.navigation.SHELL_BOTTOM_BAR
 import kotlinx.serialization.json.Json
@@ -55,11 +56,18 @@ class LayoutCommandTest {
     @Test fun `capabilities list every destination and the bar limit`() {
         val caps = Json.parseToJsonElement(layoutCapabilitiesJson()).jsonObject
         assertEquals(
-            listOf("schedule", "courses", "memos", "components", "plugins", "reminders", "settings", "about"),
+            listOf("schedule", "courses", "memos", "ai", "components", "plugins", "reminders", "settings", "about"),
             caps.getValue("destinations").jsonArray.map { it.jsonPrimitive.content },
         )
         assertEquals(listOf("drawer", "bottomBar"), caps.getValue("shells").jsonArray.map { it.jsonPrimitive.content })
         assertEquals(5, caps.getValue("maxBarItems").jsonPrimitive.int)
+    }
+
+    @Test fun `built-in bar reports its entries without giving a component ownership`() {
+        val reply = currentLayoutJson(BUILT_IN_BOTTOM_BAR, "layout").jsonObject
+        assertEquals("bottomBar", reply.getValue("shell").jsonPrimitive.content)
+        assertEquals(listOf("schedule", "courses", "ai", "memos"), reply.getValue("items").jsonArray.map { it.jsonPrimitive.content })
+        assertEquals("false", reply.getValue("ownedByCaller").jsonPrimitive.content)
     }
 
     @Test fun `current layout reports ownership`() {

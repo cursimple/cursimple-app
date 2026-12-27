@@ -70,6 +70,8 @@ fun AddCourseDialog(
     initialScheduleType: ScheduleItemType = ScheduleItemType.Course,
     defaultDate: LocalDate? = null,
     termStartDate: LocalDate? = null,
+    editMode: CourseEditMode = CourseEditMode.Slot,
+    editHint: String? = null,
     onConfirmBatch: (List<CourseItem>) -> Unit = { courses -> courses.forEach(onConfirm) },
 ) {
     var scheduleType by rememberSaveable(initial, copyFrom, initialScheduleType) {
@@ -242,6 +244,8 @@ fun AddCourseDialog(
                 } else {
                     CourseEditFormFields(
                         initial = initial,
+                        editMode = editMode,
+                        editHint = editHint,
                         copyFrom = copyFrom,
                         copyMode = copyFrom != null,
                         initialCategory = if (scheduleType == ScheduleItemType.Exam) CourseCategory.Exam else CourseCategory.Course,

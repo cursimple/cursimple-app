@@ -163,6 +163,7 @@ class PluginMarketViewModel internal constructor(
     private var activated = false
     private var accountObserved = false
     private var accountKey: String? = null
+    private var checkedInstalledInProcess = false
     private var lastInstalledVersionCheckAt = 0L
     private var installedCheckFingerprint = ""
     private var lastInstalledVersionFailureAt = 0L
@@ -361,7 +362,7 @@ class PluginMarketViewModel internal constructor(
             val inFlight = loadJob?.isActive == true && activeLoadFresh
             if (!verified && !inFlight) startMarketLoad(freshReleases = true)
         }
-        refreshInstalledPluginVersions(automatic = true, force = true)
+        refreshInstalledPluginVersions(automatic = true, foregroundOpen = true)
     }
 
     /** Legacy import compatibility must not restore user-removed default sources. */
@@ -514,7 +515,7 @@ class PluginMarketViewModel internal constructor(
         marketScope.launch {
             cacheMutex.withLock {
                 if (revision != contextRevision) return@withLock
-                val cache = MarketCache(sources = configuredSources.mapNotNull { source ->
+                val sourcesSnapshot = configuredSources.mapNotNull { source ->
                     sourceResults[source]?.let { snapshot ->
                         CachedMarketSource(
                             source.source, source.kind.name, snapshot.atMillis,
@@ -522,14 +523,43 @@ class PluginMarketViewModel internal constructor(
                             complete = snapshot.repos.none { it.requiresAccount } && source !in sourceFailures,
                         )
                     }
-                }, installedReleases = _uiState.value.latestReleases.filterValues { !GitHubApiClient.isAssetApiUrl(it.downloadUrl) },
-                    updateCheckedAtMillis = lastInstalledVersionCheckAt, installedFingerprint = installedCheckFingerprint,
-                    updateFailedAtMillis = lastInstalledVersionFailureAt)
+                }
+                val localReleases = _uiState.value.latestReleases.filterValues { !GitHubApiClient.isAssetApiUrl(it.downloadUrl) }
+                val localCheckedAt = lastInstalledVersionCheckAt
+                val localFailedAt = lastInstalledVersionFailureAt
+                val localFingerprint = installedCheckFingerprint
+                val loadedAt = _uiState.value.lastLoadedAtMillis
+                val registryKey = configuredSources.joinToString("|") { "${it.kind.name}:${it.source}" }
                 val result = marketAttempt {
-                    userPreferencesRepository.setPluginMarketCache(
-                        json.encodeToString(cache), _uiState.value.lastLoadedAtMillis,
-                        configuredSources.joinToString("|") { "${it.kind.name}:${it.source}" },
-                    )
+                    userPreferencesRepository.updatePluginMarketCache(
+                        atMillis = loadedAt,
+                        registry = registryKey,
+                    ) { currentJson ->
+                        val persisted = runCatching { json.decodeFromString<MarketCache>(currentJson) }
+                            .getOrNull()
+                            ?.takeIf { it.version in 2..MARKET_CACHE_VERSION }
+                        val mergedReleases = persisted?.installedReleases
+                            ?.filterValues { !GitHubApiClient.isAssetApiUrl(it.downloadUrl) }
+                            .orEmpty()
+                            .toMutableMap()
+                        localReleases.forEach { (slug, release) ->
+                            mergedReleases[slug] = preferLatestRelease(release, mergedReleases[slug])!!
+                        }
+                        val persistedCheckedAt = persisted?.updateCheckedAtMillis ?: 0L
+                        val persistedFailedAt = persisted?.updateFailedAtMillis ?: 0L
+                        val keepPersistedTiming = persisted != null &&
+                            persisted.installedFingerprint == localFingerprint &&
+                            maxOf(persistedCheckedAt, persistedFailedAt) > maxOf(localCheckedAt, localFailedAt)
+                        val cache = MarketCache(
+                            version = MARKET_CACHE_VERSION,
+                            sources = sourcesSnapshot,
+                            installedReleases = mergedReleases,
+                            updateCheckedAtMillis = if (keepPersistedTiming) persistedCheckedAt else localCheckedAt,
+                            installedFingerprint = localFingerprint.ifBlank { persisted?.installedFingerprint.orEmpty() },
+                            updateFailedAtMillis = if (keepPersistedTiming) persistedFailedAt else localFailedAt,
+                        )
+                        json.encodeToString(cache)
+                    }
                 }
                 currentCoroutineContext().ensureActive()
                 if (revision == contextRevision) _uiState.update { it.copy(cacheError = result.exceptionOrNull()) }
@@ -723,7 +753,11 @@ class PluginMarketViewModel internal constructor(
     }
 
     /** Check installed repositories independently and publish each result immediately. */
-    fun refreshInstalledPluginVersions(automatic: Boolean = false, force: Boolean = false) {
+    fun refreshInstalledPluginVersions(
+        automatic: Boolean = false,
+        force: Boolean = false,
+        foregroundOpen: Boolean = false,
+    ) {
         if (versionsJob?.isActive == true || (automatic && !_uiState.value.autoCheckUpdates)) return
         val context = contextRevision
         versionsJob = marketScope.launch {
@@ -731,15 +765,26 @@ class PluginMarketViewModel internal constructor(
             if (automatic && !_uiState.value.autoCheckUpdates) return@launch
             val installed = _uiState.value.installedPlugins.ifEmpty { operations.installedPluginsFlow.first() }
             val records = installed.filter { !it.sourceRepo.isNullOrBlank() }.groupBy { it.sourceRepo!!.trim().lowercase() }
-            if (records.isEmpty()) return@launch
+            if (records.isEmpty()) {
+                checkedInstalledInProcess = true
+                return@launch
+            }
             val fingerprint = updateFingerprint(installed)
             val now = nowMillis()
             val interval = _uiState.value.updateIntervalHours * 3_600_000L
-            if (!force && fingerprint == installedCheckFingerprint &&
-                ((lastInstalledVersionCheckAt > 0L && now - lastInstalledVersionCheckAt in 0 until interval) ||
-                    (lastInstalledVersionFailureAt > 0L && now - lastInstalledVersionFailureAt in 0 until 5 * 60_000L))) return@launch
+            val fingerprintChanged = fingerprint != installedCheckFingerprint
+            val shouldRun = force || shouldCheckInstalledPluginUpdates(
+                nowMillis = now,
+                checkedInProcess = checkedInstalledInProcess,
+                foregroundOpen = foregroundOpen,
+                fingerprintChanged = fingerprintChanged,
+                lastCheckAtMillis = lastInstalledVersionCheckAt,
+                lastFailureAtMillis = lastInstalledVersionFailureAt,
+                intervalMillis = interval,
+            )
+            if (!shouldRun) return@launch
             if (context != contextRevision) return@launch
-            if (fingerprint != installedCheckFingerprint) { lastInstalledVersionCheckAt = 0; lastInstalledVersionFailureAt = 0 }
+            if (fingerprintChanged) { lastInstalledVersionCheckAt = 0; lastInstalledVersionFailureAt = 0 }
             _uiState.update { it.copy(checkingInstalledUpdates = true, updateCheckTotal = records.size, updateCheckCompleted = 0, updateCheckUnconfirmed = 0) }
             val slots = Semaphore(6)
             try {
@@ -759,6 +804,7 @@ class PluginMarketViewModel internal constructor(
                     } } }.awaitAll()
                 }
                 if (context == contextRevision) {
+                    checkedInstalledInProcess = true
                     installedCheckFingerprint = fingerprint
                     if (_uiState.value.updateCheckUnconfirmed == 0) { lastInstalledVersionCheckAt = nowMillis(); lastInstalledVersionFailureAt = 0 }
                     else lastInstalledVersionFailureAt = nowMillis()
@@ -769,6 +815,28 @@ class PluginMarketViewModel internal constructor(
                 if (context == contextRevision) _uiState.update { it.copy(checkingInstalledUpdates = false) }
             }
         }
+    }
+
+    /** Run an installed plugin/component update check and suspend until any active check finishes. */
+    suspend fun checkInstalledPluginUpdates(
+        automatic: Boolean = false,
+        foregroundOpen: Boolean = false,
+    ) {
+        refreshInstalledPluginVersions(automatic = automatic, foregroundOpen = foregroundOpen)
+        versionsJob?.join()
+    }
+
+    /** Remaining wait duration until the next fixed heartbeat or failure retry. */
+    fun nextInstalledUpdateDelayMillis(): Long {
+        val intervalMillis = _uiState.value.updateIntervalHours * 3_600_000L
+        val hasEligible = _uiState.value.installedPlugins.any { !it.sourceRepo.isNullOrBlank() }
+        if (!hasEligible) return intervalMillis.coerceAtLeast(60_000L)
+        return nextInstalledPluginUpdateDelayMillis(
+            nowMillis = nowMillis(),
+            lastCheckAtMillis = lastInstalledVersionCheckAt,
+            lastFailureAtMillis = lastInstalledVersionFailureAt,
+            intervalMillis = intervalMillis,
+        )
     }
 
     fun setUpdateOptions(autoCheck: Boolean = _uiState.value.autoCheckUpdates,
@@ -1325,9 +1393,9 @@ class PluginMarketViewModel internal constructor(
 
     /** A deleted layout owner must not silently take the layout back if it is reinstalled. */
     private suspend fun clearLayoutOfRemovedOwner() {
-        val ownerId = userPreferencesRepository.preferencesFlow.first().appLayout?.ownerId ?: return
+        val ownerId = userPreferencesRepository.preferencesFlow.first().appLayout?.componentOwnerId ?: return
         if (operations.installedPluginsFlow.first().none { it.pluginId == ownerId }) {
-            userPreferencesRepository.setAppLayout(null)
+            userPreferencesRepository.clearComponentLayout(ownerId)
         }
     }
 
@@ -1415,6 +1483,168 @@ private const val MARKET_CACHE_VERSION = 3
 
 /** Successful page-entry refresh debounce interval. */
 private const val ENTER_REFRESH_DEBOUNCE_MILLIS = 20_000L
+
+internal const val PLUGIN_UPDATE_FAILURE_RETRY_MILLIS = 15 * 60 * 1000L
+
+internal const val PLUGIN_FOREGROUND_MIN_GAP_MILLIS = ENTER_REFRESH_DEBOUNCE_MILLIS
+
+internal fun shouldCheckInstalledPluginUpdates(
+    nowMillis: Long,
+    checkedInProcess: Boolean,
+    foregroundOpen: Boolean,
+    fingerprintChanged: Boolean,
+    lastCheckAtMillis: Long,
+    lastFailureAtMillis: Long,
+    intervalMillis: Long,
+    failureRetryMillis: Long = PLUGIN_UPDATE_FAILURE_RETRY_MILLIS,
+    foregroundMinGapMillis: Long = PLUGIN_FOREGROUND_MIN_GAP_MILLIS,
+): Boolean {
+    if (fingerprintChanged) return true
+    if (foregroundOpen) {
+        if (!checkedInProcess) return true
+        val lastAttempt = maxOf(lastCheckAtMillis, lastFailureAtMillis)
+        return lastAttempt <= 0L || nowMillis < lastAttempt || nowMillis - lastAttempt >= foregroundMinGapMillis
+    }
+    return if (lastFailureAtMillis > lastCheckAtMillis) {
+        nowMillis < lastFailureAtMillis || nowMillis - lastFailureAtMillis >= failureRetryMillis
+    } else {
+        lastCheckAtMillis <= 0L || nowMillis < lastCheckAtMillis || nowMillis - lastCheckAtMillis >= intervalMillis
+    }
+}
+
+internal fun nextInstalledPluginUpdateDelayMillis(
+    nowMillis: Long,
+    lastCheckAtMillis: Long,
+    lastFailureAtMillis: Long,
+    intervalMillis: Long,
+    failureRetryMillis: Long = PLUGIN_UPDATE_FAILURE_RETRY_MILLIS,
+): Long {
+    val safeInterval = intervalMillis.coerceAtLeast(60_000L)
+    val remaining = when {
+        lastFailureAtMillis > lastCheckAtMillis -> (lastFailureAtMillis + failureRetryMillis) - nowMillis
+        lastCheckAtMillis > 0L -> (lastCheckAtMillis + safeInterval) - nowMillis
+        else -> safeInterval
+    }
+    return remaining.coerceIn(1_000L, safeInterval)
+}
+
+/**
+ * Background heartbeat check for installed plugins and components. Respects the configured
+ * interval and persists discovered public releases into the shared market cache.
+ */
+suspend fun checkInstalledPluginUpdatesInBackground(
+    pluginManager: PluginManager,
+    gitHubRegistryRepository: GitHubRegistryRepository,
+    userPreferencesRepository: UserPreferencesRepository,
+    nowMillis: () -> Long = System::currentTimeMillis,
+    json: Json = Json { ignoreUnknownKeys = true; encodeDefaults = true },
+): Boolean = checkInstalledPluginUpdatesInBackground(
+    operations = DefaultPluginMarketOperations(pluginManager, gitHubRegistryRepository),
+    userPreferencesRepository = userPreferencesRepository,
+    nowMillis = nowMillis,
+    json = json,
+)
+
+internal suspend fun checkInstalledPluginUpdatesInBackground(
+    operations: PluginMarketOperations,
+    userPreferencesRepository: UserPreferencesRepository,
+    nowMillis: () -> Long = System::currentTimeMillis,
+    json: Json = Json { ignoreUnknownKeys = true; encodeDefaults = true },
+): Boolean {
+    val prefs = userPreferencesRepository.preferencesFlow.first { it.loaded }
+    if (!prefs.pluginAutoUpdateCheckEnabled) return false
+    val installed = operations.installedPluginsFlow.first()
+    val records = installed.filter { !it.sourceRepo.isNullOrBlank() }.groupBy { it.sourceRepo!!.trim().lowercase() }
+    if (records.isEmpty()) return false
+
+    val existing = marketAttempt { json.decodeFromString<MarketCache>(prefs.pluginMarketCacheJson) }
+        .getOrNull()
+        ?.takeIf { it.version in 2..MARKET_CACHE_VERSION }
+    val fingerprint = updateFingerprint(installed)
+    val intervalMillis = prefs.pluginUpdateCheckIntervalHours * 3_600_000L
+    val now = nowMillis()
+    val due = shouldCheckInstalledPluginUpdates(
+        nowMillis = now,
+        checkedInProcess = true,
+        foregroundOpen = false,
+        fingerprintChanged = fingerprint != existing?.installedFingerprint.orEmpty(),
+        lastCheckAtMillis = existing?.updateCheckedAtMillis ?: 0L,
+        lastFailureAtMillis = existing?.updateFailedAtMillis ?: 0L,
+        intervalMillis = intervalMillis,
+    )
+    if (!due) return false
+
+    val startedAt = now
+    val slots = Semaphore(6)
+    val fetchedMap = coroutineScope {
+        records.keys.map { slug ->
+            async {
+                slots.withPermit {
+                    val fetched = withTimeoutOrNull(UPDATE_CHECK_TIMEOUT_MILLIS) {
+                        marketAttempt {
+                            operations.fetchLatestReleaseAsset(slug, fresh = true, viaAccount = false)
+                        }.getOrNull()
+                    }
+                    slug to fetched
+                }
+            }
+        }.awaitAll()
+    }
+    var unconfirmed = 0
+    val publicFetched = linkedMapOf<String, GitHubReleaseAsset>()
+    fetchedMap.forEach { (slug, release) ->
+        if (release == null) {
+            unconfirmed += 1
+        } else if (!GitHubApiClient.isAssetApiUrl(release.downloadUrl)) {
+            publicFetched[slug] = release
+        }
+    }
+    val completedAt = nowMillis()
+    val saved = marketAttempt {
+        userPreferencesRepository.updatePluginMarketCache { currentJson ->
+            // Merge against the latest persisted snapshot so concurrent foreground catalog writes are never clobbered.
+            val latest = runCatching { json.decodeFromString<MarketCache>(currentJson) }
+                .getOrNull()
+                ?.takeIf { it.version in 2..MARKET_CACHE_VERSION }
+            val mergedReleases = latest?.installedReleases
+                ?.filterValues { !GitHubApiClient.isAssetApiUrl(it.downloadUrl) }
+                .orEmpty()
+                .toMutableMap()
+            publicFetched.forEach { (slug, release) ->
+                mergedReleases[slug] = preferLatestRelease(release, mergedReleases[slug])!!
+            }
+            val latestCheckedAt = latest?.updateCheckedAtMillis ?: 0L
+            val latestFailedAt = latest?.updateFailedAtMillis ?: 0L
+            val supersededByNewer = latest != null && maxOf(latestCheckedAt, latestFailedAt) > startedAt
+            val nextCheckedAt = when {
+                supersededByNewer -> latestCheckedAt
+                unconfirmed == 0 -> maxOf(latestCheckedAt, completedAt)
+                else -> latestCheckedAt
+            }
+            val nextFailedAt = when {
+                supersededByNewer -> latestFailedAt
+                unconfirmed == 0 -> 0L
+                else -> completedAt
+            }
+            val nextFingerprint = if (supersededByNewer && latest != null && latest.installedFingerprint.isNotBlank()) {
+                latest.installedFingerprint
+            } else {
+                fingerprint
+            }
+            json.encodeToString(
+                MarketCache(
+                    version = MARKET_CACHE_VERSION,
+                    sources = latest?.sources.orEmpty(),
+                    installedReleases = mergedReleases,
+                    updateCheckedAtMillis = nextCheckedAt,
+                    installedFingerprint = nextFingerprint,
+                    updateFailedAtMillis = nextFailedAt,
+                ),
+            )
+        }
+    }
+    return saved.isSuccess
+}
 
 private data class MarketSourceSnapshot(val repos: List<GitHubRepoSummary>, val atMillis: Long)
 

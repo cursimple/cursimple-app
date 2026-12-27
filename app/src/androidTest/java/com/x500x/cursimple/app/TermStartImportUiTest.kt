@@ -198,7 +198,12 @@ class TermStartImportUiTest {
         openImport()
         pressBack()
         noPrompt()
+        // Re-importing the exact same courses without a major change should not re-prompt.
         runBlocking { imports.save(null, listOf(course), null, null) {} }
+        noPrompt()
+        // Replacing the timetable with different courses (a major change) prompts to review the start date.
+        val replacement = CourseItem("qa-linear", "线性代数", time = CourseTimeSlot(2, 3, 4), weeks = (1..16).toList())
+        runBlocking { imports.save(null, listOf(replacement), null, null) {} }
         waitFor(R.string.main_term_start_review_title)
         click(R.string.main_term_start_edit)
         waitFor(R.string.main_pick_term_start)
@@ -224,6 +229,9 @@ class TermStartImportUiTest {
         runBlocking {
             val tools = app.scheduleMcpTools
             assertEquals(0, tools.appendReviewedCourses(tools.timetable(id), listOf(course)))
+            // Appending another course incrementally to a populated term should not re-prompt.
+            val extra = CourseItem("qa-physics", "大学物理", time = CourseTimeSlot(3, 5, 6), weeks = (1..16).toList())
+            assertEquals(1, tools.appendReviewedCourses(tools.timetable(id), listOf(extra)))
         }
         noPrompt()
     }

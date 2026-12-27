@@ -21,6 +21,7 @@ enum class NavDestination(val id: String, val locked: Boolean, val inDrawer: Boo
     Schedule("schedule", locked = true, inDrawer = true),
     Courses("courses", locked = false, inDrawer = true),
     Memos("memos", locked = false, inDrawer = true),
+    Assistant("ai", locked = false, inDrawer = true),
     Components("components", locked = false, inDrawer = false),
     Plugins("plugins", locked = false, inDrawer = true),
     Reminders("reminders", locked = false, inDrawer = true),
@@ -71,11 +72,22 @@ enum class BottomBarSize(val id: String) {
 const val MAX_BAR_ITEMS = 5
 private const val MIN_BAR_ITEMS = 3
 
-/** The layout a component applied. [items] excludes the host-owned "me" tab. */
+// Plugin ids only allow letters, digits, '.', '_' and '-'.
+private const val HOST_LAYOUT_OWNER = "@host:bottomBar"
+
+/** The selected layout. [items] excludes the host-owned "me" tab. */
 data class AppLayoutSelection(
     val ownerId: String,
     val shell: String,
     val items: List<NavDestination>,
+) {
+    val componentOwnerId: String? get() = ownerId.takeUnless { it == HOST_LAYOUT_OWNER }
+}
+
+val BUILT_IN_BOTTOM_BAR = AppLayoutSelection(
+    ownerId = HOST_LAYOUT_OWNER,
+    shell = SHELL_BOTTOM_BAR,
+    items = listOf(NavDestination.Schedule, NavDestination.Courses, NavDestination.Assistant, NavDestination.Memos),
 )
 
 private val navigationJson = Json { ignoreUnknownKeys = true }
@@ -109,9 +121,12 @@ fun decodeAppLayout(raw: String?): AppLayoutSelection? {
     val root = parseObject(raw) ?: return null
     val ownerId = root.string("ownerId")?.takeIf(String::isNotBlank) ?: return null
     val shell = root.string("shell")?.takeIf(String::isNotBlank) ?: return null
+    if (ownerId == HOST_LAYOUT_OWNER) return BUILT_IN_BOTTOM_BAR.takeIf { shell == SHELL_BOTTOM_BAR }
     val ids = runCatching { root["items"]?.jsonArray?.map { it.jsonPrimitive.content } }.getOrNull()
         ?: emptyList()
-    val items = ids.map { NavDestination.fromId(it) ?: return null }
+    val items = if (shell == SHELL_BOTTOM_BAR) {
+        runCatching { validateBottomBarItems(ids) }.getOrNull() ?: return null
+    } else ids.map { NavDestination.fromId(it) ?: return null }
     return AppLayoutSelection(ownerId, shell, items)
 }
 

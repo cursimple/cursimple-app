@@ -5,16 +5,23 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,26 +48,44 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.dismiss
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.x500x.cursimple.core.data.ScheduleDisplayPreferences
 import com.x500x.cursimple.core.kernel.calendar.SolarSeason
 import com.x500x.cursimple.core.kernel.model.CourseItem
+import com.x500x.cursimple.feature.plugin.ui.AppCircleIconButton
 import com.x500x.cursimple.feature.plugin.ui.AppMotion
 import com.x500x.cursimple.feature.plugin.ui.pressFeedback
 import com.x500x.cursimple.feature.plugin.ui.rememberAppHaptics
 import java.time.LocalDate
+import kotlin.math.abs
+import kotlinx.coroutines.launch
 
 private data class BannerVisualStyle(
     val icon: ImageVector,
@@ -72,6 +97,34 @@ private data class BannerVisualStyle(
     val bodyColor: Color,
 )
 
+internal enum class ScheduleBannerSwipeDirection { Left, Right }
+
+internal fun resolveScheduleBannerSwipeDismiss(
+    offsetPx: Float,
+    velocityPxPerSec: Float,
+    widthPx: Float,
+    minDismissDistancePx: Float,
+    flingVelocityPxPerSec: Float,
+    minFlingDistancePx: Float,
+): ScheduleBannerSwipeDirection? {
+    if (widthPx <= 0f) return null
+    val dismissDistance = maxOf(widthPx * 0.28f, minDismissDistancePx)
+    val absOffset = abs(offsetPx)
+    val absVelocity = abs(velocityPxPerSec)
+    val sameDirection = offsetPx == 0f || velocityPxPerSec == 0f || (offsetPx > 0f) == (velocityPxPerSec > 0f)
+
+    if (absVelocity >= flingVelocityPxPerSec && sameDirection && absOffset >= minFlingDistancePx) {
+        return if (velocityPxPerSec > 0f) ScheduleBannerSwipeDirection.Right else ScheduleBannerSwipeDirection.Left
+    }
+
+    val flickingBack = absVelocity >= flingVelocityPxPerSec && !sameDirection
+    if (absOffset >= dismissDistance && !flickingBack) {
+        return if (offsetPx > 0f) ScheduleBannerSwipeDirection.Right else ScheduleBannerSwipeDirection.Left
+    }
+
+    return null
+}
+
 @Composable
 internal fun ScheduleHintBanner(
     tip: ScheduleBannerTip?,
@@ -81,27 +134,51 @@ internal fun ScheduleHintBanner(
     modifier: Modifier = Modifier,
 ) {
     val motionEnabled = AppMotion.isMotionEnabled(LocalContext.current)
+    var lastTipId by remember { mutableStateOf<String?>(null) }
+    var swipedExitTipId by remember { mutableStateOf<String?>(null) }
+    val committedDismissIds = remember { linkedSetOf<String>() }
+    if (tip != null) {
+        if (lastTipId != tip.id) {
+            lastTipId = tip.id
+            if (swipedExitTipId != tip.id) swipedExitTipId = null
+        }
+        committedDismissIds.remove(tip.id)
+    }
+    val commitDismiss: (ScheduleBannerTip, Boolean) -> Unit = { target, fromSwipe ->
+        if (committedDismissIds.add(target.id)) {
+            swipedExitTipId = if (fromSwipe) target.id else null
+            onDismiss(target)
+        }
+    }
+
     AnimatedVisibility(
         visible = tip != null,
         enter = if (motionEnabled) {
-            slideInVertically(tween(240, easing = AppMotion.EmphasizedDecelerate)) { -it } +
-                fadeIn(tween(180, easing = AppMotion.EmphasizedDecelerate))
+            slideInVertically(spring(dampingRatio = 0.78f, stiffness = 420f)) { -it } +
+                fadeIn(tween(200, easing = AppMotion.EmphasizedDecelerate)) +
+                scaleIn(spring(dampingRatio = 0.78f, stiffness = 420f), initialScale = 0.94f)
         } else EnterTransition.None,
-        exit = if (motionEnabled) {
-            slideOutVertically(tween(180, easing = AppMotion.EmphasizedAccelerate)) { -it } +
-                fadeOut(tween(140, easing = AppMotion.EmphasizedAccelerate))
+        exit = if (motionEnabled && swipedExitTipId != lastTipId) {
+            slideOutVertically(tween(200, easing = AppMotion.EmphasizedAccelerate)) { -it / 2 } +
+                fadeOut(tween(150, easing = AppMotion.EmphasizedAccelerate)) +
+                scaleOut(tween(180, easing = AppMotion.EmphasizedAccelerate), targetScale = 0.94f)
         } else ExitTransition.None,
         modifier = modifier,
     ) {
         AnimatedContent(
+            modifier = Modifier.background(MaterialTheme.colorScheme.background),
+            contentAlignment = Alignment.Center,
             targetState = tip,
             transitionSpec = {
                 if (!motionEnabled) {
-                    ContentTransform(EnterTransition.None, ExitTransition.None)
+                    ContentTransform(EnterTransition.None, ExitTransition.None, sizeTransform = null)
                 } else {
                     ContentTransform(
-                        fadeIn(tween(220, easing = AppMotion.EmphasizedDecelerate)),
-                        fadeOut(tween(150, easing = AppMotion.EmphasizedAccelerate)),
+                        targetContentEnter = slideInVertically(spring(dampingRatio = 0.82f, stiffness = 440f)) { -it / 3 } +
+                            fadeIn(tween(220, easing = AppMotion.EmphasizedDecelerate)),
+                        initialContentExit = slideOutVertically(tween(160, easing = AppMotion.EmphasizedAccelerate)) { it / 4 } +
+                            fadeOut(tween(140, easing = AppMotion.EmphasizedAccelerate)),
+                        sizeTransform = SizeTransform(clip = false),
                     )
                 }
             },
@@ -112,8 +189,10 @@ internal fun ScheduleHintBanner(
                 ScheduleHintBannerCard(
                     tip = currentTip,
                     display = display,
+                    motionEnabled = motionEnabled,
                     onOpenCourse = onOpenCourse,
-                    onDismiss = { onDismiss(currentTip) },
+                    onDismiss = { commitDismiss(currentTip, false) },
+                    onSwipeDismiss = { commitDismiss(currentTip, true) },
                 )
             }
         }
@@ -124,10 +203,53 @@ internal fun ScheduleHintBanner(
 private fun ScheduleHintBannerCard(
     tip: ScheduleBannerTip,
     display: ScheduleDisplayPreferences,
+    motionEnabled: Boolean,
     onOpenCourse: (CourseItem, LocalDate) -> Unit,
     onDismiss: () -> Unit,
+    onSwipeDismiss: () -> Unit,
 ) {
     val haptics = rememberAppHaptics()
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val offsetX = remember(tip.id) { Animatable(0f) }
+    var bannerWidthPx by remember(tip.id) { mutableFloatStateOf(0f) }
+    var dragTarget by remember(tip.id) { mutableFloatStateOf(0f) }
+    var crossedDismissThreshold by remember(tip.id) { mutableStateOf(false) }
+    var swipeDismissed by remember(tip.id) { mutableStateOf(false) }
+    var dragging by remember(tip.id) { mutableStateOf(false) }
+    val accessibility = LocalAccessibilityManager.current
+    LaunchedEffect(tip.id, dragging, swipeDismissed) {
+        if (!dragging && !swipeDismissed) {
+            val timeout = accessibility?.calculateRecommendedTimeoutMillis(
+                originalTimeoutMillis = 6_000L, containsIcons = true, containsText = true, containsControls = true,
+            ) ?: 6_000L
+            kotlinx.coroutines.delay(timeout)
+            onDismiss()
+        }
+    }
+    DisposableEffect(tip.id) {
+        onDispose {
+            if (swipeDismissed) onSwipeDismiss()
+        }
+    }
+
+    val minDismissDistancePx = remember(density) { with(density) { 84.dp.toPx() } }
+    val flingVelocityPxPerSec = remember(density) { with(density) { 420.dp.toPx() } }
+    val minFlingDistancePx = remember(density) { with(density) { 12.dp.toPx() } }
+    val minExitLaunchVelocityPx = remember(density) { with(density) { 640.dp.toPx() } }
+
+    val draggableState = rememberDraggableState { delta ->
+        if (swipeDismissed) return@rememberDraggableState
+        dragTarget += delta
+        val target = dragTarget
+        val threshold = maxOf(bannerWidthPx * 0.28f, minDismissDistancePx)
+        val crossed = bannerWidthPx > 0f && abs(target) >= threshold
+        if (crossed && !crossedDismissThreshold) {
+            haptics.tick()
+        }
+        crossedDismissThreshold = crossed
+        scope.launch { offsetX.snapTo(target) }
+    }
     val colors = MaterialTheme.colorScheme
     // Composite tinted container over opaque surface so floating banner stays crisp over timetable cards.
     fun opaqueTint(tint: Color, alpha: Float): Color = tint.copy(alpha = alpha).compositeOver(colors.surface)
@@ -210,9 +332,9 @@ private fun ScheduleHintBannerCard(
             val startClock = clockText(c.occurrence.start)
             val loc = c.occurrence.location.takeIf { display.locationVisible && it.isNotBlank() }
             val detail = if (loc != null) {
-                stringResource(R.string.schedule_banner_upcoming_body_with_location, c.occurrence.course.title, startClock, loc)
+                stringResource(R.string.schedule_banner_upcoming_body_with_location, c.occurrence.title, startClock, loc)
             } else {
-                stringResource(R.string.schedule_banner_upcoming_body_no_location, c.occurrence.course.title, startClock)
+                stringResource(R.string.schedule_banner_upcoming_body_no_location, c.occurrence.title, startClock)
             }
             heading to detail
         }
@@ -241,7 +363,7 @@ private fun ScheduleHintBannerCard(
                 stringResource(
                     R.string.schedule_banner_early_tomorrow_body,
                     clockText(c.occurrence.start),
-                    c.occurrence.course.title,
+                    c.occurrence.title,
                 )
         }
         is ScheduleBannerContent.ClassesDoneToday -> {
@@ -256,18 +378,121 @@ private fun ScheduleHintBannerCard(
 
     val targetCourse = tip.clickableCourse
     val cardInteraction = remember { MutableInteractionSource() }
-    val dismissInteraction = remember { MutableInteractionSource() }
+    val dismissLabel = stringResource(R.string.schedule_banner_dismiss)
 
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = style.containerColor,
-        border = BorderStroke(1.dp, style.borderColor),
-        shadowElevation = 6.dp,
+    // Keep draggable on a stationary wrapper so graphicsLayer translation never feeds back into pointer deltas.
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 4.dp)
-            .testTag("schedule-hint-banner"),
+            .padding(vertical = 4.dp)
+            .onSizeChanged { size -> bannerWidthPx = size.width.toFloat() }
+            .draggable(
+                state = draggableState,
+                orientation = Orientation.Horizontal,
+                enabled = !swipeDismissed,
+                onDragStarted = {
+                    dragging = true
+                    dragTarget = offsetX.value
+                    val threshold = maxOf(bannerWidthPx * 0.28f, minDismissDistancePx)
+                    crossedDismissThreshold = bannerWidthPx > 0f && abs(dragTarget) >= threshold
+                },
+                onDragStopped = { velocity ->
+                    dragging = false
+                    if (swipeDismissed) return@draggable
+                    val currentOffset = dragTarget
+                    val dismissDirection = resolveScheduleBannerSwipeDismiss(
+                        offsetPx = currentOffset,
+                        velocityPxPerSec = velocity,
+                        widthPx = bannerWidthPx,
+                        minDismissDistancePx = minDismissDistancePx,
+                        flingVelocityPxPerSec = flingVelocityPxPerSec,
+                        minFlingDistancePx = minFlingDistancePx,
+                    )
+                    if (dismissDirection != null) {
+                        swipeDismissed = true
+                        if (!crossedDismissThreshold) haptics.click()
+                        if (!motionEnabled) {
+                            onSwipeDismiss()
+                        } else {
+                            val sign = if (dismissDirection == ScheduleBannerSwipeDirection.Right) 1f else -1f
+                            val exitTarget = sign * (bannerWidthPx.takeIf { it > 0f } ?: 1000f) * 1.12f
+                            val launchVelocity = if (sign > 0f) {
+                                maxOf(velocity, minExitLaunchVelocityPx)
+                            } else {
+                                minOf(velocity, -minExitLaunchVelocityPx)
+                            }
+                            scope.launch {
+                                offsetX.snapTo(currentOffset)
+                                offsetX.animateTo(
+                                    targetValue = exitTarget,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = 520f,
+                                        visibilityThreshold = 4f,
+                                    ),
+                                    initialVelocity = launchVelocity,
+                                )
+                                onSwipeDismiss()
+                            }
+                        }
+                    } else {
+                        crossedDismissThreshold = false
+                        dragTarget = 0f
+                        scope.launch {
+                            offsetX.snapTo(currentOffset)
+                            if (motionEnabled) {
+                                offsetX.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = spring(
+                                        dampingRatio = 0.72f,
+                                        stiffness = 460f,
+                                    ),
+                                    initialVelocity = velocity,
+                                )
+                            } else {
+                                offsetX.snapTo(0f)
+                            }
+                        }
+                    }
+                },
+            ),
     ) {
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = style.containerColor,
+            border = BorderStroke(1.dp, style.borderColor),
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                    val width = bannerWidthPx.takeIf { it > 0f } ?: 1000f
+                    val offset = offsetX.value
+                    translationX = offset
+                    if (motionEnabled) {
+                        val progress = (abs(offset) / width).coerceIn(0f, 1f)
+                        rotationZ = (offset / width).coerceIn(-1f, 1f) * 2.5f
+                        val scale = 1f - 0.045f * progress
+                        scaleX = scale
+                        scaleY = scale
+                        alpha = (1f - progress * 1.15f).coerceIn(0f, 1f)
+                    } else {
+                        rotationZ = 0f
+                        scaleX = 1f
+                        scaleY = 1f
+                        alpha = 1f
+                    }
+                    transformOrigin = TransformOrigin(0.5f, 0.5f)
+                }
+                .semantics {
+                    dismiss(label = dismissLabel) {
+                        if (swipeDismissed) false else {
+                            haptics.click()
+                            onDismiss()
+                            true
+                        }
+                    }
+                }
+                .testTag("schedule-hint-banner"),
+        ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -276,6 +501,7 @@ private fun ScheduleHintBannerCard(
                         Modifier
                             .pressFeedback(cardInteraction)
                             .clickable(
+                                enabled = !swipeDismissed,
                                 role = Role.Button,
                                 interactionSource = cardInteraction,
                                 indication = ripple(),
@@ -287,9 +513,9 @@ private fun ScheduleHintBannerCard(
                         Modifier
                     },
                 )
-                .padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 2.dp),
+                .padding(start = 12.dp, top = 6.dp, end = 4.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Box(
                 modifier = Modifier
@@ -301,57 +527,48 @@ private fun ScheduleHintBannerCard(
                     imageVector = style.icon,
                     contentDescription = null,
                     tint = style.iconTint,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(20.dp),
                 )
             }
             Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(vertical = 2.dp),
+                modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = style.titleColor,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = body,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.copy(lineBreak = LineBreak.Heading),
                     color = style.bodyColor,
-                    maxLines = 2,
+                    maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            // Sleek 36dp visual circle with preserved 48dp minimum touch target.
-            Box(
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .pressFeedback(dismissInteraction)
-                    .clickable(
-                        role = Role.Button,
-                        interactionSource = dismissInteraction,
-                        indication = ripple(bounded = true),
-                        onClickLabel = stringResource(R.string.schedule_banner_dismiss),
-                    ) {
-                        haptics.click()
-                        onDismiss()
-                    }
-                    .testTag("schedule-banner-dismiss"),
-                contentAlignment = Alignment.Center,
+            AppCircleIconButton(
+                onClick = {
+                    haptics.click()
+                    onDismiss()
+                },
+                modifier = Modifier.testTag("schedule-banner-dismiss"),
+                enabled = !swipeDismissed,
+                size = 28.dp,
+                contentColor = style.bodyColor,
+                containerColor = style.iconBgColor.copy(alpha = 0.09f),
+                borderColor = Color.Transparent,
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
-                    contentDescription = stringResource(R.string.schedule_banner_dismiss),
-                    tint = style.bodyColor,
+                    contentDescription = dismissLabel,
                     modifier = Modifier.size(18.dp),
                 )
             }
+        }
         }
     }
 }

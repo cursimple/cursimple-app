@@ -38,7 +38,7 @@ private class ScheduleCourseListFactory(
         context = context.widgetLocaleContext()
         runCatching {
             runBlocking(Dispatchers.IO) {
-                ScheduleWidgetDataSource.loadDay(context, appWidgetId, reuseRecent = true)
+                ScheduleWidgetDataSource.loadDay(context, appWidgetId)
             }
         }.onSuccess { day ->
             rows = day.rows

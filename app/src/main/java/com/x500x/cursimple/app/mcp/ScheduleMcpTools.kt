@@ -4,6 +4,7 @@ import android.content.Context
 import com.x500x.cursimple.app.AppContainer
 import com.x500x.cursimple.app.TermSnapshot
 import com.x500x.cursimple.core.data.term.TermProfile
+import com.x500x.cursimple.core.data.visibleTimetableCourses
 import com.x500x.cursimple.core.kernel.model.TermTimingProfile
 import com.x500x.cursimple.core.kernel.model.TermSchedule
 import com.x500x.cursimple.core.data.DataStoreManualCourseRepository
@@ -115,10 +116,11 @@ internal class ScheduleMcpTools(
     suspend fun appendReviewedCourses(expected: TimetableContent, selected: List<CourseItem>): Int = writes.withLock {
         val id = expected.term.id
         if (timetable(id) != expected) fail("The timetable changed. Preview it again.")
+        val wasEmpty = visibleTimetableCourses(expected.snapshot.schedule, expected.snapshot.manualCourses).isEmpty()
         val added = courses.appendDistinctCoursesFor(id, selected, expected.snapshot.manualCourses)
         if (added > 0) {
             if (expected.active) app.refreshScheduleMcpOutputs()
-            app.scheduleImports.completed(id)
+            app.scheduleImports.completedIncremental(id, wasEmpty)
         }
         added
     }
@@ -141,6 +143,7 @@ internal class ScheduleMcpTools(
         return buildJsonObject {
             put("termId", id)
             put("timeZone", zone.id)
+            put("termStartMissing", snapshot.termStart == null)
             putJsonArray("days") {
                 repeat(days) { index ->
                     val day = date.plusDays(index.toLong())
@@ -199,13 +202,16 @@ internal class ScheduleMcpTools(
 
     private suspend fun addCourses(args: JsonObject): JsonObject {
         val termId = app.mcpTermId(args)
+        val snapshot = app.readTermSnapshot(termId)
+        val wasEmpty = visibleTimetableCourses(snapshot?.schedule, snapshot?.manualCourses.orEmpty()).isEmpty()
         val batchId = newId(termId, "add_courses", args)
         val drafts = args.courseDrafts(batchId)
         val created = courses.appendDistinctCoursesFor(termId, drafts)
         if (created > 0) {
             app.refreshScheduleMcpOutputs()
-            app.scheduleImports.completed(termId)
+            app.scheduleImports.completedIncremental(termId, wasEmpty)
         }
+
         return buildJsonObject {
             put("termId", termId)
             put("createdCount", created)

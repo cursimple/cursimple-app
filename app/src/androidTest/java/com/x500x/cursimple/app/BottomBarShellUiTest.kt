@@ -53,8 +53,8 @@ import com.x500x.cursimple.core.data.navigation.NavDestination
 import com.x500x.cursimple.core.data.navigation.SHELL_BOTTOM_BAR
 import com.x500x.cursimple.core.plugin.install.PluginInstallResult
 import com.x500x.cursimple.core.plugin.install.PluginInstallSource
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -67,7 +67,7 @@ import java.util.Locale
 
 /**
  * Bottom bar shell on a dedicated emulator. Needs the layout component pushed to
- * `<external files>/layout-component.zip`; restores the drawer afterward.
+ * `<external files>/layout-component.zip`; restores the user's preferences afterward.
  */
 class BottomBarShellUiTest {
     private val compose = createAndroidComposeRule<MainActivity>()
@@ -77,10 +77,15 @@ class BottomBarShellUiTest {
     private val items = listOf(NavDestination.Schedule, NavDestination.Memos, NavDestination.Components)
 
     private val setup = object : ExternalResource() {
+        private var restorePreferences: suspend () -> Unit = {}
+        override fun after() = runBlocking { restorePreferences() }
+
         override fun before() {
             if (!enabled()) return
             val manager = (context.applicationContext as ClassScheduleApplication).appContainer.pluginManager
             runBlocking {
+                val before = repository.exportBackupSnapshot()
+                restorePreferences = { repository.restoreBackupSnapshot(before) }
                 val result = manager.installPackage(
                     File(context.getExternalFilesDir(null), "layout-component.zip").readBytes(),
                     PluginInstallSource.Local,
@@ -100,11 +105,6 @@ class BottomBarShellUiTest {
         }
     }
     @get:Rule val rules: RuleChain = RuleChain.outerRule(setup).around(compose)
-
-    @After fun restore() {
-        if (!enabled()) return
-        runBlocking { repository.setAppLayout(null) }
-    }
 
     private fun awaitTag(tag: String) = compose.waitUntil(10_000) {
         compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
@@ -207,6 +207,40 @@ class BottomBarShellUiTest {
         }
     }
 
+    @Test fun shortcutFromMeReturnsToMeEvenWhenSettingsIsOnBottomBar() {
+        assumeTrue(enabled())
+        runBlocking {
+            val layout = checkNotNull(repository.preferencesFlow.first().appLayout)
+            repository.setAppLayout(layout.copy(items = listOf(NavDestination.Schedule, NavDestination.Memos, NavDestination.Settings)))
+        }
+        awaitTag("bar-tab-settings")
+        compose.onNodeWithTag("bar-tab-me").performClick()
+        awaitTag("me-screen")
+        val overrides = compose.activity.getString(R.string.main_drawer_overrides_shortcut)
+        compose.onNode(hasContentDescription(overrides)).performClick()
+        awaitTag("bar-back")
+        pressBack()
+        awaitTag("me-screen")
+        compose.onNodeWithTag("bar-tab-me").assertIsSelected()
+    }
+
+    @Test fun disablingTheComponentTemporarilyRestoresTheDrawer() {
+        assumeTrue(enabled())
+        awaitTag("bottom-bar")
+        val selection = runBlocking { checkNotNull(repository.preferencesFlow.first().appLayout) }
+        val manager = (context.applicationContext as ClassScheduleApplication).appContainer.pluginManager
+        val owner = runBlocking { manager.getInstalledPlugins().first { it.pluginId == selection.ownerId && it.source == PluginInstallSource.Local } }
+        try {
+            runBlocking { repository.setPluginEnabled(owner.installKey, false) }
+            compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("bottom-bar")).fetchSemanticsNodes().isEmpty() }
+            compose.onNode(hasContentDescription(compose.activity.getString(R.string.main_open_drawer))).assertIsDisplayed()
+            assertEquals(selection, runBlocking { repository.preferencesFlow.first().appLayout })
+        } finally {
+            runBlocking { repository.setPluginEnabled(owner.installKey, true) }
+        }
+        awaitTag("bar-tab-components")
+    }
+
     @Test fun shortcutOpenedFromMeReturnsToMe() {
         assumeTrue(enabled())
         awaitTag("bottom-bar")
@@ -268,9 +302,9 @@ class BottomBarShellUiTest {
                 ClassScheduleTheme(themeMode = ThemeMode.Light) {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
                         SidebarSettingsPage(
-                            layout = DrawerLayout.DEFAULT, componentLayoutActive = true,
+                            layout = DrawerLayout.DEFAULT, effectiveLayout = AppLayoutSelection("layout", SHELL_BOTTOM_BAR, items),
                             bottomBarSize = BottomBarSize.Medium, onBottomBarSizeChange = { size -> picked = size },
-                            onChange = {}, onRestoreDrawer = {},
+                            onChange = {}, onAppLayoutChange = {},
                         )
                     }
                 }

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="com.hihonor.brain.permission.KIT_SERVICE_ACCESS" />
@@ -81,6 +82,15 @@
         android:theme="@style/Theme.CurSimple"
         android:enableOnBackInvokedCallback="true"
         android:localeConfig="@xml/locales_config">
+        <!-- A direct-boot process can receive this provider after the unlock receiver has run. -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data android:name="androidx.work.WorkManagerInitializer" tools:node="remove" />
+        </provider>
+
         <!-- Vendor opt-ins so MIUI / vivo / HONOR launchers index our widgets in their pickers. -->
         <meta-data android:name="miuiWidgetVersion" android:value="1" />
         <meta-data android:name="vivoWidgetVersion" android:value="1" />
@@ -93,6 +103,7 @@
         <activity
             android:name=".app.MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
+            android:windowSoftInputMode="adjustResize"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
@@ -146,6 +157,9 @@
 
         <service android:name=".app.reminder.ReminderGuardForegroundService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-enabled local timetable reminder guard with a persistent notification and stop action" />
+        </service>
+        <service android:name=".app.mcp.ScheduleMcpService" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-started local timetable MCP server with a persistent notification and stop action" />
         </service>
         <receiver
             android:name=".app.notice.NativeNoticeExpiryReceiver"

@@ -2,32 +2,31 @@ package com.x500x.cursimple.feature.widget
 
 internal const val WIDGET_SHARED_CACHE_KEY = 0
 
-/** Share reads during refresh until [ttlNanos] expires or the key changes. */
-internal class WidgetDataCache<T : Any>(private val ttlNanos: Long = DEFAULT_TTL_NANOS) {
-    private class Entry<T>(
-        val key: Int,
-        val atNanos: Long,
-        val value: T,
-    )
+/** A launcher can request several list adapters after all their headers were rendered. */
+internal class WidgetDataCache<T : Any>(
+    private val ttlNanos: Long = DEFAULT_TTL_NANOS,
+    private val capacity: Int = 1,
+) {
+    private class Entry<T>(val atNanos: Long, val value: T)
+    private val entries = LinkedHashMap<Int, Entry<T>>(capacity)
 
-    @Volatile
-    private var entry: Entry<T>? = null
-
+    @Synchronized
     fun get(key: Int, nowNanos: Long): T? {
-        val current = entry ?: return null
-        if (current.key != key) return null
-        val age = nowNanos - current.atNanos
-        return if (age in 0 until ttlNanos) current.value else null
+        val current = entries[key] ?: return null
+        if (nowNanos - current.atNanos in 0 until ttlNanos) return current.value
+        entries.remove(key)
+        return null
     }
 
+    @Synchronized
     fun put(key: Int, nowNanos: Long, value: T) {
-        entry = Entry(key, nowNanos, value)
+        entries.remove(key)
+        entries[key] = Entry(nowNanos, value)
+        if (entries.size > capacity) entries.remove(entries.keys.first())
     }
 
-    /** Invalidate immediately when source data changes. */
-    fun clear() {
-        entry = null
-    }
+    @Synchronized
+    fun clear() = entries.clear()
 
     companion object {
         const val DEFAULT_TTL_NANOS: Long = 5_000_000_000L

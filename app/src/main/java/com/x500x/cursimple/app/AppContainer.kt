@@ -21,6 +21,7 @@ import com.x500x.cursimple.core.data.DataStoreScheduleRepository
 import com.x500x.cursimple.core.data.DataStoreUserPreferencesRepository
 import com.x500x.cursimple.core.data.ManualCourseRepository
 import com.x500x.cursimple.core.data.ScheduleImportStore
+import com.x500x.cursimple.core.data.visibleTimetableCourses
 import com.x500x.cursimple.core.data.ScheduleRepository
 import com.x500x.cursimple.core.data.UserPreferencesRepository
 import com.x500x.cursimple.core.data.toReminderAlarmSettings
@@ -85,6 +86,9 @@ class AppContainer(
     private val app: Application,
 ) {
     private val containerScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    internal val forceStopCheck = containerScope.launch(Dispatchers.IO) {
+        com.x500x.cursimple.app.reminder.ForceStopMonitor.onProcessStart(app)
+    }
 
     private val termStore = DataStoreTermProfileRepository(app)
     val termProfileRepository: TermProfileRepository = termStore
@@ -96,9 +100,9 @@ class AppContainer(
         schedule: TermSchedule,
         startDate: java.time.LocalDate?,
         timingProfileId: String?,
-    ) {
+    ): String {
         awaitBootstrap()
-        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
             val term = termProfileRepository.createTerm(name, startDate?.toString())
             try {
                 if (timingProfileId != null) termProfileRepository.setTermTimingProfile(term.id, timingProfileId)
@@ -109,7 +113,10 @@ class AppContainer(
             }
             termProfileRepository.setActiveTerm(term.id)
             syncActiveTerm()
-            scheduleImports.completed(term.id)
+            if (visibleTimetableCourses(schedule, emptyList()).isNotEmpty()) {
+                scheduleImports.completed(term.id)
+            }
+            term.id
         }
     }
 
@@ -355,12 +362,14 @@ class AppContainer(
             "note_documents_missing"
         }
         val previous = exportAppBackup()
+        val beforeByTerm = scheduleImports.snapshotByTerm()
         runBackupRestoreTransaction(
             snapshot = { previous },
             apply = { incoming ->
                 restoreAppBackupPayload(incoming)
-                scheduleImports.restored(incoming)
+                scheduleImports.restored(incoming, beforeByTerm)
             },
+
             rollback = { backup -> restoreAppBackupPayload(backup) },
             incoming = payload,
         )

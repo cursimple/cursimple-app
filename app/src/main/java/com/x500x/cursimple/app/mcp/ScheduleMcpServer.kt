@@ -25,9 +25,12 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.seconds
 
 internal const val SCHEDULE_MCP_PORT = 8765
+internal fun newScheduleMcpToken(): String =
+    ByteArray(32).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
 
 internal data class ScheduleMcpConnection(val port: Int, val token: String) {
     val url: String get() = "http://127.0.0.1:$port/mcp"
+    override fun toString() = "ScheduleMcpConnection(port=$port)"
 }
 
 internal class ScheduleMcpServer(
@@ -42,28 +45,28 @@ internal class ScheduleMcpServer(
     private val writeState = MutableStateFlow(false)
     val allowsWrites = writeState.asStateFlow()
     private var active: Running? = null
-    private var foregroundSession: Any? = null
+    private var serviceSession: Any? = null
     private var writeGrant: Any? = null
 
     @Synchronized
-    fun setForeground(isForeground: Boolean) {
-        if (isForeground) {
-            if (foregroundSession == null) foregroundSession = Any()
+    fun setServiceActive(enabled: Boolean) {
+        if (enabled) {
+            if (serviceSession == null) serviceSession = Any()
         } else {
-            foregroundSession = null
+            serviceSession = null
             stop()
         }
     }
 
-    suspend fun start(port: Int = SCHEDULE_MCP_PORT) {
-        val session = synchronized(this) { foregroundSession } ?: return
-        withContext(ioDispatcher) { startForSession(session, port) }
+    suspend fun start(port: Int = SCHEDULE_MCP_PORT, token: String = newScheduleMcpToken()) {
+        require(token.isNotBlank() && token.none(Char::isISOControl))
+        val session = synchronized(this) { serviceSession } ?: return
+        withContext(ioDispatcher) { startForSession(session, port, token) }
     }
 
     @Synchronized
-    private fun startForSession(session: Any, port: Int) {
-        // A queued request belongs to the foreground session that received the tap.
-        if (foregroundSession !== session || active != null) return
+    private fun startForSession(session: Any, port: Int, token: String) {
+        if (serviceSession !== session || active != null) return
         val server = ServerSocket()
         try {
             server.reuseAddress = true
@@ -72,7 +75,6 @@ internal class ScheduleMcpServer(
             server.close()
             throw failure
         }
-        val token = ByteArray(32).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
         val running = Running(server)
         active = running
         state.value = ScheduleMcpConnection(server.localPort, token)
@@ -139,15 +141,15 @@ internal class ScheduleMcpServer(
             when {
                 host !in hosts || headers.containsKey("origin") -> HttpReply(403)
                 path != "/mcp" -> HttpReply(404)
-                !MessageDigest.isEqual(headers["authorization"].orEmpty().encodeToByteArray(),
-                    "Bearer $token".encodeToByteArray()) -> HttpReply(401)
+                !authorized(headers["authorization"], token) -> HttpReply(401)
                 method != "POST" -> HttpReply(405)
                 headers["mcp-protocol-version"]?.let { it !in MCP_VERSIONS } == true -> HttpReply(400)
                 headers["content-type"]?.substringBefore(';')?.trim()?.equals("application/json", true) != true -> HttpReply(415)
                 else -> {
+                    val writeAllowed = authorizationFor(session)
                     val body = readBody(input, headers)
                     val sizeSafe = withTimeoutOrNull(30.seconds) {
-                        val reply = protocol.handle(body, authorizationFor(session))
+                        val reply = protocol.handle(body, writeAllowed)
                         if (reply == null) HttpReply(202) else HttpReply(200, reply.toString())
                     }
                     sizeSafe ?: HttpReply(503)
@@ -178,6 +180,13 @@ internal class ScheduleMcpServer(
 }
 
 private const val MAX_BODY = 128 * 1024
+
+private fun authorized(authorization: String?, token: String): Boolean {
+    val value = authorization ?: return false
+    if (!value.substringBefore(' ').equals("Bearer", ignoreCase = true)) return false
+    val presented = value.substringAfter(' ', missingDelimiterValue = "").trimStart(' ')
+    return MessageDigest.isEqual(presented.encodeToByteArray(), token.encodeToByteArray())
+}
 
 private data class HttpRequest(val method: String, val path: String, val headers: Map<String, String>)
 

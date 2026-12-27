@@ -71,6 +71,7 @@ import androidx.core.view.WindowCompat
 import com.x500x.cursimple.R
 import com.x500x.cursimple.app.SettingsSwitchRow
 import com.x500x.cursimple.app.ThemeColorPickerDialog
+import com.x500x.cursimple.app.navigation.NavigationLayoutPicker
 import com.x500x.cursimple.app.theme.LocalAppThemeChoice
 import com.x500x.cursimple.app.theme.appColorScheme
 import com.x500x.cursimple.core.data.CoursePaletteStyle
@@ -78,6 +79,7 @@ import com.x500x.cursimple.core.data.InactiveCourseDisplayMode
 import com.x500x.cursimple.core.data.ThemeAccent
 import com.x500x.cursimple.core.data.ThemeMode
 import com.x500x.cursimple.core.data.UserPreferences
+import com.x500x.cursimple.core.data.navigation.AppLayoutSelection
 import com.x500x.cursimple.core.kernel.model.CourseEndWarningMode
 import com.x500x.cursimple.core.kernel.model.CourseItem
 import com.x500x.cursimple.core.kernel.model.CourseTimeSlot
@@ -90,6 +92,7 @@ import com.x500x.cursimple.feature.schedule.theme.coursePaletteForStyle
 import kotlinx.coroutines.launch
 
 internal data class GuidePreferenceActions(
+    val appLayout: (AppLayoutSelection?) -> Unit,
     val themeMode: (ThemeMode) -> Unit,
     val themeAccent: (ThemeAccent) -> Unit,
     val customAccent: (Int) -> Unit,
@@ -113,6 +116,7 @@ internal data class GuidePreferenceActions(
 )
 
 private enum class GuidePage(val titleRes: Int, val previewMode: ScheduleViewMode? = null) {
+    Navigation(R.string.guide_navigation_title),
     Scope(R.string.guide_scope_title, ScheduleViewMode.Week),
     Theme(R.string.guide_theme_title, ScheduleViewMode.Week),
     Layout(R.string.guide_layout_title, ScheduleViewMode.Week),
@@ -125,6 +129,7 @@ private enum class GuidePage(val titleRes: Int, val previewMode: ScheduleViewMod
 internal fun FirstRunGuideDialog(
     preferences: UserPreferences,
     actions: GuidePreferenceActions,
+    effectiveLayout: AppLayoutSelection? = preferences.appLayout,
     onFinish: () -> Unit,
 ) {
     val pages = GuidePage.entries
@@ -135,6 +140,7 @@ internal fun FirstRunGuideDialog(
     FirstRunPageDialog(onDismiss = onFinish) {
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
             val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+            val compact = maxHeight < 440.dp * fontScale
             val previewHeight = (maxHeight * (.34f / fontScale)).coerceIn(96.dp, 270.dp)
             Column(Modifier.widthIn(max = 560.dp).fillMaxSize().testTag("first-run-guide")) {
                 Row(
@@ -143,7 +149,7 @@ internal fun FirstRunGuideDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(stringResource(R.string.guide_personalize_title), style = MaterialTheme.typography.titleLarge)
+                        if (!compact) Text(stringResource(R.string.guide_personalize_title), style = MaterialTheme.typography.titleLarge)
                         Text(
                             stringResource(R.string.guide_page_position, pager.currentPage + 1, pages.size),
                             style = MaterialTheme.typography.labelMedium,
@@ -158,8 +164,7 @@ internal fun FirstRunGuideDialog(
                     progress = { (pager.currentPage + 1f) / pages.size },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 )
-                val previewMode = page.previewMode
-                if (previewMode != null) {
+                val preview: @Composable (ScheduleViewMode) -> Unit = { previewMode ->
                     val daily = previewMode == ScheduleViewMode.Day
                     val previewTitle = stringResource(if (daily) R.string.guide_daily_preview else R.string.guide_preview_label)
                     val previewLabel = if (daily) previewTitle else {
@@ -197,6 +202,7 @@ internal fun FirstRunGuideDialog(
                         }
                     }
                 }
+                if (!compact && page.previewMode != null) preview(page.previewMode)
                 HorizontalPager(
                     state = pager,
                     modifier = Modifier.weight(1f).fillMaxWidth().testTag("first-run-pages"),
@@ -208,8 +214,17 @@ internal fun FirstRunGuideDialog(
                             .padding(horizontal = 16.dp, vertical = 8.dp).testTag("first-run-${current.name.lowercase()}"),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        if (compact && current.previewMode != null) preview(current.previewMode)
                         Text(stringResource(current.titleRes), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         when (current) {
+                            GuidePage.Navigation -> {
+                                Text(
+                                    stringResource(R.string.guide_navigation_body),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                NavigationLayoutPicker(preferences.drawerLayout, effectiveLayout, preferences.bottomBarSize, actions.appLayout)
+                            }
                             GuidePage.Scope -> ScopeOptions(preferences, actions)
                             GuidePage.Theme -> ThemeOptions(preferences, actions)
                             GuidePage.Layout -> LayoutOptions(preferences, actions)

@@ -78,12 +78,13 @@ open class CourseCapsuleWidgetReceiver : AppWidgetProvider() {
             context: Context,
             appWidgetIds: IntArray? = null,
             sharedData: NextCourseWidgetData?,
+            batch: WidgetScheduleBatch = WidgetScheduleBatch(),
         ) {
             val appContext = context.widgetLocaleContext()
             val manager = AppWidgetManager.getInstance(appContext)
             val ids = appWidgetIds ?: catalogWidgetIds(appContext, manager, CATALOG_ID)
             if (ids.isEmpty()) return
-            val data = sharedData ?: NextCourseDataSource.load(appContext)
+            val data = sharedData ?: NextCourseDataSource.load(appContext, batch = batch)
             val state = resolveCourseCapsuleState(data.rows, data.clock.now)
             ids.forEach { appWidgetId ->
                 manager.updateAppWidget(appWidgetId, buildViews(appContext, appWidgetId, data, state))

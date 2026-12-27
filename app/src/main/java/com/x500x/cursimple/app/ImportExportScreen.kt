@@ -635,6 +635,7 @@ internal fun ImportExportScreen(
                         icon = Icons.Rounded.ImageSearch,
                         title = stringResource(R.string.ie_ai_panel_title),
                         subtitle = stringResource(R.string.ie_ai_panel_body),
+                        enabled = !importing,
                         onClick = onOpenAiImport,
                         atomicTitle = false,
                     )

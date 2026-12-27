@@ -11,7 +11,6 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -80,32 +79,20 @@ internal fun AiChatComposer(
     val haptics = rememberAppHaptics()
     var focused by remember { mutableStateOf(false) }
     val outline by animateColorAsState(
-        if (focused) colors.primary else colors.outlineVariant,
+        if (focused) colors.primary.copy(alpha = 0.72f) else colors.outlineVariant.copy(alpha = 0.7f),
         animationSpec = if (motionEnabled) tween(180, easing = AppMotion.EmphasizedDecelerate) else snap(),
         label = "composerOutline",
     )
-    val outlineWidth by animateDpAsState(
-        if (focused) 1.5.dp else 1.dp,
-        animationSpec = if (motionEnabled) tween(180, easing = AppMotion.EmphasizedDecelerate) else snap(),
-        label = "composerOutlineWidth",
-    )
-    val elevation by animateDpAsState(
-        if (focused) 5.dp else 2.dp,
-        animationSpec = if (motionEnabled) tween(AppMotion.SWITCH_MILLIS, easing = AppMotion.EmphasizedDecelerate) else snap(),
-        label = "composerElevation",
-    )
     Surface(
         modifier = Modifier.fillMaxWidth().testTag("ai-chat-composer"),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(26.dp),
         color = colors.surface,
-        border = BorderStroke(outlineWidth, outline),
-        shadowElevation = elevation,
+        border = BorderStroke(1.dp, outline),
     ) {
         Column(
-            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            Modifier.padding(start = 8.dp, top = 8.dp, end = 8.dp, bottom = 6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            model()
             AnimatedVisibility(
                 visible = attachmentVisible,
                 enter = if (motionEnabled) AppMotion.revealEnter else EnterTransition.None,
@@ -124,20 +111,21 @@ internal fun AiChatComposer(
                 maxLines = 4,
                 decorationBox = { field ->
                     Box(
-                        Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = 4.dp, vertical = 6.dp),
+                        Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 10.dp, vertical = 6.dp),
                         contentAlignment = Alignment.CenterStart,
                     ) {
-                        if (message.isEmpty()) Text(hint, color = colors.onSurfaceVariant, style = body)
+                        if (message.isEmpty()) Text(hint, color = colors.onSurfaceVariant, style = body, maxLines = 1)
                         field()
                     }
                 },
             )
             Row(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 attachmentAction()
+                Box(Modifier.weight(1f)) { model() }
                 val running = onStop != null
                 val buttonColor by animateColorAsState(
                     if (running) colors.error else colors.primary,
@@ -150,8 +138,8 @@ internal fun AiChatComposer(
                         if (running) haptics.heavy() else haptics.click()
                         (onStop ?: onSend)()
                     },
-                    modifier = Modifier.minimumInteractiveComponentSize().size(36.dp).pressFeedback(actionSource, 0.92f)
-                        .testTag(if (running) "ai-chat-stop" else "ai-schedule-send"),
+                    modifier = Modifier.testTag(if (running) "ai-chat-stop" else "ai-schedule-send")
+                        .minimumInteractiveComponentSize().size(40.dp).pressFeedback(actionSource, 0.94f),
                     enabled = running || sendEnabled,
                     shape = CircleShape,
                     interactionSource = actionSource,
@@ -166,15 +154,15 @@ internal fun AiChatComposer(
                         targetState = running,
                         transitionSpec = {
                             if (!motionEnabled) ContentTransform(EnterTransition.None, ExitTransition.None)
-                            else (fadeIn(tween(160)) + scaleIn(tween(200), initialScale = 0.72f)) togetherWith
-                                (fadeOut(tween(100)) + scaleOut(tween(140), targetScale = 0.72f))
+                            else (fadeIn(tween(150)) + scaleIn(tween(180), initialScale = 0.92f)) togetherWith
+                                (fadeOut(tween(100)) + scaleOut(tween(120), targetScale = 0.92f))
                         },
                         label = "composerActionIcon",
                     ) { stopping ->
                         Icon(
                             if (stopping) Icons.Rounded.Stop else Icons.Rounded.ArrowUpward,
                             stringResource(if (stopping) R.string.ai_chat_stop else R.string.ai_chat_send),
-                            modifier = Modifier.size(19.dp),
+                            modifier = Modifier.size(22.dp),
                         )
                     }
                 }

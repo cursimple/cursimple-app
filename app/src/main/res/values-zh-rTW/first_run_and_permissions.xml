@@ -34,7 +34,7 @@
     <string name="guide_courses_title">管理課程和事務</string>
     <string name="guide_courses_body">在管理清單中搜尋課程、老師或地點。長按項目可選取多項，一次處理。</string>
     <string name="guide_reminders_title">依需求設定上課提醒</string>
-    <string name="guide_reminders_body">開啟側邊欄的「提醒」，查看近期鬧鐘和上課通知。</string>
+    <string name="guide_reminders_body">開啟「提醒」，查看近期鬧鐘和上課通知。</string>
     <string name="guide_skip">略過</string>
     <string name="guide_previous">上一頁</string>
     <string name="guide_next">下一頁</string>

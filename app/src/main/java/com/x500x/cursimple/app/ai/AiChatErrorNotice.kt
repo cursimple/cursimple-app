@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -73,15 +74,17 @@ internal fun AiChatErrorNotice(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (upstream?.hasDetails == true) {
                         AppOutlinedButton(onClick = { haptics.click(); showingDetails = true },
-                            modifier = Modifier.testTag("ai-error-details")) {
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("ai-error-details")) {
                             Text(stringResource(R.string.ai_chat_error_details))
                         }
                     }
                     if (onRetry != null) {
-                        AppOutlinedButton(onClick = { haptics.click(); onRetry() }, enabled = retryEnabled) {
+                        AppOutlinedButton(onClick = { haptics.click(); onRetry() }, enabled = retryEnabled,
+                            modifier = Modifier.heightIn(min = 48.dp)) {
                             Text(stringResource(R.string.ai_chat_retry))
                         }
                     }
+
                 }
             }
         }

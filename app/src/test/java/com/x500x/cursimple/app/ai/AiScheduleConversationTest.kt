@@ -25,6 +25,102 @@ import okio.Buffer
 class AiScheduleConversationTest {
     private val example = """{"reply":"Wednesday draft","courses":[{"id":"untrusted-id","title":"Math","weeks":[2],"time":{"dayOfWeek":3,"startNode":2,"endNode":3}}]}"""
 
+    @Test fun `batch requests send one source with position and use the complete import schema`() = runBlocking {
+        for (route in listOf("responses", "chat/completions")) {
+            val prompt = "这两张课表请分别识别"
+            var calls = 0
+            val client = AiScheduleImportClient(errorClient { _, body ->
+                calls++
+                assertTrue("attachment $calls of 2" in body)
+                assertTrue("image-$calls" in body && "image-${3 - calls}" !in body)
+                assertTrue("complete unsaved draft" in body)
+                assertTrue("tools" !in Json.parseToJsonElement(body).jsonObject)
+                assertTrue("old response" !in body)
+                200 to """{"output_text":${JsonPrimitive(example)}}"""
+            })
+            val config = AiImportConfig("https://example.org/v1/$route", "key", "model")
+            val previous = AiScheduleTurn("Image", "old response", emptyList(), false, sourceKey = "other-image")
+            for (index in 1..2) {
+                val turn = client.recognizeStreaming(PreparedAiScheduleImage("image-$index"), config,
+                    listOf(previous).filter(AiScheduleTurn::isOrdinaryMessage), prompt, "", true,
+                    position = AiAttachmentPosition("group", index, 2)) {}
+                assertEquals("Math", turn.courses.single().title)
+            }
+            assertEquals(2, calls)
+        }
+    }
+
+    @Test fun `conversation retains normal turns across tool boundaries and keeps private data out`() = runBlocking {
+        val turns = List(16) { AiScheduleTurn("Remember $it", "Answer $it", emptyList(), false) } +
+            AiScheduleTurn("read notes", "secret", emptyList(), false, mcpCalls = listOf("get_memo")) +
+            AiScheduleTurn("查课", "Wednesday A203", emptyList(), false, mcpCalls = listOf("get_schedule"))
+        for (route in listOf("responses", "chat/completions")) {
+            val client = AiScheduleImportClient(errorClient { _, body ->
+                assertTrue("Remember 0" in body && "Answer 15" in body && "Wednesday A203" in body)
+                assertFalse("secret" in body || "read notes" in body || "tools" in Json.parseToJsonElement(body).jsonObject)
+                200 to """{"output_text":"Understood"}"""
+            })
+            val config = AiImportConfig("https://example.org/v1/$route", "key", "model")
+            client.recognizeStreaming(null, config, turns, "把刚才的结果做成表格", "", false) {}
+        }
+        val large = List(80) { AiScheduleTurn("Question $it", "a".repeat(4000), emptyList(), false) }
+        val history = large.withinChatBudget(false)
+        assertTrue(history.size in 1..6)
+        assertEquals(large.takeLast(history.size), history)
+    }
+
+    @Test fun `course and period follow ups retain the original scope without enabling writes`() = runBlocking {
+        val today = LocalDate.of(2026, 12, 14)
+        val previous = AiScheduleTurn("明天第3节是什么课", "Math", emptyList(), false, mcpCalls = listOf("get_schedule"),
+            lookup = AiCourseLookup(periods = 3..3), queryDate = "2026-12-15")
+        val restored = Json.decodeFromString<AiScheduleTurn>(Json.encodeToString(AiScheduleTurn.serializer(), previous))
+        assertEquals(previous, restored)
+        for ((prompt, expected) in listOf(
+            "老师呢" to (3..3),
+            "那第4节呢" to (4..4),
+            "那第3-4节呢" to (3..4),
+            "what about periods 5-6?" to (5..6),
+            "在哪上课？" to (3..3),
+            "where is it?" to (3..3),
+        )) {
+            val intent = aiChatIntent(prompt, listOf(restored), false)
+            assertEquals(expected, intent.courseLookup?.periods)
+            val period = expected.first
+            assertTrue(intent.tools.none { aiInternalTools[it]?.write == true })
+            val data = intent.readScheduleSource(prompt, today.plusDays(1), "") { name, args ->
+                assertEquals("get_schedule", name)
+                assertEquals("2026-12-15", args["date"]?.jsonPrimitive?.content)
+                Json.parseToJsonElement("""{"days":[{"date":"2026-12-15","courses":[{"title":"Class $period","startNode":$period,"endNode":$period}]}]}""").jsonObject
+            }
+            assertTrue("Class $period" in data!!.context)
+        }
+        val course = previous.copy(lookup = AiCourseLookup("Physics", timetableName = "Spring"), queryDate = null)
+        assertEquals(course.lookup, aiChatIntent("教室呢", listOf(course), false).courseLookup)
+        assertEquals("2026-12-21", requestedAiScheduleRange("那下周呢", today)?.start.toString())
+        assertEquals("2026-12-16", requestedAiScheduleRange("那周三呢", today)?.start.toString())
+        assertTrue(aiChatIntent("不要查了", listOf(previous), false).tools.isEmpty())
+    }
+
+    @Test fun `attachment follow up only revisits the addressed file and excludes sibling drafts`() = runBlocking {
+        val first = parseAiScheduleTurn("导入课表", example).copy(id = 1, arrivedWithImage = true, sourceKey = "first",
+            batch = AiAttachmentPosition("test", 1, 2))
+        val second = first.copy(id = 2, sourceKey = "second", reply = "unrelated", batch = AiAttachmentPosition("test", 2, 2))
+        val turns = listOf(first, second)
+        assertEquals(first, turns.attachmentAt("第一张".attachmentOrdinal()!!))
+        assertEquals(second, turns.attachmentAt("第二張".attachmentOrdinal()!!))
+        assertNull(turns.attachmentAt(3))
+        assertEquals(2, "image 2".attachmentOrdinal())
+        val client = AiScheduleImportClient(errorClient { _, body ->
+            assertTrue("first-image" in body && "Wednesday draft" in body)
+            assertFalse("unrelated" in body || "second-image" in body || "tools" in Json.parseToJsonElement(body).jsonObject)
+            200 to """{"output_text":"A203"}"""
+        })
+        val reply = client.recognizeStreaming(PreparedAiScheduleImage("first-image"), AiImportConfig("https://example.org", "key", "model"),
+            turns.forAttachment("first"), "第一张在哪上课？", "", false, position = first.batch) {}
+        assertEquals("A203", reply.reply)
+        assertFalse(reply.updatesDraft)
+    }
+
     @Test fun `short messages go to the selected model without private data or tools`() = runBlocking {
         val query = AiScheduleTurn("整理课表", "A203", emptyList(), false, mcpCalls = listOf("get_schedule"))
         val draft = parseAiScheduleTurn("导入", example).copy(sourceKey = "old")
@@ -134,7 +230,7 @@ class AiScheduleConversationTest {
         })
         val failure = runCatching {
             client.recognizeStreaming(null, AiImportConfig("https://example.org/v1/responses", "key", "test"),
-                emptyList(), "明天有什么课", "", false, mcpToolExecutor = { name, _ ->
+                emptyList(), "查看课程的教室", "", false, mcpToolExecutor = { name, _ ->
                     calls += name
                     JsonObject(emptyMap())
                 }) { assertFalse("get_settings" in it.mcpCalls) }
@@ -178,8 +274,8 @@ class AiScheduleConversationTest {
 
     @Test fun `providers cannot call unrequested tools through either protocol or reuse earlier private context`() = runBlocking {
         val previous = parseAiScheduleTurn("Read", example).copy(sourceKey = "old")
-        for (responses in listOf(true, false)) for (prompt in listOf("你好呀", "明天有什么课", "Show settings")) {
-            val tool = if (prompt == "明天有什么课") "get_settings" else "get_schedule"
+        for (responses in listOf(true, false)) for (prompt in listOf("你好呀", "查看课程的教室", "Show settings")) {
+            val tool = if (prompt == "查看课程的教室") "get_settings" else "get_schedule"
             var requests = 0
             val client = AiScheduleImportClient(errorClient { _, body ->
                 requests++
@@ -190,7 +286,7 @@ class AiScheduleConversationTest {
                 assertEquals(aiChatIntent(prompt, listOf(previous), false).tools, names)
                 assertFalse(tool in names)
                 assertFalse("old-attachment" in body || "Math" in body)
-                if (prompt != "明天有什么课") assertFalse("term-private" in body)
+                if (prompt != "查看课程的教室") assertFalse("term-private" in body)
                 if (prompt == "你好呀") assertFalse("tools" in payload)
                 val call = """"name":"$tool","arguments":"{}""""
                 200 to if (responses) """{"output":[{"type":"function_call","call_id":"x",$call}]}"""
@@ -222,6 +318,9 @@ class AiScheduleConversationTest {
         assertEquals(AiSetting.EventReminder, localAiSetting("设置事务提醒"))
         assertEquals(AiSetting.ImportExport, localAiSetting("打开导入导出"))
         assertEquals(AiSetting.Layout, localAiSetting("设置周六显示"))
+        assertEquals(AiSetting.Sidebar, localAiSetting("打开导航布局"))
+        assertEquals(AiSetting.Sidebar, localAiSetting("開啟導覽版面"))
+        assertEquals(AiSetting.Sidebar, localAiSetting("Open navigation layout"))
         assertNull(localAiSetting("设置周六第1节的高数"))
         assertNull(localAiSetting("给数学设置上课提醒"))
         assertNull(localAiSetting("幫我設定週六 08:30 上課提醒"))
@@ -397,6 +496,118 @@ class AiScheduleConversationTest {
         assertNull(requestedAiWeek("如何整理课表", sunday))
     }
 
+    @Test fun `day questions ground the response without requiring provider function calling`() = runBlocking {
+        val today = LocalDate.of(2026, 12, 13)
+        val client = AiScheduleImportClient(errorClient { _, body ->
+            val request = Json.parseToJsonElement(body).jsonObject
+            assertFalse("tools" in request)
+            assertTrue("Field Study" in body && "2026-12-14" in body)
+            assertFalse("private-note" in body)
+            200 to """{"output_text":"Field Study is tomorrow."}"""
+        })
+        val turn = client.recognizeStreaming(null, AiImportConfig("https://example.org/v1/responses", "test", "model"),
+            emptyList(), "我明天有什么课？", "", false, today = today, mcpToolExecutor = { name, args ->
+                assertEquals("get_schedule", name)
+                assertEquals("""{"date":"2026-12-14","days":1}""", args.toString())
+                Json.parseToJsonElement("""{"termId":"active","days":[{"date":"2026-12-14","week":2,"courses":[{"title":"Field Study"}],"events":[{"title":"Exam","note":"private-note"}]}]}""").jsonObject
+            }) {}
+        assertEquals(listOf("get_schedule"), turn.mcpCalls)
+        assertEquals(2, turn.previewWeek)
+        assertEquals("active", turn.targetTermId)
+        assertFalse(turn.updatesDraft)
+    }
+
+    @Test fun `named classes and periods are read only while vague inputs don't search`() {
+        for (prompt in listOf("高等数学老师是谁？", "查看高等数学课程信息", "明天第三节是什么课？",
+            "在所有课表里查高等数学", "查看「秋季」课表的第3周周三第2节")) {
+            val intent = aiChatIntent(prompt, emptyList(), false)
+            assertNotNull(prompt, intent.courseLookup)
+            assertFalse(prompt, intent.tools.any { aiInternalTools.getValue(it).write })
+        }
+        for (prompt in listOf("A", "你好", "看一下天气", "不要查高等数学", "如何查高等数学老师是谁")) {
+            assertTrue(prompt, aiChatIntent(prompt, emptyList(), false).tools.isEmpty())
+        }
+        assertNull(aiChatIntent("把明天第三节课移到后天", emptyList(), false).courseLookup)
+        assertEquals("高等数学", requestedCourseLookup("高等数学的老师是谁？")?.search)
+        assertEquals("高等数学", requestedCourseLookup("我想知道高等数学在哪上课")?.search)
+        assertEquals(3..4, requestedCourseLookup("明天第三至第四节是什么课？")?.periods)
+    }
+
+    @Test fun `course lookup searches each timetable separately for an explicit all term request`() = runBlocking {
+        val prompt = "在所有课表里查高等数学"
+        val calls = mutableListOf<String>()
+        val client = AiScheduleImportClient(errorClient { _, body ->
+            assertTrue("Old room" in body && "New room" in body && "Fall" in body && "Spring" in body)
+            assertTrue("Week room" in body)
+            assertFalse("private-" in body || "\"tools\"" in body)
+            200 to """{"output_text":"There are two timetable matches."}"""
+        })
+        val result = client.recognizeStreaming(null, AiImportConfig("https://example.org/v1/responses", "key", "test"),
+            emptyList(), prompt, "", false, mcpToolExecutor = { name, args ->
+                calls += name
+                val data = if (name == "list_terms") {
+                    """{"activeTermId":"private-spring","terms":[{"id":"private-fall","name":"Fall","archived":true},{"id":"private-spring","name":"Spring"}]}"""
+                } else {
+                    assertEquals("list_courses", name)
+                    assertEquals("高等数学", args.getValue("query").jsonPrimitive.content)
+                    val id = args.getValue("termId").jsonPrimitive.content
+                    val room = if (id == "private-fall") "Old room" else "New room"
+                    """{"termId":"$id","total":1,"courses":[{"id":"private-item","title":"高等数学","location":"$room","weekLocations":{"2":"Week room"}}]}"""
+                }
+                Json.parseToJsonElement(data).jsonObject
+            }) {}
+        assertEquals(listOf("list_terms", "list_courses", "list_courses"), calls)
+        assertNull(result.targetTermId)
+        assertFalse(result.updatesDraft)
+    }
+
+    @Test fun `an archived teaching week resolves to the actual date and only overlapping periods`() = runBlocking {
+        val prompt = "查看「秋季」课表的第3周周三第2节"
+        val source = aiChatIntent(prompt, emptyList(), false).readScheduleSource(prompt, LocalDate.of(2026, 12, 13), "") { name, args ->
+            val data = if (name == "list_terms") {
+                """{"activeTermId":"active","terms":[{"id":"archive","name":"秋季","startDate":"2026-09-08","archived":true}]}"""
+            } else {
+                assertEquals("get_schedule", name)
+                assertEquals("""{"termId":"archive","date":"2026-09-23","days":1}""", args.toString())
+                """{"termId":"archive","days":[{"date":"2026-09-23","week":3,"courses":[{"title":"Moved lab","startNode":1,"endNode":2,"location":"Revised room","teacher":"Replacement","sourceDate":"2026-09-21"},{"title":"Unrelated class","startNode":3,"endNode":4}]}]}"""
+            }
+            Json.parseToJsonElement(data).jsonObject
+        }
+        assertEquals(3, source?.previewWeek)
+        assertEquals("archive", source?.targetTermId)
+        val result = requireNotNull(source?.lookup).groups.single().courses.single()
+        assertEquals("Moved lab", result.getValue("title").jsonPrimitive.content)
+        assertEquals("Revised room", result.getValue("location").jsonPrimitive.content)
+        assertEquals("Replacement", result.getValue("teacher").jsonPrimitive.content)
+    }
+
+    @Test fun `ambiguous term and missing period date do not read any courses`() = runBlocking {
+        for (prompt in listOf("查「秋季」课表第3周", "第3节是什么课？")) {
+            val source = aiChatIntent(prompt, emptyList(), false).readScheduleSource(prompt, LocalDate.of(2026, 12, 13), "") { name, _ ->
+                assertEquals("list_terms", name)
+                Json.parseToJsonElement("""{"terms":[{"id":"one","name":"秋季"},{"id":"two","name":"秋季"}]}""").jsonObject
+            }
+            assertNotNull(source?.lookup?.clarification)
+            assertNull(source?.previewWeek)
+        }
+    }
+
+    @Test fun `attachment extraction uses a complete draft without import tools and summaries stay read only`() = runBlocking {
+        var reads = 0
+        val client = AiScheduleImportClient(errorClient { _, body ->
+            assertFalse("\"tools\"" in body)
+            assertTrue("image-fixture" in body)
+            200 to """{"output_text":${JsonPrimitive(example)}}"""
+        })
+        for (prompt in listOf("导入这张课表", "概括这张截图")) {
+            val result = client.recognizeStreaming(PreparedAiScheduleImage("image-fixture"),
+                AiImportConfig("https://example.org/v1/responses", "test", "model"), emptyList(), prompt, "", true,
+                mcpToolExecutor = { _, _ -> reads++; error("Do not call tools for this attachment") }) {}
+            assertEquals(prompt.startsWith("导入"), result.courses.isNotEmpty())
+        }
+        assertEquals(0, reads)
+    }
+
     private fun weekData(title: String) = Json.parseToJsonElement(
         (7..13).joinToString(",", """{"termId":"private-term","days":[""", "]}") { day ->
             val courses = if (day == 7) """{"title":"$title","id":"private-course","location":"West"}""" else ""
@@ -475,6 +686,20 @@ class AiScheduleConversationTest {
         assertFalse(turn.updatesDraft || turn.localSchedule)
         assertEquals("Spring is active.", turn.reply)
         assertEquals(listOf("list_terms", "list_terms", "list_terms"), calls)
+    }
+
+    @Test fun `read only markdown is not interpreted as a schedule or a json envelope`() {
+        val link = "[课简](https://cursimple.github.io/)"
+        assertEquals(link, aiStreamPreview(link))
+        for (text in listOf(link, "```kotlin\nfun example() { return }\n```", "```json\n{\"room\":\"A203\"}\n```",
+            "下面是示例\n```json\n{\"courses\":[]}\n```")) {
+            val turn = parseAiScheduleTurn("Explain", text, readOnly = true)
+            assertEquals(text, turn.reply)
+            assertFalse(turn.updatesDraft)
+            assertTrue(turn.courses.isEmpty())
+        }
+        val wrapped = "```json\n{\"reply\":\"**OK**\",\"courses\":[]}\n```"
+        assertEquals("**OK**", parseAiScheduleTurn("Explain", wrapped, readOnly = true).reply)
     }
 
     @Test fun `read only answers never parse echoed course data as imports`() {
@@ -626,7 +851,7 @@ class AiScheduleConversationTest {
             else 200 to """{"output_text":"OK"}"""
         })
         val answer = client.recognizeStreaming(null, AiImportConfig("https://example.org", "fixture", "test"),
-            emptyList(), "Show tomorrow's classes", "", false, mcpToolExecutor = { _, _ -> error("Unexpected tool") }) {}
+            emptyList(), "Show the rooms for my classes", "", false, mcpToolExecutor = { _, _ -> error("Unexpected tool") }) {}
         assertEquals(2, requests.size)
         assertTrue(requests.first().contains("get_schedule"))
         assertTrue(requests.last().contains("\"stream\":true"))
@@ -918,7 +1143,7 @@ class AiScheduleConversationTest {
         val history = listOf(first, noMatch) + List(15) { question }
         assertTrue(history.currentAiDraft().isEmpty())
         val request = buildAiConversationRequest("https://example.org/v1/responses", "test", null, history, "Next", "")
-        assertEquals(12, request.getValue("input").jsonArray.size)
+        assertEquals(34, request.getValue("input").jsonArray.size)
         assertTrue("Sunday only" in request.toString())
         assertFalse("Wednesday" in request.toString())
     }
@@ -1036,5 +1261,70 @@ class AiScheduleConversationTest {
         val request = buildAiConversationRequest(endpoint, "private-vision", "data:image/jpeg;base64,fixture", emptyList(), "Read Monday", "")
         assertEquals("private-vision", request.getValue("model").jsonPrimitive.content)
         assertFalse(request.containsKey("thinking"))
+    }
+
+    @Test fun `non-streaming truncated or filtered finishes report upstream errors and chat record checks extra attachments`() = runBlocking {
+        for (reason in listOf("length", "content_filter")) {
+            val client = AiScheduleImportClient(errorClient { _, _ ->
+                200 to """{"choices":[{"finish_reason":"$reason","message":{"content":"partial"}}]}"""
+            })
+            val failure = try {
+                client.recognizeStreaming(null, AiImportConfig("https://example.org/v1/chat/completions", "key", "model"),
+                    emptyList(), "Hi", "", false) {}
+                null
+            } catch (error: AiUpstreamException) {
+                error
+            }
+            assertEquals(reason, failure?.gatewayCode)
+        }
+        assertTrue(AiChatRecord(extraAttachments = listOf("extra-1")).hasContent)
+        assertFalse(AiChatRecord().hasContent)
+    }
+
+    @Test fun `course lookup preserves multiple periods and weekdays and resolves course or timetable clarifications`() {
+        val multi = requestedCourseLookup("查看第3周周一和周三第1节和第3-4节的课")
+        assertEquals(3, multi?.teachingWeek)
+        assertEquals(listOf(1, 3), multi?.effectiveWeekdays)
+        assertEquals(listOf(1..1, 3..4), multi?.effectivePeriodRanges)
+
+        val askedDate = AiScheduleTurn(
+            prompt = "第3节有什么课",
+            reply = "",
+            courses = emptyList(),
+            awaitingLookupDate = true,
+            lookup = requestedCourseLookup("第3节有什么课"),
+        )
+        val byCourse = periodLookupFollowUp("高等数学", askedDate)
+        assertEquals("高等数学", byCourse?.search)
+        assertEquals(listOf(3..3), byCourse?.effectivePeriodRanges)
+
+        val askedTerm = AiScheduleTurn(
+            prompt = "查上学期的高等数学",
+            reply = "",
+            courses = emptyList(),
+            awaitingLookupTimetable = true,
+            lookup = requestedCourseLookup("查上学期的高等数学"),
+        )
+        val byTerm = periodLookupFollowUp("「2026春」课表", askedTerm)
+        assertEquals("2026春", byTerm?.timetableName)
+        assertFalse(byTerm?.needsTimetableName ?: true)
+    }
+
+    @Test fun `document truncation distinguishes exact limit from overflow and preserves pre-normalization truncation`() {
+        val exact = "a".repeat(24_000)
+        val exactResult = normalizeExtractedDocument(ExtractedDocumentText(exact, truncated = false))
+        assertEquals(24_000, exactResult.text.length)
+        assertFalse(exactResult.truncated)
+
+        val over = "a".repeat(24_001)
+        val overResult = normalizeExtractedDocument(ExtractedDocumentText(over, truncated = false))
+        assertEquals(24_000, overResult.text.length)
+        assertTrue(overResult.truncated)
+
+        val collapsedButTruncated = normalizeExtractedDocument(
+            ExtractedDocumentText("line1\n\n\n\n\nline2", truncated = true),
+        )
+        assertEquals("line1\n\nline2", collapsedButTruncated.text)
+        assertTrue(collapsedButTruncated.truncated)
     }
 }

@@ -37,6 +37,8 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -87,6 +89,7 @@ internal fun AiSchedulePreview(
     existingWeek: Int? = null,
     newTerm: Boolean = false,
     comparisonOnly: Boolean = false,
+    sourceTruncated: Boolean = false,
     saving: Boolean = false,
     targetName: String? = null,
     targetPicker: (@Composable () -> Unit)? = null,
@@ -186,20 +189,24 @@ internal fun AiSchedulePreview(
                     }),
                         style = MaterialTheme.typography.titleLarge)
                 }
+                val compact = stackAiDialogActions()
                 if (editable) SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                     listOf(R.string.ai_chat_preview_current, R.string.ai_chat_preview_new).forEachIndexed { index, label ->
+                        val active = withCurrent == (index == 0)
                         SegmentedButton(
                             enabled = !saving,
-                            selected = withCurrent == (index == 0),
+                            selected = active,
                             onClick = {
-                                if (withCurrent != (index == 0)) {
+                                if (!active) {
                                     haptics.click()
                                     requestedWeek = 0
                                     onSwitch(index == 1)
                                 }
                             },
                             shape = SegmentedButtonDefaults.itemShape(index, 2),
-                        ) { Text(stringResource(label)) }
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            icon = { if (!compact) SegmentedButtonDefaults.Icon(active) },
+                        ) { Text(stringResource(label), maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     }
                 }
                 if (withCurrent && targetName != null) Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
@@ -207,8 +214,12 @@ internal fun AiSchedulePreview(
                 }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        when {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (reviewingImport && withCurrent) Text(
+                            pluralStringResource(R.plurals.ai_chat_preview_all, courses.size, courses.size),
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(when {
                             existingWeek != null -> stringResource(R.string.ai_chat_assistant)
                             alreadyAppended -> pluralStringResource(R.plurals.ai_chat_added, importedCourses.size, importedCourses.size)
                             withCurrent -> stringResource(
@@ -219,18 +230,18 @@ internal fun AiSchedulePreview(
                             )
                             else -> pluralStringResource(if (showingSelection) R.plurals.ai_chat_preview_selected else R.plurals.ai_chat_preview_all,
                                 importedCourses.size, importedCourses.size)
-                        },
-                        Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
-                    )
+                        }, style = MaterialTheme.typography.bodySmall)
+                    }
                     Box {
                         val importedWeek = existingWeek == null && week in importedWeeks
                         AppOutlinedButton(
                             onClick = { haptics.click(); menuOpen = true },
                             modifier = Modifier.testTag("ai-preview-week").heightIn(min = 48.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             border = BorderStroke(1.dp, if (importedWeek) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
                                 else MaterialTheme.colorScheme.outlineVariant),
                         ) {
-                            Text(stringResource(R.string.ai_chat_preview_week, week),
+                            Text(stringResource(R.string.ai_chat_preview_week, week), maxLines = 1,
                                 color = if (importedWeek) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                             Icon(Icons.Rounded.ExpandMore, null, Modifier.rotate(menuRotation),
                                 tint = if (importedWeek) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
@@ -269,6 +280,10 @@ internal fun AiSchedulePreview(
                     Text(stringResource(R.string.ai_chat_preview_no_date), Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                if (sourceTruncated && reviewingImport) Text(
+                    stringResource(R.string.ai_chat_partial_source), Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                )
                 AnimatedContent(
                     targetState = withCurrent to week,
                     modifier = Modifier.fillMaxWidth().weight(1f),
@@ -296,29 +311,59 @@ internal fun AiSchedulePreview(
                         modifier = Modifier.fillMaxSize().testTag("ai-preview-grid"),
                     )
                 }
-                if (reviewingImport) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (reviewingImport) {
                     val showDetails = withCurrent && (hasMatches || comparisonOnly)
-                    AppOutlinedButton(
-                        onClick = { if (showDetails) showComparison = true else onReview() },
-                        enabled = !saving, modifier = Modifier.testTag("ai-preview-select").heightIn(min = 48.dp),
-                    ) {
-                        Text(stringResource(if (showDetails) R.string.ai_import_comparison_details else R.string.ai_select_courses))
+                    val detailsText = stringResource(if (showDetails) R.string.ai_import_comparison_details else R.string.ai_select_courses)
+                    val confirmText = stringResource(when {
+                        saving -> R.string.ai_chat_saving
+                        newTerm -> R.string.ai_chat_new_term
+                        hasMatches -> R.string.ai_import_add_selected
+                        else -> R.string.ie_import_confirm_action
+                    })
+                    val onConfirmSave = {
+                        onSave(importedCourses, withCurrent && selectedMatches.any { it.match != AiImportMatch.Missing })
                     }
-                    if (editable) {
-                        Button(onClick = {
-                            onSave(importedCourses, withCurrent && selectedMatches.any { it.match != AiImportMatch.Missing })
-                        }, enabled = !saving && importedCourses.isNotEmpty(),
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("ai-preview-confirm")) {
-                            Text(stringResource(when {
-                                saving -> R.string.ai_chat_saving
-                                newTerm -> R.string.ai_chat_new_term
-                                hasMatches -> R.string.ai_import_add_selected
-                                else -> R.string.ie_import_confirm_action
-                            }))
+                    if (compact && editable) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(
+                                onClick = onConfirmSave,
+                                enabled = !saving && importedCourses.isNotEmpty(),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("ai-preview-confirm"),
+                            ) { Text(confirmText, textAlign = TextAlign.Center) }
+                            AppOutlinedButton(
+                                onClick = { if (showDetails) showComparison = true else onReview() },
+                                enabled = !saving,
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("ai-preview-select"),
+                            ) { Text(detailsText, textAlign = TextAlign.Center) }
+                        }
+                    } else {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).height(IntrinsicSize.Min),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            AppOutlinedButton(
+                                onClick = { if (showDetails) showComparison = true else onReview() },
+                                enabled = !saving,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                modifier = (if (editable) Modifier.fillMaxHeight() else Modifier.fillMaxWidth())
+                                    .heightIn(min = 48.dp).testTag("ai-preview-select"),
+                            ) { Text(detailsText, textAlign = TextAlign.Center) }
+                            if (editable) {
+                                Button(
+                                    onClick = onConfirmSave,
+                                    enabled = !saving && importedCourses.isNotEmpty(),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                    modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp).testTag("ai-preview-confirm"),
+                                ) { Text(confirmText, textAlign = TextAlign.Center) }
+                            }
                         }
                     }
                 }
+
             }
         }
     }

@@ -65,6 +65,8 @@ data class CourseItem(
     @SerialName("borderArgb") val borderArgb: Long? = null,
     /** Set by the host when a user saves a reviewed image-recognition result. */
     @SerialName("aiRecognized") val aiRecognized: Boolean = false,
+    /** Original course name when the user edited one slot independently, even after a rename. */
+    @SerialName("variantOf") val variantOf: String? = null,
 )
 
 @Serializable

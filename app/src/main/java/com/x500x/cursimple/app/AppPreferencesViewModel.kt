@@ -12,6 +12,7 @@ import com.x500x.cursimple.core.data.ThemeAccent
 import com.x500x.cursimple.core.data.ThemeMode
 import com.x500x.cursimple.core.data.UserPreferences
 import com.x500x.cursimple.core.data.UserPreferencesRepository
+import com.x500x.cursimple.core.data.navigation.AppLayoutSelection
 import com.x500x.cursimple.core.kernel.model.CancelCoursePlan
 import com.x500x.cursimple.core.kernel.model.CourseMovePlan
 import com.x500x.cursimple.core.kernel.model.TemporaryScheduleOverride
@@ -594,8 +595,8 @@ class AppPreferencesViewModel(
         viewModelScope.launch { repository.setBottomBarSize(size) }
     }
 
-    fun clearAppLayout() {
-        viewModelScope.launch { repository.setAppLayout(null) }
+    fun setAppLayout(selection: AppLayoutSelection?) {
+        viewModelScope.launch { repository.setAppLayout(selection) }
     }
 
     fun setComponentSources(sources: List<String>) {
@@ -610,13 +611,11 @@ class AppPreferencesViewModel(
         viewModelScope.launch { repository.setPrivateFilesProviderEnabled(enabled) }
     }
 
-    fun setWebDavSettings(url: String, username: String, password: String) {
-        viewModelScope.launch { repository.setWebDavSettings(url, username, password) }
-    }
+    suspend fun setWebDavSettings(url: String, username: String, password: String) =
+        repository.setWebDavSettings(url, username, password)
 
-    fun setAiImportSettings(apiUrl: String, apiKey: String, model: String, timeoutSeconds: Int) {
-        viewModelScope.launch { repository.setAiImportSettings(apiUrl, apiKey, model, timeoutSeconds) }
-    }
+    suspend fun setAiImportSettings(apiUrl: String, apiKey: String, model: String, timeoutSeconds: Int) =
+        repository.setAiImportSettings(apiUrl, apiKey, model, timeoutSeconds)
 
     fun resetScheduleAppearanceAndDisplay() {
         viewModelScope.launch { repository.resetScheduleAppearanceAndDisplay() }

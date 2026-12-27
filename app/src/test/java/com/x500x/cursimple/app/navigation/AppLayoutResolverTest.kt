@@ -1,6 +1,7 @@
 package com.x500x.cursimple.app.navigation
 
 import com.x500x.cursimple.core.data.navigation.AppLayoutSelection
+import com.x500x.cursimple.core.data.navigation.BUILT_IN_BOTTOM_BAR
 import com.x500x.cursimple.core.data.navigation.NavDestination
 import com.x500x.cursimple.core.data.navigation.SHELL_BOTTOM_BAR
 import com.x500x.cursimple.core.data.navigation.SHELL_DRAWER
@@ -14,6 +15,11 @@ class AppLayoutResolverTest {
         shell = SHELL_BOTTOM_BAR,
         items = listOf(NavDestination.Schedule, NavDestination.Memos, NavDestination.Components),
     )
+
+    @Test fun `built-in bar works before and after an empty registry loads`() {
+        assertEquals(BUILT_IN_BOTTOM_BAR, resolveEffectiveLayout(BUILT_IN_BOTTOM_BAR, null))
+        assertEquals(BUILT_IN_BOTTOM_BAR, resolveEffectiveLayout(BUILT_IN_BOTTOM_BAR, emptyMap()))
+    }
 
     @Test fun `active owner with declared bottom bar wins`() {
         assertEquals(bar, resolveEffectiveLayout(bar, mapOf("layout" to setOf(SHELL_BOTTOM_BAR))))

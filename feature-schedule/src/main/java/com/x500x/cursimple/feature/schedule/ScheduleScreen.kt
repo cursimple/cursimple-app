@@ -2,7 +2,6 @@ package com.x500x.cursimple.feature.schedule
 
 import com.x500x.cursimple.core.kernel.model.memoCourseKey
 import com.x500x.cursimple.core.data.EventReminderPreferences
-import com.x500x.cursimple.core.data.ScheduleBannerPreferences
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.requiredSize
@@ -83,7 +82,6 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.structuralEqualityPolicy
@@ -240,10 +238,7 @@ fun ScheduleRoute(
     scheduleBackground: ScheduleBackgroundPreferences = ScheduleBackgroundPreferences(),
     scheduleDisplay: ScheduleDisplayPreferences = ScheduleDisplayPreferences(),
     scheduleEventReminder: EventReminderPreferences = EventReminderPreferences(),
-    scheduleBanner: ScheduleBannerPreferences = ScheduleBannerPreferences(),
-    dismissedScheduleBannerIds: Set<String> = emptySet(),
-    onDismissScheduleBanner: (LocalDate, String) -> Unit = { _, _ -> },
-    forcedNow: java.time.LocalDateTime? = null,
+    detailState: ScheduleDetailState? = null,
     customColorsAdaptToTheme: Boolean = false,
     temporaryScheduleOverrides: List<TemporaryScheduleOverride> = emptyList(),
     holidayCalendar: HolidayCalendarSettings = HolidayCalendarSettings.NONE,
@@ -305,6 +300,10 @@ fun ScheduleRoute(
         onAddManualCourse = viewModel::addManualCourse,
         onAddManualCourses = viewModel::addManualCourses,
         onSaveCourse = viewModel::updateManualCourse,
+        onSaveCourses = viewModel::updateManualCourses,
+        onSaveCoursesResult = { updates, done ->
+            viewModel.updateManualCourses(updates, termId = state.termId, onComplete = done)
+        },
         onMoveManualCourse = { id, time ->
             pendingDrag = PendingCourseDrag(id, courseTitleOf(state, id), time, PendingCourseDrag.Kind.Move)
         },
@@ -328,10 +327,7 @@ fun ScheduleRoute(
         scheduleBackground = scheduleBackground,
         scheduleDisplay = scheduleDisplay,
         scheduleEventReminder = scheduleEventReminder,
-        scheduleBanner = scheduleBanner,
-        dismissedScheduleBannerIds = dismissedScheduleBannerIds,
-        onDismissScheduleBanner = onDismissScheduleBanner,
-        forcedNow = forcedNow,
+        detailState = detailState,
         customColorsAdaptToTheme = customColorsAdaptToTheme,
         temporaryScheduleOverrides = temporaryScheduleOverrides,
         holidayCalendar = holidayCalendar,
@@ -371,6 +367,11 @@ fun ScheduleScreen(
     onAddManualCourse: (CourseItem) -> Unit = {},
     onAddManualCourses: (List<CourseItem>) -> Unit = { courses -> courses.forEach(onAddManualCourse) },
     onSaveCourse: (CourseItem) -> Unit = {},
+    onSaveCourses: (List<CourseItem>) -> Unit = { it.forEach(onSaveCourse) },
+    onSaveCoursesResult: (List<CourseItem>, (Boolean) -> Unit) -> Unit = { updates, done ->
+        onSaveCourses(updates)
+        done(true)
+    },
     onMoveManualCourse: (String, CourseTimeSlot) -> Unit = { _, _ -> },
     onResizeManualCourse: (String, CourseTimeSlot) -> Unit = { _, _ -> },
     onMoveBlocked: () -> Unit = {},
@@ -400,10 +401,7 @@ fun ScheduleScreen(
     scheduleBackground: ScheduleBackgroundPreferences = ScheduleBackgroundPreferences(),
     scheduleDisplay: ScheduleDisplayPreferences = ScheduleDisplayPreferences(),
     scheduleEventReminder: EventReminderPreferences = EventReminderPreferences(),
-    scheduleBanner: ScheduleBannerPreferences = ScheduleBannerPreferences(),
-    dismissedScheduleBannerIds: Set<String> = emptySet(),
-    onDismissScheduleBanner: (LocalDate, String) -> Unit = { _, _ -> },
-    forcedNow: java.time.LocalDateTime? = null,
+    detailState: ScheduleDetailState? = null,
     customColorsAdaptToTheme: Boolean = false,
     temporaryScheduleOverrides: List<TemporaryScheduleOverride> = emptyList(),
     holidayCalendar: HolidayCalendarSettings = HolidayCalendarSettings.NONE,
@@ -421,7 +419,7 @@ fun ScheduleScreen(
     showEvents: Boolean = false,
     onShowEventsChange: (Boolean) -> Unit = {},
 ) {
-    var detailRequest by remember { mutableStateOf<CourseDetailRequest?>(null) }
+    var detailRequest by (detailState ?: remember(state.termId) { ScheduleDetailState() }).request
     var memoCompletion by remember { mutableStateOf<MemoCompletionRequest?>(null) }
     memoCompletion?.let { request ->
         MemoCompletionDialog(request.label, request.wasCompleted, onConfirm = {
@@ -541,7 +539,8 @@ fun ScheduleScreen(
     var actionSheetRequest by remember { mutableStateOf<CourseActionRequest?>(null) }
     var copyRequest by remember { mutableStateOf<CourseItem?>(null) }
     var quickAddRequest by remember { mutableStateOf<QuickAddPositionRequest?>(null) }
-    var editRequest by remember { mutableStateOf<CourseItem?>(null) }
+    var pendingEdit by remember(state.termId) { mutableStateOf<CourseEditOptions?>(null) }
+    var editRequest by remember(state.termId) { mutableStateOf<CourseEditTarget?>(null) }
     var moveRequest by remember { mutableStateOf<CourseItem?>(null) }
     var daySheetDate by remember { mutableStateOf<LocalDate?>(null) }
     val zone = LocalAppZone.current
@@ -569,11 +568,11 @@ fun ScheduleScreen(
     val todayCardVisible = scheduleDisplay.todayOverviewEnabled && dayOffset == 0
     val sheetVisible = todaySheetOpen && scheduleDisplay.todayOverviewEnabled
     val closeTodaySheet = { todaySheetOpen = false }
-    val bannerMinuteTickActive = state.initialized && scheduleBanner.enabled &&
-        (scheduleBanner.upcomingClassEnabled || scheduleBanner.dailyTipsEnabled)
-    val overviewActive = (state.initialized && todayCardVisible && viewMode == ScheduleViewMode.Day) ||
-        sheetVisible || bannerMinuteTickActive
-    val liveNow by remember(zone, overviewActive) {
+    val overviewActive = state.initialized && (sheetVisible || when (viewMode) {
+        ScheduleViewMode.Day -> todayCardVisible
+        ScheduleViewMode.Week -> androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
+    })
+    val now by remember(zone, overviewActive) {
         kotlinx.coroutines.flow.flow {
             do {
                 val current = BeijingTime.nowDateTimeIn(zone)
@@ -583,7 +582,6 @@ fun ScheduleScreen(
             } while (true)
         }
     }.collectAsStateWithLifecycle(initialValue = BeijingTime.nowDateTimeIn(zone))
-    val now = forcedNow ?: liveNow
     // Create the snapshot only where the overview is rendered, including the tablet side pane.
     val todayOverview = remember(
         allVisibleCourses,
@@ -604,46 +602,6 @@ fun ScheduleScreen(
                 termStartDate = overrideTermStart,
                 overrides = temporaryScheduleOverrides,
                 holidayCalendar = holidayCalendar,
-            )
-        }
-    }
-    var sessionDismissedBanners by rememberSaveable(now.toLocalDate().toString()) { mutableStateOf(emptyList<String>()) }
-    var suppressedBannerPriority by rememberSaveable(now.toLocalDate().toString()) { mutableIntStateOf(0) }
-    val effectiveDismissedBanners = remember(dismissedScheduleBannerIds, sessionDismissedBanners) {
-        dismissedScheduleBannerIds + sessionDismissedBanners
-    }
-    val activeBannerTip = remember(
-        state.initialized,
-        now,
-        todayOverview,
-        allVisibleCourses,
-        weekPreview,
-        state.timingProfile,
-        overrideTermStart,
-        temporaryScheduleOverrides,
-        holidayCalendar,
-        scheduleBanner,
-        effectiveDismissedBanners,
-        suppressedBannerPriority,
-        viewMode,
-        todayCardVisible,
-    ) {
-        if (!state.initialized || !scheduleBanner.enabled) {
-            null
-        } else {
-            resolveScheduleBannerTip(
-                now = now,
-                todayOverview = todayOverview.value,
-                courses = if (weekPreview == null) allVisibleCourses
-                    else activeCoursesForWeek(allVisibleCourses, weekPreview.firstCourseWeek),
-                timingProfile = state.timingProfile,
-                termStartDate = overrideTermStart,
-                overrides = temporaryScheduleOverrides,
-                holidayCalendar = holidayCalendar,
-                preferences = scheduleBanner,
-                dismissedIds = effectiveDismissedBanners,
-                suppressedMaxPriority = suppressedBannerPriority,
-                suppressUpcomingClass = viewMode == ScheduleViewMode.Day && todayCardVisible,
             )
         }
     }
@@ -707,6 +665,7 @@ fun ScheduleScreen(
                                 target,
                                 quickAddPosition(displayedCourse, displayedDate, temporaryScheduleOverrides, holidayCalendar),
                                 displayedDate,
+                                displayed = listOf(displayedCourse) + siblings,
                                 siblings = siblings
                                     .takeIf { list -> list.size > 1 && list.any { it.id == id } }
                                     ?.mapNotNull { sib -> allVisibleCoursesById[sib.id] }
@@ -888,25 +847,6 @@ fun ScheduleScreen(
             }
         }
 
-        // Floating overlay pinned over the top of the timetable so it never squeezes course rows.
-        ScheduleHintBanner(
-            tip = activeBannerTip,
-            display = scheduleDisplay,
-            onOpenCourse = { course, targetDate ->
-                detailRequest = CourseDetailRequest(listOf(course), targetDate)
-            },
-            onDismiss = { dismissed ->
-                sessionDismissedBanners = (sessionDismissedBanners + dismissed.id).distinct()
-                suppressedBannerPriority = nextSuppressedPriority(suppressedBannerPriority, dismissed.priority)
-                onDismissScheduleBanner(now.toLocalDate(), dismissed.id)
-            },
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .padding(top = 4.dp)
-                .zIndex(2f),
-        )
-
         AnimatedVisibility(
             visible = viewMode == ScheduleViewMode.Day && dayOffset != 0,
             enter = if (motionEnabled) {
@@ -1004,10 +944,39 @@ fun ScheduleScreen(
                 onSaveNote = onSaveCourseNote,
                 onSaveSessionNote = onSaveSessionCourseNote,
                 onSaveCourse = { c ->
-                    onSaveCourse(c)
-                    detailRequest = request.copy(
-                        courses = request.courses.map { if (it.id == c.id) c else it },
-                    )
+                    onSaveCoursesResult(listOf(c)) { ok ->
+                        if (ok) {
+                            detailRequest = request.copy(courses = request.courses.map { shown ->
+                                if (shown.id != c.id) shown
+                                else if (isCourseMovedTo(request.targetDate, shown, temporaryScheduleOverrides)) {
+                                    c.copy(
+                                        time = shown.time,
+                                        reminderStartTime = shown.reminderStartTime,
+                                        reminderEndTime = shown.reminderEndTime,
+                                    )
+                                } else c
+                            })
+                        }
+                    }
+                },
+                onSaveCourses = { updates -> onSaveCoursesResult(updates) {} },
+                onSaveCoursesResult = { updates, done ->
+                    onSaveCoursesResult(updates) { ok ->
+                        if (ok) {
+                            val byId = updates.associateBy { it.id }
+                            detailRequest = request.copy(courses = request.courses.map { shown ->
+                                val updated = byId[shown.id] ?: return@map shown
+                                if (isCourseMovedTo(request.targetDate, shown, temporaryScheduleOverrides)) {
+                                    updated.copy(
+                                        time = shown.time,
+                                        reminderStartTime = shown.reminderStartTime,
+                                        reminderEndTime = shown.reminderEndTime,
+                                    )
+                                } else updated
+                            })
+                        }
+                        done(ok)
+                    }
                 },
                 onRestorePluginCourse = { c ->
                     onRestorePluginCourse(c.id)
@@ -1110,7 +1079,13 @@ fun ScheduleScreen(
                 onDismiss = { actionSheetRequest = null },
                 onEdit = {
                     actionSheetRequest = null
-                    editRequest = course
+                    val displayed = request.displayed.firstOrNull { it.id == course.id } ?: course
+                    val week = request.date?.let { date ->
+                        weekPreview?.sourceWeekForPageDate(zone.today(), date, scheduleDisplay.weekStartDay)
+                            ?: detailCourseWeekNumber(date, displayed, overrideTermStart, temporaryScheduleOverrides, holidayCalendar)
+                    }
+                    val options = timetableEditOptions(course, allVisibleCourses, week, scheduleCardStyle.customCourseColors)
+                    if (options.whole == null) editRequest = options.single else pendingEdit = options
                 },
                 onMove = {
                     actionSheetRequest = null
@@ -1200,13 +1175,31 @@ fun ScheduleScreen(
             )
         }
 
-        editRequest?.let { course ->
+        pendingEdit?.let { options ->
+            CourseEditScopeDialog(
+                options = options,
+                onChoose = { editRequest = it; pendingEdit = null },
+                onDismiss = { pendingEdit = null },
+            )
+        }
+
+        editRequest?.let { target ->
+            val course = target.initial
             AddCourseDialog(
                 onDismiss = { editRequest = null },
                 onConfirm = {
-                    onSaveCourse(it)
-                    editRequest = null
+                    val updates = target.save(it)
+                    onSaveCoursesResult(updates) { ok ->
+                        if (ok) {
+                            if (target.mode != CourseEditMode.Weeks) {
+                                clearEditedLegacyColors(updates, allVisibleCourses, scheduleCardStyle.customCourseColors, onSetCustomCourseColor)
+                            }
+                            editRequest = null
+                        }
+                    }
                 },
+                editMode = target.mode,
+                editHint = target.hint(),
                 existingCourses = allVisibleCourses.filterNot { it.id == course.id },
                 maxNodeCount = maxNodeCount,
                 maxWeekCount = editableMaxWeek,
@@ -3021,8 +3014,12 @@ private fun ScheduleGrid(
     }
     val dayColumnCount = visibleDays.size.coerceAtLeast(1)
     val dayEvents = remember(events, visibleDays) { visibleDays.map { events.occurrencesOn(it.date) } }
-    val dayEventMarkers = if (eventMarkers === events) dayEvents else {
-        remember(eventMarkers, visibleDays) { visibleDays.map { eventMarkers.occurrencesOn(it.date) } }
+    val eventCounts = remember(eventMarkers, visibleDays, dayEvents) {
+        if (eventMarkers === events) IntArray(visibleDays.size) { dayEvents[it].size }
+        else IntArray(visibleDays.size) { day ->
+            val date = visibleDays[day].date
+            eventMarkers.count { it.occursOn(date) }
+        }
     }
     val timeline = remember(slots, dayEvents, activeEntries) {
         GridTimeline.build(
@@ -3196,9 +3193,6 @@ private fun ScheduleGrid(
             }
         }
         val hiddenItems = dayLayout.hidden
-        val foldedByDay = remember(dayLayout) {
-            dayLayout.overflows.groupBy({ it.dayIndex }, { it.count }).mapValues { it.value.sum() }
-        }
         val dayEventGroups = dayLayout.dayEventGroups
         val lanes = dayLayout.lanes
         val fittedColumns = dayLayout.columns
@@ -3299,8 +3293,7 @@ private fun ScheduleGrid(
                         width = columnWidth(index),
                         scheduleTextStyle = scheduleTextStyle,
                         customColorsAdaptToTheme = customColorsAdaptToTheme,
-                        foldedCount = foldedByDay[index] ?: 0,
-                        eventCount = dayEventMarkers[index].size,
+                        eventCount = eventCounts[index],
                         onClick = { onDayHeaderClick(day.date) },
                         onLongClick = { onDayHeaderLongClick(day.date) },
                     )
@@ -3824,6 +3817,7 @@ private fun ScheduleGrid(
                             val orderedDots = dots.sortedBy { !it.active }
                             CourseMoreBlock(
                                 count = overflow.count,
+                                folded = true,
                                 width = chipWidth,
                                 height = slotHeight * (overflow.bottom - overflow.top) - 3.dp,
                                 offsetX = chipX,
@@ -4229,20 +4223,13 @@ private fun layoutDayLanes(
     // afford every busy day a second lane, the least busy ones fall back to one lane plus the chip.
     val weights = List(dayColumnCount) { day -> wide[day]?.let(::dayWeight) ?: 1f }
     val itemCounts = List(dayColumnCount) { itemsByDay[it]?.size ?: 0 }
-    val budgetUnits = availableDp / minColumnDp
-    // A pair of overlapping items is the last thing to fold: crowds of three or more give up a lane first.
-    // Only when that still does not fit does a pair fold into the chip too.
-    val spared = chooseLaneLimits(
-        weights = weights,
-        itemCounts = itemCounts,
-        budgetUnits = budgetUnits,
-        maxLanes = laneCap,
-        foldable = List(dayColumnCount) { day -> wide[day]?.hasTwoLaneCluster != true },
-    )
-    // Do not sacrifice a two-item overlap just to satisfy the nominal column budget. The grid
-    // may become narrower, but the two cards remain side by side; three-item clusters still use
-    // the overflow chip.
-    val limits = spared
+    // Keep pairs side by side before spending spare width on a third lane. When the preferred
+    // two-glyph width cannot fit, allow a narrower column, but never split a single thin column.
+    val pairs = List(dayColumnCount) { day -> wide[day]?.hasTwoLaneCluster == true }
+    val required = dayColumnCount + pairs.count { it }
+    val unitDp = if (availableDp >= required * minColumnDp) minColumnDp else MIN_DAY_COLUMN_DP
+    val budgetUnits = availableDp / unitDp
+    val limits = chooseLaneLimits(weights, itemCounts, budgetUnits, laneCap, pairs)
     val lanes = HashMap<Any, LanePosition>()
     val hidden = HashSet<Any>()
     val trimmedBottoms = HashMap<Any, Float>()
@@ -4286,7 +4273,7 @@ private fun layoutDayLanes(
         if (day in laneCounts.indices) laneCounts[day] = maxOf(laneCounts[day], position.laneCount)
     }
     // Redistribute expanded columns only while every day remains within the viewport.
-    val columns = DayColumns.of(laneCounts.toList()).fitInto(availableDp = availableDp, minUnitDp = minColumnDp)
+    val columns = DayColumns.of(laneCounts.toList()).fitInto(availableDp = availableDp, minUnitDp = unitDp)
     return DayLaneLayout(dayEventGroups, lanes, columns, hidden, overflows, trimmedBottoms)
 }
 
@@ -4693,19 +4680,15 @@ private fun DayHeader(
     width: androidx.compose.ui.unit.Dp,
     scheduleTextStyle: ScheduleTextStylePreferences,
     customColorsAdaptToTheme: Boolean,
-    /** Courses and events folded behind this day's "more" chips; shown as a small dot. */
-    foldedCount: Int = 0,
     eventCount: Int = 0,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
 ) {
     val darkTheme = isDarkColorScheme()
-    val foldedDotColor = MaterialTheme.colorScheme.tertiary
     // Soft butter yellow in light, muted dark gold in dark; the amber number keeps it readable on both.
     val eventDotColor = if (darkTheme) Color(0xFF5C4718) else Color(0xFFFFE6A8)
     val eventDotBorder = if (darkTheme) Color(0xFFB8913A) else Color(0xFFE5BB55)
     val eventDotText = if (darkTheme) Color(0xFFFFE3A1) else Color(0xFF7A5200)
-    val foldedDescription = if (foldedCount > 0) stringResource(R.string.schedule_overflow_title, foldedCount) else null
     val headerColor = scheduleTextStyle.resolvedHeaderTextColor(darkTheme, customColorsAdaptToTheme)
     val todayContainer = if (scheduleTextStyle.todayHeaderBackgroundColorCustomized) {
         scheduleTextStyle.resolvedTodayHeaderBackgroundColor(darkTheme, customColorsAdaptToTheme)
@@ -4721,13 +4704,6 @@ private fun DayHeader(
     val columnModifier = Modifier
         .width(width)
         .padding(horizontal = 2.dp)
-        .let {
-            if (foldedDescription == null) {
-                it
-            } else {
-                it.semantics { contentDescription = foldedDescription }
-            }
-        }
         .let {
             if (onClick == null && onLongClick == null) {
                 it
@@ -4748,20 +4724,6 @@ private fun DayHeader(
                     .padding(horizontal = 4.dp, vertical = 3.dp)
             } else {
                 it
-            }
-        }
-        .let {
-            if (foldedCount <= 0 || day.isToday) {
-                it
-            } else {
-                it.drawWithContent {
-                    drawContent()
-                    drawCircle(
-                        color = foldedDotColor,
-                        radius = 2.5.dp.toPx(),
-                        center = androidx.compose.ui.geometry.Offset(size.width - 4.dp.toPx(), 4.dp.toPx()),
-                    )
-                }
             }
         }
     Column(
@@ -4789,7 +4751,7 @@ private fun DayHeader(
                 maxFontSize = headerSize,
             )
             if (eventCount > 0) {
-                // Yellow dot carrying the day's event count, so the number replaces a bare dot.
+                val eventDescription = pluralStringResource(R.plurals.schedule_event_group_count, eventCount, eventCount)
                 Box(
                     modifier = Modifier
                         .heightIn(min = 12.dp)
@@ -4797,6 +4759,7 @@ private fun DayHeader(
                         .background(eventDotColor, CircleShape)
                         .border(0.8.dp, eventDotBorder, CircleShape)
                         .testTag("schedule-day-event-count")
+                        .semantics { contentDescription = eventDescription }
                         .padding(horizontal = 2.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -4839,10 +4802,6 @@ private fun DayHeader(
                 ),
                 color = if (day.isToday) todayContent else MaterialTheme.colorScheme.primary,
             )
-        }
-        if (day.isToday && foldedCount > 0) {
-            // Reserve space inside the badge rather than drawing into its clipped padding.
-            Box(Modifier.size(3.dp).background(todayContent, CircleShape))
         }
     }
 }
@@ -6114,7 +6073,11 @@ private fun formatCourseLocation(
     ?.let { if (scheduleDisplay.locationAtPrefix) "@$it" else it }
     .orEmpty()
 
-private data class CourseDetailRequest(
+class ScheduleDetailState {
+    internal val request = mutableStateOf<CourseDetailRequest?>(null)
+}
+
+internal data class CourseDetailRequest(
     val courses: List<CourseItem>,
     val targetDate: LocalDate,
 )

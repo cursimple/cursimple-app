@@ -18,10 +18,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListLayoutInfo
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.LazyGridLayoutInfo
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -66,7 +66,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.x500x.cursimple.core.kernel.model.ScheduleEvent
-import com.x500x.cursimple.feature.plugin.ui.appItemMotion
 import com.x500x.cursimple.feature.plugin.ui.pressFeedback
 import com.x500x.cursimple.feature.plugin.ui.rememberAppHaptics
 import java.time.LocalDate
@@ -117,9 +116,20 @@ internal fun matchesEventQuery(event: ScheduleEvent, query: String): Boolean {
 }
 
 internal fun chronologicalLibraryEvents(events: List<ScheduleEvent>, today: LocalDate): List<ScheduleEvent> {
-    val (upcoming, past) = events.partition { it.nextOccurrence(today) != null }
-    return upcoming.sortedWith(compareBy({ it.nextOccurrence(today) }, { it.startMinute })) +
-        past.sortedWith(compareByDescending<ScheduleEvent> { it.localDate }.thenBy { it.startMinute })
+    if (events.size < 2) return events
+    // Resolving recurrence may parse the end date. Do it once per event, outside the comparator.
+    val upcoming = mutableListOf<Pair<LocalDate, ScheduleEvent>>()
+    val past = mutableListOf<ScheduleEvent>()
+    for (event in events) {
+        val next = event.nextOccurrence(today)
+        if (next == null) past += event else upcoming += next to event
+    }
+    upcoming.sortWith(compareBy({ it.first }, { it.second.startMinute }))
+    past.sortWith(compareByDescending<ScheduleEvent> { it.localDate }.thenBy { it.startMinute })
+    return buildList(events.size) {
+        upcoming.mapTo(this) { it.second }
+        addAll(past)
+    }
 }
 
 /** Reorder matching events in their existing slots in the full list. */
@@ -140,28 +150,27 @@ internal fun moveLibraryEvent(
 
 private data class EventLibraryDrag(
     val id: String,
-    val index: Int,
-    val size: Int,
-    val grabY: Float,
-    val fingerY: Float,
+    val origin: Offset,
+    val grab: Offset,
+    val finger: Offset,
 ) {
-    val top: Float get() = fingerY - grabY
-    val center: Float get() = top + size / 2f
+    val position get() = finger - grab
 }
 
-private fun LazyListLayoutInfo.dropTarget(drag: EventLibraryDrag): String? {
-    val above = visibleItemsInfo.firstOrNull { item ->
-        item.index < drag.index && drag.center < item.offset + item.size / 2f
+private fun LazyGridLayoutInfo.dropTarget(drag: EventLibraryDrag): String? {
+    // Use the held point, so short and tall neighbours can be reordered in either direction.
+    val nearest = visibleItemsInfo.minByOrNull { item ->
+        val dx = (abs(drag.finger.x - item.offset.x - item.size.width / 2f) - item.size.width / 2f).coerceAtLeast(0f)
+        val dy = (abs(drag.finger.y - item.offset.y - item.size.height / 2f) - item.size.height / 2f).coerceAtLeast(0f)
+        dx * dx + dy * dy
     }
-    val below = visibleItemsInfo.lastOrNull { item ->
-        item.index > drag.index && drag.center > item.offset + item.size / 2f
-    }
-    return (above ?: below)?.key as? String
+    return (nearest?.key as? String)?.takeUnless { it == drag.id }
 }
 
 @Composable
 internal fun EventLibraryList(
     events: List<ScheduleEvent>,
+    grid: Boolean,
     today: LocalDate,
     selectedIds: Set<String>,
     reorderEnabled: Boolean,
@@ -173,11 +182,11 @@ internal fun EventLibraryList(
     onDelete: (String) -> Unit,
     contentPadding: PaddingValues = PaddingValues(0.dp),
 ) {
-    val state = rememberLazyListState()
+    val state = rememberLazyGridState()
     val haptics = rememberAppHaptics()
     val selecting = selectedIds.isNotEmpty()
     val eventIds = remember(events) { events.map { it.id } }
-    var drag by remember(eventIds) { mutableStateOf<EventLibraryDrag?>(null) }
+    var drag by remember(eventIds, grid) { mutableStateOf<EventLibraryDrag?>(null) }
     val edge = with(LocalDensity.current) { 48.dp.toPx() }
     LaunchedEffect(drag?.id) {
         if (drag == null) return@LaunchedEffect
@@ -187,10 +196,10 @@ internal fun EventLibraryList(
             val held = drag ?: break
             val layout = state.layoutInfo
             val distance = when {
-                held.fingerY < layout.viewportStartOffset + edge ->
-                    held.fingerY - (layout.viewportStartOffset + edge)
-                held.fingerY > layout.viewportEndOffset - edge ->
-                    held.fingerY - (layout.viewportEndOffset - edge)
+                held.finger.y < layout.viewportStartOffset + edge ->
+                    held.finger.y - (layout.viewportStartOffset + edge)
+                held.finger.y > layout.viewportEndOffset - edge ->
+                    held.finger.y - (layout.viewportEndOffset - edge)
                 else -> 0f
             }
             if (distance != 0f) {
@@ -234,22 +243,24 @@ internal fun EventLibraryList(
     }
 
     val targetId = drag?.let { state.layoutInfo.dropTarget(it) }
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+    LazyVerticalGrid(
+        columns = libraryColumns(grid),
+        modifier = Modifier.fillMaxSize().testTag(if (grid) "library-grid" else "library-list"),
         state = state,
         contentPadding = contentPadding,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(if (grid) 12.dp else 10.dp),
     ) {
         itemsIndexed(events, key = { _, event -> event.id }) { index, event ->
             val currentDrag = drag?.takeIf { it.id == event.id }
-            var rowTop by remember { mutableStateOf(0f) }
+            var rowPosition by remember { mutableStateOf(Offset.Zero) }
             val pinnable = LocalPinnableContainer.current
             val move = rememberUpdatedState(onMove)
             val select = rememberUpdatedState(onSelect)
             val clearDragSelection = rememberUpdatedState(onClearDragSelection)
             val canReorder = rememberUpdatedState(reorderEnabled)
             val isSelecting = rememberUpdatedState(selecting)
-            val gesture = Modifier.pointerInput(event.id, eventIds, pinnable, haptics) {
+            val gesture = Modifier.pointerInput(event.id, eventIds, pinnable, haptics, grid) {
                 var held: EventLibraryDrag? = null
                 var movement = Offset.Zero
                 var pin: PinnableContainer.PinnedHandle? = null
@@ -267,7 +278,8 @@ internal fun EventLibraryList(
                             val item = if (isSelecting.value || !canReorder.value) null else
                                 state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == event.id }
                             held = item?.let {
-                                EventLibraryDrag(event.id, it.index, it.size, position.y, it.offset + position.y)
+                                val origin = Offset(it.offset.x.toFloat(), it.offset.y.toFloat())
+                                EventLibraryDrag(event.id, origin, position, origin + position)
                             }
                             if (held != null) pin = pinnable?.pin()
                             movement = Offset.Zero
@@ -279,10 +291,11 @@ internal fun EventLibraryList(
                             val start = held
                             if (start != null && canReorder.value &&
                                 (drag?.id == event.id ||
-                                    (abs(movement.y) > viewConfiguration.touchSlop && abs(movement.y) > abs(movement.x)))
+                                    (if (grid) movement.getDistance() > viewConfiguration.touchSlop
+                                    else abs(movement.y) > viewConfiguration.touchSlop && abs(movement.y) > abs(movement.x)))
                             ) {
                                 if (drag?.id != event.id) clearDragSelection.value(event.id)
-                                drag = start.copy(fingerY = start.fingerY + movement.y)
+                                drag = start.copy(finger = start.finger + movement)
                             }
                         },
                         onDragEnd = {
@@ -302,16 +315,18 @@ internal fun EventLibraryList(
             val previous = eventIds.getOrNull(index - 1)
             val nextId = eventIds.getOrNull(index + 1)
             Box(
-                appItemMotion()
+                libraryItemMotion()
                     .zIndex(if (currentDrag != null) 1f else 0f)
-                    .onPlaced { rowTop = it.positionInParent().y }
+                    .onPlaced { rowPosition = it.positionInParent() }
                     .graphicsLayer {
-                        translationY = currentDrag?.let { it.top - state.layoutInfo.viewportStartOffset - rowTop } ?: 0f
+                        translationX = if (grid && currentDrag != null) currentDrag.position.x - currentDrag.origin.x else 0f
+                        translationY = currentDrag?.let { it.position.y - state.layoutInfo.viewportStartOffset - rowPosition.y } ?: 0f
                     },
             ) {
-                val next = event.nextOccurrence(today)
+                val next = remember(event, today) { event.nextOccurrence(today) }
                 EventLibraryRow(
                     event = event,
+                    grid = grid,
                     shownDate = next ?: event.localDate,
                     past = next == null,
                     selecting = selecting,
@@ -333,6 +348,7 @@ internal fun EventLibraryList(
 @Composable
 private fun EventLibraryRow(
     event: ScheduleEvent,
+    grid: Boolean,
     shownDate: LocalDate?,
     past: Boolean,
     selecting: Boolean,
@@ -351,19 +367,34 @@ private fun EventLibraryRow(
     val selectionLabel = stringResource(R.string.library_management_select)
     val moveUp = stringResource(R.string.library_management_move_up)
     val moveDown = stringResource(R.string.library_management_move_down)
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(if (grid) 20.dp else 18.dp)
+    val menu = @Composable {
+        LibraryCardMenu(onEdit = onClick, onSelect = onSelect, onDelete = onDelete, inGrid = grid,
+            modifier = if (grid) Modifier else Modifier.padding(end = 8.dp)) { dismiss ->
+            onMoveUp?.let { action ->
+                LibraryMenuAction(moveUp, Icons.Rounded.ArrowUpward) { dismiss(); action() }
+            }
+            onMoveDown?.let { action ->
+                LibraryMenuAction(moveDown, Icons.Rounded.ArrowDownward) { dismiss(); action() }
+            }
+        }
+    }
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .alpha(if (past && !highlighted && !selecting) 0.55f else 1f)
             .pressFeedback(press),
         shape = shape,
-        color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(
-            1.dp,
-            if (highlighted || isSelected) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-        ),
+        color = when {
+            isSelected -> MaterialTheme.colorScheme.secondaryContainer
+            grid -> MaterialTheme.colorScheme.surface
+            else -> MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        border = when {
+            highlighted || isSelected -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+            grid -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f))
+            else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+        },
         shadowElevation = if (dragging) 8.dp else 0.dp,
     ) {
         Row(
@@ -386,9 +417,17 @@ private fun EventLibraryRow(
                     .clickable(interactionSource = press, indication = ripple(), role = Role.Button, onClick = onClick)
                     // The inner detector consumes release after a hold before clickable can handle it.
                     .then(gesture)
-                    .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 8.dp),
+                    .padding(if (grid) PaddingValues(0.dp)
+                        else PaddingValues(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 8.dp)),
                 verticalAlignment = Alignment.CenterVertically,
-            ) {
+            ) content@{
+                if (grid) {
+                    EventTileContent(event, colors, shownDate, past) {
+                        if (selecting) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { LibrarySelectionMark(isSelected) }
+                        else menu()
+                    }
+                    return@content
+                }
                 Box(
                     modifier = Modifier
                         .size(14.dp)
@@ -434,16 +473,7 @@ private fun EventLibraryRow(
                     Box(Modifier.padding(horizontal = 12.dp)) { LibrarySelectionMark(isSelected) }
                 }
             }
-            if (!selecting) {
-                LibraryCardMenu(onEdit = onClick, onSelect = onSelect, onDelete = onDelete, modifier = Modifier.padding(end = 8.dp)) { dismiss ->
-                    onMoveUp?.let { action ->
-                        LibraryMenuAction(moveUp, Icons.Rounded.ArrowUpward) { dismiss(); action() }
-                    }
-                    onMoveDown?.let { action ->
-                        LibraryMenuAction(moveDown, Icons.Rounded.ArrowDownward) { dismiss(); action() }
-                    }
-                }
-            }
+            if (!selecting && !grid) menu()
         }
     }
 }

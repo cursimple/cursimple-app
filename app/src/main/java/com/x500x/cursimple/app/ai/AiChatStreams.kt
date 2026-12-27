@@ -202,7 +202,10 @@ private fun extractStreamPreview(output: CharSequence): AiStreamPreview {
     val text = output.trimStart()
     if (text.isEmpty() || "```json".startsWith(text, ignoreCase = true)) return AiStreamPreview()
     val candidate = if (text.startsWith("```json", ignoreCase = true)) text.drop(7).trimStart() else text
-    if (candidate.startsWith('[')) return AiStreamPreview(complete = true)
+    if (candidate.startsWith('[')) {
+        val next = candidate.drop(1).trimStart().firstOrNull() ?: return AiStreamPreview()
+        if (next == '{') return AiStreamPreview(complete = true)
+    }
     if (!candidate.startsWith('{')) {
         return AiStreamPreview(candidate.take(AI_CHAT_REPLY_LIMIT).toString(), candidate.length >= AI_CHAT_REPLY_LIMIT)
     }

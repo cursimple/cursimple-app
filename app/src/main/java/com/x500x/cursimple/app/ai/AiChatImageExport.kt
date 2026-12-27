@@ -86,14 +86,14 @@ internal suspend fun exportAiChatImages(
         }
 
         turns.forEachIndexed { index, turn ->
-            val thumbnail = turn.sourceKey?.takeIf { turn.arrivedWithImage }?.let { session.image(it).preview }
+            val thumbnail = turn.sourceKey?.takeIf { turn.arrivedWithImage }?.let { session.thumbnail(it).preview }
             render {
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     if (index == 0) {
-                        Text(stringResource(R.string.ie_ai_panel_title), style = MaterialTheme.typography.titleLarge,
+                        Text(stringResource(R.string.screen_ai_assistant), style = MaterialTheme.typography.titleLarge,
                             color = MaterialTheme.colorScheme.onBackground)
                     }
-                    UserMessage(turn.prompt, thumbnail, turn.documentLabel)
+                    UserMessage(turn.prompt, thumbnail, turn.documentLabel, position = turn.batch)
                 }
             }
             render { AiChatImageReply(turn) }
@@ -114,7 +114,7 @@ internal suspend fun exportAiChatImages(
 @Composable
 private fun AiChatImageReply(turn: AiScheduleTurn) {
     AssistantMessage(turn.modelLabel, footer = {
-        AiReplySummary(AiReplyReceipt(AiReplyStatus.Completed, turn.elapsedMs, turn.usage, turn.localSchedule))
+        AiReplySummary(AiReplyReceipt(if (turn.attachmentFailed) AiReplyStatus.Failed else AiReplyStatus.Completed, turn.elapsedMs, turn.usage, turn.localSchedule))
     }) {
         if (turn.reply.isNotBlank()) AiChatMarkdown(turn.reply, wrapWideContent = true, assistantReply = true)
         turn.question?.let { question ->

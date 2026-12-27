@@ -58,7 +58,7 @@ internal fun TipIllustration(@StringRes topic: Int) {
                     GuideAction(Icons.Rounded.NotificationsActive, R.string.settings_class_notice_skin_header, switch = true)
                 }
                 R.string.about_tip_ai -> {
-                    GuideHeading(Icons.Rounded.AutoAwesome, R.string.ie_ai_panel_title, chat = true)
+                    GuideHeading(Icons.Rounded.AutoAwesome, R.string.screen_ai_assistant, chat = true)
                     GuideAction(Icons.Rounded.AddCircle, R.string.ai_chat_attach, end = Icons.AutoMirrored.Rounded.Send)
                     GuideAction(Icons.Rounded.CalendarMonth, R.string.ai_chat_preview, end = Icons.Rounded.CheckCircle)
                 }
@@ -78,9 +78,9 @@ private fun GuideHeading(icon: ImageVector, @StringRes text: Int, chat: Boolean 
         Icon(icon, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
         Text(stringResource(text), Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
         if (chat) {
-            Icon(Icons.Rounded.History, stringResource(R.string.ai_history_title), Modifier.size(20.dp))
-            Icon(Icons.Rounded.Add, stringResource(R.string.ai_chat_new), Modifier.size(20.dp))
+            Icon(Icons.Rounded.KeyboardArrowDown, stringResource(R.string.ai_history_title), Modifier.size(20.dp))
             Icon(Icons.Rounded.Share, stringResource(R.string.ai_chat_share_screenshot), Modifier.size(20.dp))
+            Icon(Icons.Rounded.EditNote, stringResource(R.string.ai_chat_new), Modifier.size(20.dp))
         }
     }
 }

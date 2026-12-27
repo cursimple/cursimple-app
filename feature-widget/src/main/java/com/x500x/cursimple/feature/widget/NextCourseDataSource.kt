@@ -4,24 +4,15 @@ import com.x500x.cursimple.core.kernel.mood.dayMoodLine
 import com.x500x.cursimple.core.kernel.mood.DayMood
 import com.x500x.cursimple.core.kernel.model.resolveScheduleDay
 import android.content.Context
-import com.x500x.cursimple.core.data.DataStoreManualCourseRepository
-import com.x500x.cursimple.core.data.DataStoreScheduleRepository
-import com.x500x.cursimple.core.data.DataStoreUserPreferencesRepository
 import com.x500x.cursimple.core.data.ThemeAccent
-import com.x500x.cursimple.core.data.term.DataStoreTermProfileRepository
-import com.x500x.cursimple.core.data.widget.DataStoreWidgetPreferencesRepository
 import com.x500x.cursimple.core.data.widget.WidgetThemePreferences
 import com.x500x.cursimple.core.data.widget.courseSlotLabelText
-import com.x500x.cursimple.core.data.widget.resolveAccent
-import com.x500x.cursimple.core.data.widget.resolveThemeMode
 import com.x500x.cursimple.core.kernel.model.CourseCategory
 import com.x500x.cursimple.core.kernel.model.CourseItem
 import com.x500x.cursimple.core.kernel.model.TermTimingProfile
-import com.x500x.cursimple.core.kernel.model.allCoursesWith
 import com.x500x.cursimple.core.kernel.model.endLocalTimeOrNull
 import com.x500x.cursimple.core.kernel.model.startLocalTimeOrNull
 import com.x500x.cursimple.core.kernel.model.typedClock
-import kotlinx.coroutines.flow.first
 import java.time.LocalDate
 import java.time.LocalDateTime
 
@@ -78,38 +69,23 @@ internal object NextCourseDataSource {
         cache.clear()
     }
 
-    suspend fun load(context: Context, reuseRecent: Boolean = false): NextCourseWidgetData {
+    suspend fun load(context: Context, reuseRecent: Boolean = false, batch: WidgetScheduleBatch = WidgetScheduleBatch()): NextCourseWidgetData {
         if (reuseRecent) {
             cache.get(WIDGET_SHARED_CACHE_KEY, System.nanoTime())?.let { return it }
         }
-        return loadFresh(context)
+        return loadFresh(context.widgetLocaleContext(), batch.read(context))
             .also { cache.put(WIDGET_SHARED_CACHE_KEY, System.nanoTime(), it) }
     }
 
-    private suspend fun loadFresh(context: Context): NextCourseWidgetData {
-        val appContext = context.widgetLocaleContext()
-        val termProfileRepository = DataStoreTermProfileRepository(appContext)
-        val scheduleRepository = DataStoreScheduleRepository(appContext, termProfileRepository)
-        val manualCourseRepository = DataStoreManualCourseRepository(appContext, termProfileRepository)
-        val userPreferencesRepository = DataStoreUserPreferencesRepository(appContext)
-        val widgetPreferencesRepository = DataStoreWidgetPreferencesRepository(appContext)
-        val schedule = scheduleRepository.scheduleFlow.first()
-        val manualCourses = manualCourseRepository.manualCoursesFlow.first()
-        val timingProfile = widgetPreferencesRepository.timingProfileFlow.first()
-        val userPrefs = userPreferencesRepository.preferencesFlow.first()
-        val widgetTheme = widgetPreferencesRepository.themePreferencesFlow.first()
-            .resolveAccent(userPrefs.themeAccent, userPrefs.themeCustomColorArgb)
-            .resolveThemeMode(userPrefs.themeMode)
-        val clock = userPrefs.widgetClock()
+    private fun loadFresh(appContext: Context, snapshot: WidgetScheduleSnapshot): NextCourseWidgetData {
+        val timingProfile = snapshot.timing
+        val userPrefs = snapshot.prefs
+        val widgetTheme = snapshot.theme
+        val clock = snapshot.clock
         val today = clock.today
         val now = clock.now.toLocalTime()
-        val termStart = resolveWidgetTermStartDate(
-            termProfileRepository = termProfileRepository,
-            timingProfile = timingProfile,
-            preferenceTermStartDate = userPrefs.termStartDate,
-        )
-
-        val courseIndex = WidgetCourseIndex(schedule.allCoursesWith(manualCourses))
+        val termStart = snapshot.termStart
+        val courseIndex = snapshot.courseIndex
         fun coursesForDate(targetDate: LocalDate): WidgetScheduleDay = resolveWidgetScheduleDay(
             targetDate = targetDate,
             termStart = termStart,

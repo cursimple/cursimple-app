@@ -34,7 +34,7 @@
     <string name="guide_courses_title">管理课程和事务</string>
     <string name="guide_courses_body">在管理列表里搜索课程、老师或地点。长按条目可选中多项，集中处理。</string>
     <string name="guide_reminders_title">按需设置上课提醒</string>
-    <string name="guide_reminders_body">打开侧边栏里的「提醒」，查看近期闹钟和上课通知。</string>
+    <string name="guide_reminders_body">打开「提醒」，查看近期闹钟和上课通知。</string>
     <string name="guide_skip">跳过</string>
     <string name="guide_previous">上一页</string>
     <string name="guide_next">下一页</string>

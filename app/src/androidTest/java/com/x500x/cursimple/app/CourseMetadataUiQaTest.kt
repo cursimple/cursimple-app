@@ -1,7 +1,7 @@
 package com.x500x.cursimple.app
 
-import android.graphics.Bitmap
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalDensity
@@ -14,6 +14,7 @@ import com.x500x.cursimple.app.theme.ClassScheduleTheme
 import com.x500x.cursimple.core.data.*
 import com.x500x.cursimple.core.kernel.model.CourseItem
 import com.x500x.cursimple.core.kernel.model.CourseTimeSlot
+import com.x500x.cursimple.feature.schedule.AddCourseDialog
 import com.x500x.cursimple.feature.schedule.CourseDetailDialog
 import com.x500x.cursimple.feature.schedule.QuickAddCourseDialog
 import kotlinx.coroutines.flow.first
@@ -64,10 +65,34 @@ class CourseMetadataUiQaTest {
     }
     @get:Rule val rules: RuleChain = RuleChain.outerRule(setup).around(compose)
     private fun text(id: Int) = compose.activity.getString(id)
-    private fun saveWeekTeacher() {
-        compose.onNode(hasText(text(ScheduleR.string.schedule_action_save)) and hasAnyAncestor(
-            isDialog() and hasAnyDescendant(hasText(text(ScheduleR.string.schedule_week_teacher_title))),
-        )).performClick()
+    private fun saveWeekValues() {
+        compose.onNodeWithTag("week-batch-save").assertTextContains(text(ScheduleR.string.schedule_action_save))
+            .assertIsDisplayed().performClick()
+    }
+
+    private fun replaceInput(label: Int, value: String) =
+        compose.onNode(hasSetTextAction() and hasText(text(label))).enterValue(value)
+
+    private fun SemanticsNodeInteraction.enterValue(value: String) {
+        performScrollTo().performTextReplacement(value)
+        assertTextContains(value).performImeAction()
+    }
+
+    private fun typeWeekValue(value: String) {
+        compose.onNodeWithTag("week-batch-value-field").enterValue(value)
+        compose.onNodeWithTag("week-batch-apply").assertIsEnabled()
+    }
+
+    private fun showEditor(content: @Composable () -> Unit) {
+        compose.activity.setContent {
+            ClassScheduleTheme(
+                themeMode = if (args.getString("qaDark") == "true") ThemeMode.Dark else ThemeMode.Light,
+                themeAccent = if (args.getString("qaBlue") == "true") ThemeAccent.Blue else ThemeAccent.Green,
+            ) {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density,
+                    args.getString("qaFontScale")?.toFloatOrNull() ?: 1f), content = content)
+            }
+        }
     }
     private fun capture(name: String) {
         compose.waitForIdle()
@@ -78,24 +103,18 @@ class CourseMetadataUiQaTest {
     @Test fun teacherButtonLivesInEditorAndWeekValuesPersist() {
         assumeTrue(enabled())
         val state = mutableStateOf(initial)
-        compose.activity.setContent {
-            ClassScheduleTheme(
-                themeMode = if (args.getString("qaDark") == "true") ThemeMode.Dark else ThemeMode.Light,
-                themeAccent = if (args.getString("qaBlue") == "true") ThemeAccent.Blue else ThemeAccent.Green,
-            ) {
-                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density,
-                    args.getString("qaFontScale")?.toFloatOrNull() ?: 1f)) {
-                    CourseDetailDialog(courses = listOf(state.value), timingProfile = null, visibleWeekNumber = 3,
-                        isManual = { true }, onSaveCourse = { saved ->
-                            runBlocking { repository.updateCourse(saved) }; state.value = saved
-                        }, onDismiss = {}, onSetReminder = {}, onDelete = {})
-                }
-            }
+        showEditor {
+            CourseDetailDialog(courses = listOf(state.value), timingProfile = null, visibleWeekNumber = 3,
+                isManual = { true }, onSaveCourse = { saved ->
+                    runBlocking { repository.updateCourse(saved) }
+                    state.value = saved
+                }, onDismiss = {}, onSetReminder = {}, onDelete = {})
         }
         compose.onAllNodesWithText("设置默认").assertCountEquals(0)
         if (language == AppLanguage.Chinese) compose.onAllNodesWithText("未设置").assertCountEquals(2)
         capture("details-before")
         compose.onNodeWithText(text(ScheduleR.string.schedule_action_edit)).performClick()
+        compose.onNodeWithTag("course-edit-whole").performClick()
         compose.onNodeWithTag("course-teacher-field").performScrollTo()
         compose.onNodeWithTag("course-teacher-weeks").assertIsDisplayed().assertIsEnabled()
         compose.onNodeWithTag("course-location-weeks").assertIsDisplayed().assertIsEnabled()
@@ -107,10 +126,11 @@ class CourseMetadataUiQaTest {
         compose.onNodeWithTag("week-batch-value-field").assertTextContains("Teacher A")
         compose.onNodeWithTag("week-pick-none").performScrollTo().performClick()
         selectWeek(3)
-        compose.onNodeWithTag("week-batch-value-field").performTextReplacement("Teacher B")
-        compose.onNodeWithTag("week-batch-apply").performScrollTo().performClick()
+        typeWeekValue("Teacher B")
+        compose.onNodeWithTag("week-batch-apply").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithTag("week-value-group-3").assertTextContains("Teacher B")
         capture("week-teachers")
-        saveWeekTeacher()
+        saveWeekValues()
         compose.onNodeWithText(text(ScheduleR.string.schedule_action_save)).performClick()
         compose.onNodeWithText("Teacher B").assertIsDisplayed()
         compose.onAllNodesWithText("设置默认").assertCountEquals(0)
@@ -122,12 +142,13 @@ class CourseMetadataUiQaTest {
 
         // Cancelling the whole editor discards default and weekly teacher drafts together.
         compose.onNodeWithText(text(ScheduleR.string.schedule_action_edit)).performClick()
+        compose.onNodeWithTag("course-edit-whole").performClick()
         compose.onNodeWithTag("course-teacher-field").performScrollTo().performTextReplacement("Unsaved default")
         compose.onNodeWithTag("course-teacher-weeks").performClick()
         selectWeek(3)
-        compose.onNodeWithTag("week-batch-value-field").performScrollTo().performTextReplacement("Unsaved weekly")
-        compose.onNodeWithTag("week-batch-apply").performScrollTo().performClick()
-        saveWeekTeacher()
+        typeWeekValue("Unsaved weekly")
+        compose.onNodeWithTag("week-batch-apply").performScrollTo().assertIsDisplayed().performClick()
+        saveWeekValues()
         compose.onNodeWithText(text(ScheduleR.string.schedule_action_cancel)).performClick()
         assertEquals(stored, runBlocking { repository.manualCoursesFlow.first().first { it.id == initial.id } })
         compose.onNodeWithText("Teacher B").assertIsDisplayed()
@@ -136,39 +157,69 @@ class CourseMetadataUiQaTest {
     @Test fun newCourseTeacherButtonIsAvailableBeforeSelectingWeeks() {
         assumeTrue(enabled())
         var saved: CourseItem? = null
-        compose.activity.setContent {
-            ClassScheduleTheme(
-                themeMode = if (args.getString("qaDark") == "true") ThemeMode.Dark else ThemeMode.Light,
-                themeAccent = if (args.getString("qaBlue") == "true") ThemeAccent.Blue else ThemeAccent.Green,
-            ) {
-                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density,
-                    args.getString("qaFontScale")?.toFloatOrNull() ?: 1f)) {
-                    QuickAddCourseDialog(dayOfWeek = 2, startNode = 5, endNode = 7, onDismiss = {}, onConfirm = { saved = it })
-                }
-            }
+        showEditor {
+            QuickAddCourseDialog(dayOfWeek = 2, startNode = 5, endNode = 7, onDismiss = {}, onConfirm = { saved = it })
         }
         compose.onNodeWithTag("course-teacher-weeks").performScrollTo().assertIsDisplayed()
         capture("quick-course-edit")
         compose.onNodeWithTag("course-teacher-weeks").performClick()
         selectWeek(3)
-        compose.onNodeWithTag("week-batch-value-field").performScrollTo().performTextReplacement("Teacher C")
-        compose.onNodeWithTag("week-batch-apply").performScrollTo().performClick()
-        saveWeekTeacher()
-        for ((label, value) in listOf(ScheduleR.string.schedule_course_name_label to "新课程",
-            ScheduleR.string.schedule_week_start_label to "2", ScheduleR.string.schedule_week_end_label to "3")) {
-            compose.onNode(hasSetTextAction() and hasText(text(label))).apply { performTextReplacement(value); performImeAction() }
-        }
-        compose.onNodeWithText(text(ScheduleR.string.schedule_action_save)).performClick()
+        typeWeekValue("Teacher C")
+        compose.onNodeWithTag("week-batch-apply").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithTag("week-value-group-3").assertTextContains("Teacher C")
+        saveWeekValues()
+        replaceInput(ScheduleR.string.schedule_course_name_label, "新课程")
+        replaceInput(ScheduleR.string.schedule_week_start_label, "2")
+        replaceInput(ScheduleR.string.schedule_week_end_label, "3")
+        compose.onNodeWithText(text(ScheduleR.string.schedule_action_save)).assertIsEnabled().performClick()
         compose.runOnIdle {
-            assertEquals(mapOf(3 to "Teacher C"), saved?.weekTeachers)
             assertEquals(listOf(2, 3), saved?.weeks)
+            assertEquals(mapOf(3 to "Teacher C"), saved?.weekTeachers)
             assertEquals("", saved?.teacher)
+            assertEquals(CourseTimeSlot(2, 5, 7), saved?.time)
+        }
+    }
+
+    @Test fun savingTheLastWeekEditWithoutApplyKeepsTheEarlierBatchForBothWeekdays() {
+        assumeTrue(enabled())
+        val saved = mutableListOf<CourseItem>()
+        showEditor { AddCourseDialog(onDismiss = {}, onConfirm = { saved.add(it) }) }
+        replaceInput(ScheduleR.string.schedule_course_name_label, "实验课")
+        replaceInput(ScheduleR.string.schedule_week_end_label, "3")
+        replaceInput(ScheduleR.string.schedule_week_start_label, "2")
+        for (day in listOf(5, 2)) compose.onNodeWithTag("course-day-$day").performScrollTo().performClick()
+        compose.onNodeWithTag("course-teacher-weeks").performScrollTo().performClick()
+        selectWeek(3)
+        typeWeekValue("Teacher C")
+        compose.onNodeWithTag("week-batch-apply").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithTag("week-value-group-3").assertTextContains("Teacher C")
+        selectWeek(2)
+        typeWeekValue("Teacher B")
+        saveWeekValues()
+        replaceInput(ScheduleR.string.schedule_week_end_label, "2")
+        compose.onNodeWithTag("add-course-save").assertIsEnabled()
+        replaceInput(ScheduleR.string.schedule_week_end_label, "1")
+        compose.onNodeWithTag("add-course-save").assertIsNotEnabled()
+        compose.onNodeWithTag("course-location-weeks").performScrollTo().assertIsEnabled().performClick()
+        selectWeek(3)
+        typeWeekValue("Lab 305")
+        saveWeekValues()
+        compose.onNodeWithTag("add-course-save").assertIsNotEnabled()
+        replaceInput(ScheduleR.string.schedule_week_end_label, "3")
+        compose.onNodeWithTag("add-course-save").assertIsEnabled().performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(2, 5), saved.map { it.time.dayOfWeek })
+            for (course in saved) {
+                assertEquals(listOf(2, 3), course.weeks)
+                assertEquals(mapOf(2 to "Teacher B", 3 to "Teacher C"), course.weekTeachers)
+                assertEquals(mapOf(3 to "Lab 305"), course.weekLocations)
+            }
         }
     }
 
     private fun selectWeek(week: Int) {
         val node = compose.onNodeWithTag("week-select-$week", useUnmergedTree = true)
         if (!node.isDisplayed()) node.performScrollTo()
-        node.performClick()
+        node.performClick().assertIsOn()
     }
 }

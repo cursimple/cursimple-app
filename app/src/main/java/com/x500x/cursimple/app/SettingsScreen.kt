@@ -108,7 +108,7 @@ import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Height
 import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.ImageSearch
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LineStyle
 import androidx.compose.material.icons.rounded.LineWeight
@@ -178,7 +178,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -195,7 +194,6 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.LocalFocusManager
 import com.x500x.cursimple.R
 import com.x500x.cursimple.app.download.MirrorDownloader
 import com.x500x.cursimple.app.download.mirrorDownloaderLabels
@@ -212,6 +210,8 @@ import com.x500x.cursimple.app.permission.permissionRequestOutcome
 import com.x500x.cursimple.core.data.AutoSilenceMode
 import com.x500x.cursimple.core.data.AutoSilencePreferences
 import com.x500x.cursimple.core.data.DataStoreUserPreferencesRepository
+import com.x500x.cursimple.core.data.navigation.AppLayoutSelection
+import com.x500x.cursimple.core.data.navigation.BottomBarSize
 import com.x500x.cursimple.core.data.BackgroundImageOwner
 import com.x500x.cursimple.core.data.ScheduleBackgroundPreferences
 import com.x500x.cursimple.core.data.ScheduleBackgroundType
@@ -221,12 +221,8 @@ import com.x500x.cursimple.core.data.ScheduleTextStylePreferences
 import com.x500x.cursimple.core.data.AppLanguage
 import com.x500x.cursimple.core.data.AppBackupPayload
 import com.x500x.cursimple.core.data.ThemeAccent
-import com.x500x.cursimple.core.data.DEFAULT_AI_IMPORT_TIMEOUT_SECONDS
-import com.x500x.cursimple.core.data.MAX_AI_IMPORT_TIMEOUT_SECONDS
-import com.x500x.cursimple.core.data.MIN_AI_IMPORT_TIMEOUT_SECONDS
 import com.x500x.cursimple.core.data.adaptScheduleBackgroundColorArgb
 import com.x500x.cursimple.core.data.adaptScheduleForegroundColorArgb
-import com.x500x.cursimple.core.data.coerceAiImportTimeoutSeconds
 import com.x500x.cursimple.core.reminder.permission.AlarmSettingsIntents
 import com.x500x.cursimple.core.reminder.permission.canScheduleExactAlarms
 import com.x500x.cursimple.core.reminder.permission.canUseFullScreenIntent
@@ -285,14 +281,9 @@ import com.x500x.cursimple.feature.plugin.ui.AppAlertDialog
 import com.x500x.cursimple.feature.plugin.ui.AppDialogDangerButton
 import com.x500x.cursimple.feature.plugin.ui.AppDialogPrimaryButton
 import com.x500x.cursimple.feature.plugin.ui.AppDialogSecondaryButton
-import com.x500x.cursimple.app.ai.AiConnectionTestState
-import com.x500x.cursimple.app.ai.AiConnectionTestStatus
-import com.x500x.cursimple.app.ai.AiEndpointOrigin
+import com.x500x.cursimple.app.ai.AiConnectionSheet
 import com.x500x.cursimple.app.ai.AiImportConfig
-import com.x500x.cursimple.app.ai.AiImportPreset
-import com.x500x.cursimple.app.ai.AiModelDraftField
 import com.x500x.cursimple.app.ai.AiScheduleImportClient
-import com.x500x.cursimple.app.ai.aiEndpointOrNull
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Link
@@ -908,10 +899,15 @@ private fun settingsSearchEntries(
         Icons.AutoMirrored.Rounded.ViewSidebar,
         stringResource(R.string.settings_sidebar_title),
         general,
-        listOf(stringResource(R.string.settings_sidebar_shortcuts), stringResource(R.string.settings_sidebar_restore_drawer)),
-        words("侧边栏 側邊欄 菜单 選單 导航 導覽 底栏 底边栏 布局 版面 sidebar drawer menu navigation layout"),
+        listOf(stringResource(R.string.settings_sidebar_shortcuts), stringResource(R.string.navigation_drawer),
+            stringResource(R.string.settings_bottom_bar_group), stringResource(R.string.settings_bottom_bar_size)),
+        words("侧边栏 側邊欄 菜单 選單 导航 導覽 底栏 底边栏 底部导航 底部導覽 布局 版面 sidebar drawer menu navigation layout bottom bar"),
     )
-    entries += SettingsSearchEntry(Icons.Rounded.ImageSearch, stringResource(R.string.settings_dest_ai_import), data, onClick = onOpenAiImport)
+    entries += SettingsSearchEntry(
+        Icons.Rounded.AutoAwesome, stringResource(R.string.screen_ai_assistant), data,
+        listOf(stringResource(R.string.ie_ai_panel_title), stringResource(R.string.ai_chat_assistant)) +
+            words("导课 匯入 对话 對話 导入 聊天 模型 chat model API"), onClick = onOpenAiImport,
+    )
     entries += SettingsSearchEntry(Icons.Rounded.Link, stringResource(R.string.schedule_mcp_title), data, onClick = onOpenScheduleMcp)
     entries += SettingsSearchEntry(Icons.Rounded.Language, stringResource(R.string.settings_language), general, onClick = onPickAppLanguage)
     entries += SettingsSearchEntry(
@@ -1100,15 +1096,15 @@ fun AppSettingsRoute(
     onPluginSourcesChange: (List<String>) -> Unit,
     onComponentSourcesChange: (List<String>) -> Unit,
     drawerLayout: com.x500x.cursimple.core.data.navigation.DrawerLayout = com.x500x.cursimple.core.data.navigation.DrawerLayout.DEFAULT,
-    componentLayoutActive: Boolean = false,
-    onDrawerLayoutChange: (com.x500x.cursimple.core.data.navigation.DrawerLayout) -> Unit = {},
-    onRestoreDrawer: () -> Unit = {},
-    bottomBarSize: com.x500x.cursimple.core.data.navigation.BottomBarSize? = null,
-    onBottomBarSizeChange: (com.x500x.cursimple.core.data.navigation.BottomBarSize) -> Unit = {},
+    effectiveLayout: AppLayoutSelection?,
+    onDrawerLayoutChange: (com.x500x.cursimple.core.data.navigation.DrawerLayout) -> Unit,
+    onAppLayoutChange: (AppLayoutSelection?) -> Unit,
+    bottomBarSize: BottomBarSize,
+    onBottomBarSizeChange: (BottomBarSize) -> Unit,
     onPrivateFilesProviderEnabledChange: (Boolean) -> Unit,
     onCreateAppBackup: suspend () -> AppBackupPayload,
     onRestoreAppBackup: suspend (AppBackupPayload) -> Unit,
-    onWebDavSettingsChange: (String, String, String) -> Unit,
+    onWebDavSettingsChange: suspend (String, String, String) -> Unit,
     onTestWebDavSettings: suspend (WebDavConfig) -> Result<Unit>,
     onOpenAiImport: () -> Unit,
     onOpenScheduleMcp: () -> Unit,
@@ -1146,8 +1142,7 @@ fun AppSettingsRoute(
     val requestedPage = SettingsDestination.valueOf(backStack.last())
     val destination = if (requestedPage.diagnostic && !advancedToolsEnabled) SettingsDestination.Root else requestedPage
     var settingsQuery by rememberSaveable { mutableStateOf("") }
-    var homeLayout by remember { mutableStateOf(SettingsHomeLayoutStore.load(context)) }
-    val homeGrid = homeLayout == SettingsHomeLayout.Grid
+    var homeGrid by remember { mutableStateOf(GridPreference.Settings.load(context)) }
     var navDirection by remember { mutableIntStateOf(1) }
     fun navigate(next: SettingsDestination) {
         if (destination == next || (next.diagnostic && !advancedToolsEnabled)) return
@@ -1373,8 +1368,8 @@ fun AppSettingsRoute(
                 onClick = { navigate(SettingsDestination.WebDav) },
             )),
             SettingsQuickItem("ai_import", dataGroup, SettingsQuickTileSpec(
-                icon = Icons.Rounded.ImageSearch,
-                title = stringResource(R.string.settings_dest_ai_import),
+                icon = Icons.Rounded.AutoAwesome,
+                title = stringResource(R.string.screen_ai_assistant),
                 value = stringResource(R.string.settings_quick_ai_import_value),
                 onClick = onOpenAiImport,
             )),
@@ -1472,13 +1467,9 @@ fun AppSettingsRoute(
                                     onQueryChange = { settingsQuery = it },
                                     modifier = Modifier.weight(1f),
                                 )
-                                SettingsHomeLayoutToggle(layout = homeLayout) {
-                                    homeLayout = if (homeLayout == SettingsHomeLayout.List) {
-                                        SettingsHomeLayout.Grid
-                                    } else {
-                                        SettingsHomeLayout.List
-                                    }
-                                    SettingsHomeLayoutStore.save(context, homeLayout)
+                                GridLayoutToggle(homeGrid) {
+                                    homeGrid = !homeGrid
+                                    GridPreference.Settings.save(context, homeGrid)
                                 }
                             }
                             AnimatedContent(
@@ -1625,8 +1616,8 @@ fun AppSettingsRoute(
                                         quickId = "webdav",
                                     )
                                     SettingsActionRow(
-                                        icon = Icons.Rounded.ImageSearch,
-                                        title = stringResource(R.string.settings_dest_ai_import),
+                                        icon = Icons.Rounded.AutoAwesome,
+                                        title = stringResource(R.string.screen_ai_assistant),
                                         subtitle = stringResource(R.string.settings_ai_import_chat_entry),
                                         onClick = onOpenAiImport,
                                         quickId = "ai_import",
@@ -2597,9 +2588,9 @@ SettingsSwitchRow(
                         SettingsDestination.Sidebar -> {
                             com.x500x.cursimple.app.navigation.SidebarSettingsPage(
                                 layout = drawerLayout,
-                                componentLayoutActive = componentLayoutActive,
+                                effectiveLayout = effectiveLayout,
                                 onChange = onDrawerLayoutChange,
-                                onRestoreDrawer = onRestoreDrawer,
+                                onAppLayoutChange = onAppLayoutChange,
                                 bottomBarSize = bottomBarSize,
                                 onBottomBarSizeChange = onBottomBarSizeChange,
                             )
@@ -4200,21 +4191,26 @@ private fun WebDavSettingsSection(
     webDavUrl: String,
     webDavUsername: String,
     webDavPassword: String,
-    onSave: (String, String, String) -> Unit,
+    onSave: suspend (String, String, String) -> Unit,
     onTest: suspend (WebDavConfig) -> Result<Unit>,
     onSaved: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var urlDraft by rememberSaveable(webDavUrl) { mutableStateOf(webDavUrl) }
-    var usernameDraft by rememberSaveable(webDavUsername) { mutableStateOf(webDavUsername) }
-    var passwordDraft by rememberSaveable(webDavPassword) { mutableStateOf(webDavPassword) }
-    var testing by rememberSaveable { mutableStateOf(false) }
+    var urlDraft by remember(webDavUrl) { mutableStateOf(webDavUrl) }
+    var usernameDraft by remember(webDavUsername) { mutableStateOf(webDavUsername) }
+    var passwordDraft by remember(webDavUrl, webDavUsername, webDavPassword) { mutableStateOf(webDavPassword) }
+    var testing by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
 
     SettingsEditorPanel(title = stringResource(R.string.settings_webdav_panel_title)) {
         AppOutlinedTextField(
             value = urlDraft,
-            onValueChange = { urlDraft = it },
+            onValueChange = {
+                if (it.trim() != urlDraft.trim()) passwordDraft = ""
+                urlDraft = it
+            },
+            enabled = !saving,
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
             label = { Text(stringResource(R.string.settings_webdav_url_label)) },
@@ -4222,7 +4218,11 @@ private fun WebDavSettingsSection(
         )
         AppOutlinedTextField(
             value = usernameDraft,
-            onValueChange = { usernameDraft = it },
+            onValueChange = {
+                if (it.trim() != usernameDraft.trim()) passwordDraft = ""
+                usernameDraft = it
+            },
+            enabled = !saving,
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
             label = { Text(stringResource(R.string.settings_account)) },
@@ -4230,26 +4230,34 @@ private fun WebDavSettingsSection(
         AppOutlinedTextField(
             value = passwordDraft,
             onValueChange = { passwordDraft = it },
+            enabled = !saving,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
             label = { Text(stringResource(R.string.settings_password)) },
         )
         Button(
             onClick = {
-                onSave(urlDraft, usernameDraft, passwordDraft)
-                onSaved(WebDavConfig(urlDraft.trim(), usernameDraft.trim(), passwordDraft).isComplete)
-                Toast.makeText(
-                    context,
-                    context.getString(R.string.settings_toast_webdav_saved),
-                    Toast.LENGTH_SHORT,
-                ).show()
+                saving = true
+                scope.launch {
+                    try {
+                        if (context.saveConnection { onSave(urlDraft, usernameDraft, passwordDraft) }) {
+                            onSaved(WebDavConfig(urlDraft.trim(), usernameDraft.trim(), passwordDraft).isComplete)
+                            Toast.makeText(context, R.string.settings_toast_webdav_saved, Toast.LENGTH_SHORT).show()
+                        }
+                    } finally {
+                        saving = false
+                    }
+                }
             },
+            enabled = !saving && !testing,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text(stringResource(R.string.settings_save))
         }
         AppOutlinedButton(
-            enabled = !testing,
+            enabled = !testing && !saving,
             onClick = {
                 testing = true
                 scope.launch {
@@ -4287,203 +4295,44 @@ private fun WebDavSettingsSection(
     }
 }
 
+private suspend fun android.content.Context.saveConnection(save: suspend () -> Unit): Boolean {
+    try {
+        save()
+        return true
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        Toast.makeText(this, R.string.connection_save_failed, Toast.LENGTH_LONG).show()
+        return false
+    }
+}
+
 @Composable
 internal fun AiImportSettingsSection(
     apiUrl: String,
     apiKey: String,
     model: String,
     timeoutSeconds: Int,
-    onSave: (String, String, String, Int) -> Unit,
+    onSave: suspend (String, String, String, Int) -> Unit,
     onSaved: (Boolean) -> Unit = {},
-    showPanelTitle: Boolean = true,
+    onClose: () -> Unit = {},
     client: AiScheduleImportClient = remember { AiScheduleImportClient() },
 ) {
     val context = LocalContext.current
-    val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
-    val defaultPreset = AiImportPreset.default.takeIf { apiUrl.isBlank() && apiKey.isBlank() && model.isBlank() }
-    var apiUrlDraft by rememberSaveable(apiUrl) { mutableStateOf(defaultPreset?.endpoint ?: apiUrl) }
-    var apiKeyDraft by rememberSaveable(apiKey) { mutableStateOf(apiKey) }
-    var modelDraft by rememberSaveable(model) { mutableStateOf(defaultPreset?.model ?: model) }
-    var timeoutDraft by rememberSaveable(timeoutSeconds) {
-        mutableStateOf(coerceAiImportTimeoutSeconds(timeoutSeconds).toString())
-    }
-    var choosingPreset by rememberSaveable { mutableStateOf(false) }
-    val endpoint = remember(apiUrlDraft) { aiEndpointOrNull(apiUrlDraft) }
-    val preset = remember(endpoint) { endpoint?.let(AiImportPreset::forEndpoint) }
-    val invalidAddress = apiUrlDraft.isNotBlank() && endpoint == null
-    val draftConfig = AiImportConfig(apiUrlDraft, apiKeyDraft, modelDraft, timeoutSeconds)
-    var testState by remember(draftConfig, timeoutDraft) { mutableStateOf<AiConnectionTestState>(AiConnectionTestState.Idle) }
-
-    fun changeAddress(address: String) {
-        val currentOrigin = aiEndpointOrNull(apiUrlDraft)?.let(AiEndpointOrigin::from)
-        val nextOrigin = aiEndpointOrNull(address)?.let(AiEndpointOrigin::from)
-        if (currentOrigin != nextOrigin) {
-            apiKeyDraft = ""
-            modelDraft = ""
-        }
-        apiUrlDraft = address
-    }
-
-    SettingsEditorPanel(title = if (showPanelTitle) stringResource(R.string.settings_ai_import_panel_title) else null) {
-        SettingsActionRow(
-            icon = Icons.Rounded.Tune,
-            title = stringResource(R.string.settings_ai_provider),
-            subtitle = stringResource(preset?.labelRes ?: R.string.settings_ai_provider_custom),
-            onClick = {
-                focusManager.clearFocus()
-                choosingPreset = true
-            },
-        )
-        AppOutlinedTextField(
-            value = apiUrlDraft,
-            onValueChange = { changeAddress(it.replace("\n", "").replace("\r", "")) },
-            modifier = Modifier.fillMaxWidth().testTag("ai-settings-url"),
-            maxLines = 3,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
-            isError = invalidAddress,
-            label = { Text(stringResource(R.string.settings_ai_import_api_url_label)) },
-            placeholder = { Text("https://api.example.com/v1") },
-            supportingText = {
-                Text(stringResource(if (invalidAddress) R.string.settings_ai_address_invalid else R.string.settings_ai_import_url_hint))
-            },
-        )
-        AppOutlinedTextField(
-            value = apiKeyDraft,
-            onValueChange = { apiKeyDraft = it },
-            modifier = Modifier.fillMaxWidth().testTag("ai-settings-key"),
-            enabled = endpoint != null,
-            singleLine = true,
-            label = { Text(stringResource(R.string.settings_ai_import_key_label)) },
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-        )
-        AiModelDraftField(
-            config = draftConfig,
-            client = client,
-            onModelChange = { modelDraft = it },
-            modifier = Modifier.testTag("ai-settings-model"),
-            supportingText = { Text(stringResource(R.string.settings_ai_model_needs_vision)) },
-        )
-        AppOutlinedTextField(
-            value = timeoutDraft,
-            onValueChange = { timeoutDraft = it.filter(Char::isDigit).take(3) },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            label = { Text(stringResource(R.string.settings_ai_import_timeout_label)) },
-            placeholder = { Text(DEFAULT_AI_IMPORT_TIMEOUT_SECONDS.toString()) },
-            supportingText = {
-                Text(
-                stringResource(
-                    R.string.settings_ai_import_timeout_hint,
-                    MIN_AI_IMPORT_TIMEOUT_SECONDS,
-                    MAX_AI_IMPORT_TIMEOUT_SECONDS,
-                    DEFAULT_AI_IMPORT_TIMEOUT_SECONDS,
-                ),
-            )
-            },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        )
-        fun runSettingsConnectionTest() {
-            if (invalidAddress || endpoint == null || apiKeyDraft.isBlank() ||
-                testState is AiConnectionTestState.Testing
-            ) return
-            val normalizedTimeout = coerceAiImportTimeoutSeconds(
-                timeoutDraft.toIntOrNull() ?: DEFAULT_AI_IMPORT_TIMEOUT_SECONDS,
-            )
-            val probeConfig = AiImportConfig(
-                apiUrl = apiUrlDraft.trim(),
-                apiKey = apiKeyDraft.trim(),
-                model = modelDraft.trim(),
-                timeoutSeconds = normalizedTimeout,
-            )
-            testState = AiConnectionTestState.Testing
-            scope.launch {
-                testState = try {
-                    AiConnectionTestState.Success(client.testConnection(probeConfig))
-                } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                    throw cancelled
-                } catch (failure: Exception) {
-                    AiConnectionTestState.Failed(failure)
+    var saving by remember { mutableStateOf(false) }
+    AiConnectionSheet(AiImportConfig(apiUrl, apiKey, model, timeoutSeconds), client, onClose, saving = saving) { _, draft ->
+        saving = true
+        scope.launch {
+            try {
+                if (context.saveConnection { onSave(draft.apiUrl, draft.apiKey, draft.model, draft.timeoutSeconds) }) {
+                    onSaved(draft.isComplete)
+                    Toast.makeText(context, R.string.settings_toast_ai_import_saved, Toast.LENGTH_SHORT).show()
                 }
+            } finally {
+                saving = false
             }
         }
-        AppOutlinedButton(
-            enabled = !invalidAddress && endpoint != null && apiKeyDraft.isNotBlank() &&
-                testState !is AiConnectionTestState.Testing,
-            onClick = ::runSettingsConnectionTest,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("ai-settings-test-connection"),
-        ) {
-            Text(stringResource(R.string.settings_test_connection))
-        }
-        AiConnectionTestStatus(
-            state = testState,
-            onRetry = ::runSettingsConnectionTest,
-        )
-        Button(
-            enabled = !invalidAddress,
-            onClick = {
-                val normalizedTimeout = coerceAiImportTimeoutSeconds(
-                    timeoutDraft.toIntOrNull() ?: DEFAULT_AI_IMPORT_TIMEOUT_SECONDS,
-                )
-                timeoutDraft = normalizedTimeout.toString()
-                onSave(apiUrlDraft, apiKeyDraft, modelDraft, normalizedTimeout)
-                onSaved(endpoint != null && apiKeyDraft.isNotBlank())
-                Toast.makeText(
-                    context,
-                    context.getString(R.string.settings_toast_ai_import_saved),
-                    Toast.LENGTH_SHORT,
-                ).show()
-            },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        ) {
-            Text(stringResource(R.string.settings_save))
-        }
-    }
-
-    if (choosingPreset) {
-        AppAlertDialog(
-            onDismissRequest = { choosingPreset = false },
-            modifier = Modifier.widthIn(max = 400.dp).testTag("ai-provider-dialog"),
-            title = { Text(stringResource(R.string.settings_ai_provider)) },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    AiImportPreset.entries.forEach { option ->
-                        SettingsRadioRow(
-                            title = stringResource(option.labelRes),
-                            subtitle = null,
-                            selected = option == preset,
-                            onSelect = {
-                                changeAddress(option.endpoint)
-                                modelDraft = option.model
-                                choosingPreset = false
-                            },
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        )
-                    }
-                    SettingsRadioRow(
-                        title = stringResource(R.string.settings_ai_provider_custom),
-                        subtitle = stringResource(R.string.settings_ai_provider_custom_hint),
-                        selected = preset == null,
-                        onSelect = {
-                            if (preset != null) {
-                                changeAddress("")
-                                modelDraft = ""
-                            }
-                            choosingPreset = false
-                        },
-                    )
-                }
-            },
-            confirmButton = {
-                AppDialogSecondaryButton(onClick = { choosingPreset = false }) {
-                    Text(stringResource(R.string.settings_close))
-                }
-            },
-        )
     }
 }
 

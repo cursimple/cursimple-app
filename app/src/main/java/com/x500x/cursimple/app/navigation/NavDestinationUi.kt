@@ -8,6 +8,7 @@ fun NavDestination.toAppScreen(): MainActivity.AppScreen = when (this) {
     NavDestination.Schedule -> MainActivity.AppScreen.Schedule
     NavDestination.Courses -> MainActivity.AppScreen.Courses
     NavDestination.Memos -> MainActivity.AppScreen.Memos
+    NavDestination.Assistant -> MainActivity.AppScreen.Assistant
     NavDestination.Components -> MainActivity.AppScreen.ComponentsHub
     NavDestination.Plugins -> MainActivity.AppScreen.Plugins
     NavDestination.Reminders -> MainActivity.AppScreen.Reminders
@@ -20,6 +21,7 @@ fun MainActivity.AppScreen.toDestination(): NavDestination? = when (this) {
     MainActivity.AppScreen.Schedule -> NavDestination.Schedule
     MainActivity.AppScreen.Courses -> NavDestination.Courses
     MainActivity.AppScreen.Memos -> NavDestination.Memos
+    MainActivity.AppScreen.Assistant -> NavDestination.Assistant
     MainActivity.AppScreen.ComponentsHub -> NavDestination.Components
     MainActivity.AppScreen.Plugins -> NavDestination.Plugins
     MainActivity.AppScreen.Reminders -> NavDestination.Reminders

@@ -48,7 +48,10 @@ import kotlinx.serialization.json.Json
 import java.time.LocalDate
 import java.time.LocalDateTime
 
-private val Context.userPreferencesDataStore: DataStore<Preferences> by preferencesDataStore(name = "user_preferences")
+private val Context.userPreferencesDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "user_preferences",
+    produceMigrations = { listOf(CredentialMigration) },
+)
 private val defaultScheduleBanner = ScheduleBannerPreferences()
 
 class DataStoreUserPreferencesRepository(
@@ -61,18 +64,17 @@ class DataStoreUserPreferencesRepository(
     private var decodedSnapshot: Pair<Preferences, UserPreferences>? = null
 
     override val preferencesFlow: Flow<UserPreferences> = store.data.map { prefs ->
-        // Reuse the decoding of an immutable DataStore snapshot across collectors.
+        // Never hold the snapshot lock while waiting for Android Keystore.
+        synchronized(decodeLock) { decodedSnapshot?.takeIf { it.first === prefs }?.second }?.let { return@map it }
+        val aiKey = aiKeyPreference.read(prefs)
+        val password = webDavPreference.read(prefs)
         synchronized(decodeLock) {
-            val cached = decodedSnapshot
-            if (cached != null && cached.first === prefs) {
-                cached.second
-            } else {
-                decodePreferences(prefs).also { decodedSnapshot = prefs to it }
-            }
+            decodedSnapshot?.takeIf { it.first === prefs }?.second
+                ?: decodePreferences(prefs, aiKey, password).also { decodedSnapshot = prefs to it }
         }
     }
 
-    private fun decodePreferences(prefs: Preferences): UserPreferences =
+    private fun decodePreferences(prefs: Preferences, aiKey: String, password: String): UserPreferences =
         UserPreferences(
             pluginTimetableRowVisibility = decodePluginTimetableRows(prefs[KEY_PLUGIN_TIMETABLE_ROWS].orEmpty()),
             themeMode = prefs[KEY_THEME_MODE]
@@ -177,9 +179,9 @@ class DataStoreUserPreferencesRepository(
                 ?.takeIf(String::isNotBlank)
                 ?: DEFAULT_WEBDAV_URL,
             webDavUsername = prefs[KEY_WEBDAV_USERNAME].orEmpty(),
-            webDavPassword = prefs[KEY_WEBDAV_PASSWORD].orEmpty(),
+            webDavPassword = password,
             aiImportApiUrl = prefs[KEY_AI_IMPORT_API_URL].orEmpty(),
-            aiImportApiKey = prefs[KEY_AI_IMPORT_API_KEY].orEmpty(),
+            aiImportApiKey = aiKey,
             aiImportModel = prefs[KEY_AI_IMPORT_MODEL].orEmpty(),
             aiImportTimeoutSeconds = coerceAiImportTimeoutSeconds(
                 prefs[KEY_AI_IMPORT_TIMEOUT_SECONDS] ?: DEFAULT_AI_IMPORT_TIMEOUT_SECONDS,
@@ -807,23 +809,43 @@ class DataStoreUserPreferencesRepository(
         }
     }
 
+    override suspend fun clearComponentLayout(ownerId: String) {
+        store.edit { prefs ->
+            // A delayed release or uninstall must not clear a newer host or component choice.
+            if (decodeAppLayout(prefs[KEY_APP_LAYOUT])?.componentOwnerId == ownerId) prefs.remove(KEY_APP_LAYOUT)
+        }
+    }
+
     override suspend fun setComponentSources(sources: List<String>) {
         store.edit { prefs -> prefs[KEY_COMPONENT_SOURCES] = encodeMarketSources(sources) }
     }
 
     override suspend fun setPluginMarketCache(json: String, atMillis: Long, registry: String) {
+        updatePluginMarketCache(atMillis = atMillis, registry = registry) { json }
+    }
+
+    override suspend fun updatePluginMarketCache(
+        atMillis: Long?,
+        registry: String?,
+        transform: (String) -> String,
+    ) {
         store.edit { prefs ->
-            if (json.isBlank()) {
+            val updated = transform(prefs[KEY_PLUGIN_MARKET_CACHE_JSON].orEmpty())
+            if (updated.isBlank()) {
                 prefs.remove(KEY_PLUGIN_MARKET_CACHE_JSON)
             } else {
-                prefs[KEY_PLUGIN_MARKET_CACHE_JSON] = json
+                prefs[KEY_PLUGIN_MARKET_CACHE_JSON] = updated
             }
-            prefs[KEY_PLUGIN_MARKET_CACHED_AT_MILLIS] = atMillis.coerceAtLeast(0L)
-            val trimmedRegistry = registry.trim()
-            if (trimmedRegistry.isEmpty()) {
-                prefs.remove(KEY_PLUGIN_MARKET_CACHED_REGISTRY)
-            } else {
-                prefs[KEY_PLUGIN_MARKET_CACHED_REGISTRY] = trimmedRegistry
+            if (atMillis != null) {
+                prefs[KEY_PLUGIN_MARKET_CACHED_AT_MILLIS] = atMillis.coerceAtLeast(0L)
+            }
+            if (registry != null) {
+                val trimmedRegistry = registry.trim()
+                if (trimmedRegistry.isEmpty()) {
+                    prefs.remove(KEY_PLUGIN_MARKET_CACHED_REGISTRY)
+                } else {
+                    prefs[KEY_PLUGIN_MARKET_CACHED_REGISTRY] = trimmedRegistry
+                }
             }
         }
     }
@@ -847,7 +869,7 @@ class DataStoreUserPreferencesRepository(
                 prefs[KEY_WEBDAV_URL] = normalizedUrl
             }
             prefs[KEY_WEBDAV_USERNAME] = username.trim()
-            prefs[KEY_WEBDAV_PASSWORD] = password
+            webDavPreference.save(prefs, password)
         }
     }
 
@@ -859,12 +881,7 @@ class DataStoreUserPreferencesRepository(
             } else {
                 prefs[KEY_AI_IMPORT_API_URL] = normalizedApiUrl
             }
-            val normalizedApiKey = apiKey.trim()
-            if (normalizedApiKey.isBlank()) {
-                prefs.remove(KEY_AI_IMPORT_API_KEY)
-            } else {
-                prefs[KEY_AI_IMPORT_API_KEY] = normalizedApiKey
-            }
+            aiKeyPreference.save(prefs, apiKey.trim())
             val normalizedModel = model.trim()
             if (normalizedModel.isBlank()) {
                 prefs.remove(KEY_AI_IMPORT_MODEL)
@@ -1491,9 +1508,7 @@ class DataStoreUserPreferencesRepository(
         val KEY_PRIVATE_FILES_PROVIDER_ENABLED = booleanPreferencesKey("private_files_provider_enabled")
         val KEY_WEBDAV_URL = stringPreferencesKey("webdav_url")
         val KEY_WEBDAV_USERNAME = stringPreferencesKey("webdav_username")
-        val KEY_WEBDAV_PASSWORD = stringPreferencesKey(WEBDAV_PASSWORD_PREFERENCE_KEY)
         val KEY_AI_IMPORT_API_URL = stringPreferencesKey("ai_import_api_url")
-        val KEY_AI_IMPORT_API_KEY = stringPreferencesKey(AI_IMPORT_API_KEY_PREFERENCE_KEY)
         val KEY_AI_IMPORT_MODEL = stringPreferencesKey("ai_import_model")
         val KEY_AI_IMPORT_TIMEOUT_SECONDS = intPreferencesKey("ai_import_timeout_seconds")
         val KEY_SCHEDULE_DISPLAY_TIMELINE_INDICATOR_ENABLED = booleanPreferencesKey("schedule_display_timeline_indicator_enabled")
@@ -1574,9 +1589,9 @@ class DataStoreUserPreferencesRepository(
             remove(KEY_PRIVATE_FILES_PROVIDER_ENABLED)
             remove(KEY_WEBDAV_URL)
             remove(KEY_WEBDAV_USERNAME)
-            remove(KEY_WEBDAV_PASSWORD)
+            webDavPreference.remove(this)
             remove(KEY_AI_IMPORT_API_URL)
-            remove(KEY_AI_IMPORT_API_KEY)
+            aiKeyPreference.remove(this)
             remove(KEY_AI_IMPORT_MODEL)
             remove(KEY_AI_IMPORT_TIMEOUT_SECONDS)
             remove(KEY_HOLIDAY_CALENDAR_BUILT_IN_ENABLED)

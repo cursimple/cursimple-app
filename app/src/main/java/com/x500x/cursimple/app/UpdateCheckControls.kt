@@ -71,11 +71,12 @@ import com.x500x.cursimple.app.update.AppUpdateInfo
 import com.x500x.cursimple.app.update.AppUpdateInstaller
 import com.x500x.cursimple.app.download.mirrorDownloaderLabels
 import com.x500x.cursimple.app.download.SharedPrefsMirrorPreferenceStore
-import com.x500x.cursimple.app.update.UPDATE_POLL_TICK_MILLIS
 import com.x500x.cursimple.app.update.UpdateNoticeState
+import com.x500x.cursimple.app.update.AppUpdateCheckCoordinator
 import com.x500x.cursimple.app.update.UpdateAutoCheckSession
 import com.x500x.cursimple.app.update.UpdatePollStore
 import com.x500x.cursimple.app.update.autoUpdateCheckDue
+import com.x500x.cursimple.app.update.nextAutoUpdateDelayMillis
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.lifecycle.repeatOnLifecycle
 import com.x500x.cursimple.app.update.UpdatePanelStatus
@@ -555,50 +556,50 @@ fun AutomaticUpdateCheck(
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     LaunchedEffect(autoCheckEnabled, betaUpdatesEnabled, lifecycleOwner) {
         if (!autoCheckEnabled) return@LaunchedEffect
-        pollStore.invalidateFor(BuildConfig.VERSION_CODE)
         lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            var foregroundEntry = true
             while (true) {
-                val due = autoUpdateCheckDue(
+                val isForegroundEntry = foregroundEntry
+                foregroundEntry = false
+                AppUpdateCheckCoordinator.checkIfDue(
+                    pollStore = pollStore,
+                    versionCode = BuildConfig.VERSION_CODE,
+                    betaUpdatesEnabled = betaUpdatesEnabled,
+                    foregroundEntry = isForegroundEntry,
+                    checkedThisLaunch = { UpdateAutoCheckSession.checkedThisLaunch },
+                    runCheck = { includeBeta -> checker.check(includePrerelease = includeBeta) },
+                    onResult = { result ->
+                        when (result) {
+                            is AppUpdateCheckResult.Available -> {
+                                onUpdateFound(result.info.versionCode, result.info.versionName, betaUpdatesEnabled)
+                                reportOffer(betaUpdatesEnabled, result.info)
+                                val found = latestNotice.copy(
+                                    versionCode = result.info.versionCode,
+                                    versionName = result.info.versionName,
+                                )
+                                // Do not prefetch ignored versions.
+                                if (shouldShowUpdateBadge(found, BuildConfig.VERSION_CODE)) {
+                                    launch { prefetcher.prefetch(result.info.tagName, result.info.releaseNotes) }
+                                }
+                            }
+                            AppUpdateCheckResult.UpToDate,
+                            AppUpdateCheckResult.NoRelease,
+                            // Offer downgrades only during manual checks; failed automatic checks retry later.
+                            is AppUpdateCheckResult.Rollback,
+                            -> {
+                                onUpdateNoticeCleared(betaUpdatesEnabled)
+                                reportOffer(betaUpdatesEnabled, null)
+                            }
+                            else -> Unit
+                        }
+                    },
+                )
+                val waitMillis = nextAutoUpdateDelayMillis(
                     nowMillis = System.currentTimeMillis(),
-                    checkedThisLaunch = UpdateAutoCheckSession.checkedThisLaunch,
                     lastCheckAtMillis = pollStore.lastCheckAtMillis(),
                     lastFailureAtMillis = pollStore.lastFailureAtMillis(),
-                    channelChanged = pollStore.lastCheckIncludedPrerelease()
-                        ?.let { it != betaUpdatesEnabled } ?: false,
                 )
-                if (due) {
-                    val result = checker.check(includePrerelease = betaUpdatesEnabled)
-                    UpdateAutoCheckSession.checkedThisLaunch = true
-                    pollStore.setLastCheckIncludedPrerelease(betaUpdatesEnabled)
-                    when (result) {
-                        is AppUpdateCheckResult.Available -> {
-                            pollStore.setLastCheckAtMillis(System.currentTimeMillis())
-                            onUpdateFound(result.info.versionCode, result.info.versionName, betaUpdatesEnabled)
-                            reportOffer(betaUpdatesEnabled, result.info)
-                            val found = latestNotice.copy(
-                                versionCode = result.info.versionCode,
-                                versionName = result.info.versionName,
-                            )
-                            // Do not prefetch ignored versions.
-                            if (shouldShowUpdateBadge(found, BuildConfig.VERSION_CODE)) {
-                                launch { prefetcher.prefetch(result.info.tagName, result.info.releaseNotes) }
-                            }
-                        }
-                        AppUpdateCheckResult.UpToDate, AppUpdateCheckResult.NoRelease -> {
-                            pollStore.setLastCheckAtMillis(System.currentTimeMillis())
-                            onUpdateNoticeCleared(betaUpdatesEnabled)
-                            reportOffer(betaUpdatesEnabled, null)
-                        }
-                        // Offer downgrades only during manual checks; failed automatic checks retry later.
-                        is AppUpdateCheckResult.Rollback -> {
-                            pollStore.setLastCheckAtMillis(System.currentTimeMillis())
-                            onUpdateNoticeCleared(betaUpdatesEnabled)
-                            reportOffer(betaUpdatesEnabled, null)
-                        }
-                        else -> pollStore.setLastFailureAtMillis(System.currentTimeMillis())
-                    }
-                }
-                kotlinx.coroutines.delay(UPDATE_POLL_TICK_MILLIS)
+                kotlinx.coroutines.delay(waitMillis)
             }
         }
     }

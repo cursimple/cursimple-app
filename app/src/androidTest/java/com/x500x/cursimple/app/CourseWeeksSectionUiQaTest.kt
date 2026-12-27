@@ -56,8 +56,11 @@ class CourseWeeksSectionUiQaTest {
         ScreenshotCapture.save(ScreenshotCapture.take(), File(context.filesDir, "weeks-qa/$name.png"))
     }
 
-    private fun title(value: String) =
-        compose.onNode(hasSetTextAction() and hasText(text(ScheduleR.string.schedule_course_name_label))).performTextReplacement(value)
+    private fun title(value: String) {
+        val field = compose.onNode(hasSetTextAction() and hasText(text(ScheduleR.string.schedule_course_name_label)))
+        field.performTextReplacement(value)
+        field.assertTextContains(value).performImeAction()
+    }
 
     private fun saveButton() = compose.onNode(hasClickAction() and hasText(text(ScheduleR.string.schedule_action_save)))
 
@@ -88,11 +91,12 @@ class CourseWeeksSectionUiQaTest {
         compose.onNodeWithText(text(ScheduleR.string.schedule_week_custom_edit)).performClick()
         compose.onNodeWithTag("week-select-3").performClick()
         compose.onNodeWithTag("week-select-5").performClick()
+        for (week in listOf(1, 3, 5)) compose.onNodeWithTag("week-select-$week").assertIsOn()
         save("quick-add-matrix")
         compose.onNode(hasClickAction() and hasText(text(ScheduleR.string.schedule_action_save)) and isEnabled()).performClick()
         compose.onNodeWithTag("course-weeks-summary").assertTextContains("3", substring = true)
         title("单周课")
-        saveButton().performClick()
+        saveButton().assertIsDisplayed().assertIsEnabled().performClick()
         compose.runOnIdle {
             assertEquals(listOf(1, 3, 5), saved?.weeks)
             assertEquals(CourseTimeSlot(2, 3, 4), saved?.time)
@@ -106,7 +110,7 @@ class CourseWeeksSectionUiQaTest {
         compose.onNodeWithTag("course-weeks-parity-Odd").performClick()
         compose.onNodeWithTag("course-weeks-summary").assertTextContains("9", substring = true)
         title("奇数周")
-        saveButton().performClick()
+        saveButton().assertIsDisplayed().assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals((1..18 step 2).toList(), saved?.weeks) }
     }
 

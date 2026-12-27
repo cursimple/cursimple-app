@@ -11,7 +11,7 @@
     <string name="library_management_reorder_failed">Couldn’t save the event order. Try again.</string>
     <string name="library_management_event_source_plugin">Plugin</string>
     <string name="library_management_event_source_user">My events</string>
-    <string name="library_management_event_source_all">All sources</string>
+    <string name="library_management_event_source_all">All</string>
     <string name="library_management_event_source_clear">Clear</string>
     <string name="library_management_event_source_clear_content_description">Clear selected sources</string>
     <plurals name="library_management_delete_courses">

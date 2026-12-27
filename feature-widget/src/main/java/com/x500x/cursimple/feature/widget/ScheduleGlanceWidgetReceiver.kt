@@ -80,17 +80,21 @@ open class ScheduleGlanceWidgetReceiver : AppWidgetProvider() {
     }
 
     companion object {
+        suspend fun updateWidgets(context: Context, appWidgetIds: IntArray? = null) =
+            updateBatch(context, appWidgetIds, WidgetScheduleBatch())
+
         @Suppress("DEPRECATION")
-        suspend fun updateWidgets(context: Context, appWidgetIds: IntArray? = null) {
+        internal suspend fun updateBatch(context: Context, appWidgetIds: IntArray?, batch: WidgetScheduleBatch) {
             val appContext = context.widgetLocaleContext()
             val manager = AppWidgetManager.getInstance(appContext)
             val ids = appWidgetIds ?: catalogWidgetIds(appContext, manager, "today")
             if (ids.isEmpty()) return
+            val dayFor = ScheduleWidgetDataSource.dayLoader(appContext, batch)
             ids.forEach { appWidgetId ->
-                val dayData = ScheduleWidgetDataSource.loadDay(appContext, appWidgetId)
+                val dayData = dayFor(appWidgetId)
                 manager.updateAppWidget(
                     appWidgetId,
-                    buildScheduleViews(appContext, appWidgetId, dayData),
+                    buildScheduleViews(appContext, appWidgetId, dayData, manager.getAppWidgetOptions(appWidgetId)),
                 )
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
                     manager.notifyAppWidgetViewDataChanged(appWidgetId, R.id.widget_course_list)
@@ -104,6 +108,7 @@ open class ScheduleGlanceWidgetReceiver : AppWidgetProvider() {
             context: Context,
             appWidgetId: Int,
             dayData: ScheduleWidgetDayData,
+            options: Bundle,
         ): RemoteViews {
             val views = RemoteViews(context.packageName, R.layout.widget_schedule_today_surface)
             val openSchedule = Intent().apply {
@@ -131,14 +136,18 @@ open class ScheduleGlanceWidgetReceiver : AppWidgetProvider() {
                     android.app.ActivityOptions.makeCustomAnimation(context, 0, 0).toBundle(),
                 ),
             )
-            views.setTextViewText(
-                R.id.widget_title,
-                context.getString(
-                    R.string.widget_title_date_tag,
-                    context.widgetMonthDayText(dayData.targetDate),
-                    context.widgetDayTagText(widgetDayTag(dayData.offset)),
-                ),
-            )
+            val date = context.widgetMonthDayText(dayData.targetDate)
+            val fullTitle = context.getString(R.string.widget_title_date_tag, date, context.widgetDayTagText(widgetDayTag(dayData.offset)))
+            val width = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 330)
+            // The arrows and horizontal padding reserve 100dp regardless of the system font scale.
+            val titleWidth = (width - 100) / context.resources.configuration.fontScale
+            val title = when {
+                titleWidth >= 130 -> fullTitle
+                titleWidth >= 80 -> date
+                else -> context.getString(R.string.widget_month_day_short, dayData.targetDate.monthValue, dayData.targetDate.dayOfMonth)
+            }
+            views.setTextViewText(R.id.widget_title, title)
+            views.setContentDescription(R.id.widget_title, fullTitle)
             val subtitle = scheduleWidgetSubtitle(
                 dayOfWeek = dayData.targetDate.dayOfWeek.value,
                 termStartMissing = dayData.termStartMissing,

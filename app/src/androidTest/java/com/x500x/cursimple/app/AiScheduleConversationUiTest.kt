@@ -41,7 +41,6 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
@@ -56,6 +55,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
@@ -79,6 +79,7 @@ import com.x500x.cursimple.app.ai.AiChatStore
 import com.x500x.cursimple.app.ai.aiJpegUrl
 import com.x500x.cursimple.app.ai.AiImportConfig
 import com.x500x.cursimple.app.ai.AiImportPreset
+import com.x500x.cursimple.app.ai.AiImportReceipt
 import com.x500x.cursimple.app.ai.AiScheduleConversationScreen
 import com.x500x.cursimple.app.ai.AiScheduleImportClient
 import com.x500x.cursimple.app.ai.AiScheduleQuestion
@@ -128,6 +129,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -148,7 +150,7 @@ class AiScheduleConversationUiTest {
     private val archived = TermProfile("archive", "Earlier term", archived = true)
     private fun exampleTimetables(
         manual: () -> List<CourseItem> = { emptyList() },
-        create: suspend (String, TimetableContent, List<CourseItem>) -> Unit = { _, _, _ -> error("Unexpected create") },
+        create: suspend (String, TimetableContent, List<CourseItem>) -> String = { _, _, _ -> error("Unexpected create") },
         append: suspend (TimetableContent, List<CourseItem>) -> Int = { _, _ -> error("Unexpected append") },
     ): AiTimetables {
         val state = TermProfileUiState(listOf(active, archived), active.id)
@@ -161,6 +163,106 @@ class AiScheduleConversationUiTest {
 
     private fun waitForTag(tag: String) {
         compose.waitUntil(10_000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun localTimetableCanBeReadWithoutAProviderOrExternalServer() {
+        val today = LocalDate.of(2026, 12, 14)
+        val reads = AtomicInteger()
+        compose.setContent {
+            ComposerTestLocale {
+                ClassScheduleTheme(ThemeMode.Light) {
+                    AiScheduleConversationScreen(AiImportConfig("", "", ""), AiScheduleImportClient(), "",
+                        today = today, onOpenSettings = { error("A local read does not require provider settings") },
+                        onDismiss = {}, mcpToolExecutor = { name, args ->
+                            assertEquals("get_schedule", name)
+                            assertEquals("""{"date":"2026-12-15","days":1}""", args.toString())
+                            reads.incrementAndGet()
+                            Json.parseToJsonElement("""{"days":[{"date":"2026-12-15","week":1,"courses":[
+                                {"title":"Local calculus","startNode":2,"endNode":3,"location":"A203","teacher":"Lin"},
+                                {"title":"Physics","startNode":5,"endNode":6}],"events":[]}]}""").jsonObject
+                        })
+                }
+            }
+        }
+        compose.onNodeWithTag("ai-schedule-prompt").performTextInput("What classes do I have tomorrow?")
+        compose.onNodeWithTag("ai-schedule-send").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Local calculus", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        val weekday = composerContext.getString(com.x500x.cursimple.core.kernel.model.weekdayNameRes(2))
+        compose.onNodeWithText("2026-12-15  $weekday").assertIsDisplayed()
+        val course = compose.onNodeWithText("Local calculus", substring = true)
+            .assertIsDisplayed().assertTextContains("\nA203  Lin", substring = true)
+        val following = compose.onNodeWithText("Physics", substring = true).assertIsDisplayed()
+        assertTrue(course.fetchSemanticsNode().boundsInRoot.bottom <= following.fetchSemanticsNode().boundsInRoot.top)
+        ScreenshotCapture.save(ScreenshotCapture.take(), File(context.filesDir, "ai-chat-qa/local-timetable.png"))
+        assertEquals(1, reads.get())
+    }
+
+    @Test fun periodLookupAsksWhichDayThenReadsTheMatchingClass() {
+        val today = LocalDate.of(2026, 12, 14)
+        val reads = AtomicInteger()
+        compose.setContent {
+            ComposerTestLocale {
+                ClassScheduleTheme(ThemeMode.Dark, ThemeAccent.Purple) {
+                    AiScheduleConversationScreen(AiImportConfig("", "", ""), AiScheduleImportClient(), "",
+                        today = today, onOpenSettings = { error("A local read does not require provider settings") },
+                        onDismiss = {}, mcpToolExecutor = { name, args ->
+                            assertEquals("get_schedule", name)
+                            assertEquals("""{"date":"2026-12-15","days":1}""", args.toString())
+                            reads.incrementAndGet()
+                            Json.parseToJsonElement("""{"days":[{"date":"2026-12-15","week":1,"courses":[{"title":"Local calculus","startNode":2,"endNode":3,"location":"Lab 203","teacher":"Prof. Lin"},{"title":"Other course","startNode":4,"endNode":5}],"events":[]}]}""").jsonObject
+                        })
+                }
+            }
+        }
+        val prompt = compose.onNodeWithTag("ai-schedule-prompt")
+        val send = compose.onNodeWithTag("ai-schedule-send")
+        prompt.performTextInput("第3节是什么课？")
+        send.performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText(composerContext.getString(R.string.ai_chat_lookup_ask_date)).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(0, reads.get())
+        prompt.performTextInput("明天")
+        send.performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Local calculus", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Lab 203", substring = true).assertExists()
+        compose.onNodeWithText("Prof. Lin", substring = true).assertExists()
+        compose.onNodeWithText("Other course", substring = true).assertDoesNotExist()
+        assertEquals(1, reads.get())
+    }
+
+    @Test fun savedImportListsTheCoursesAfterReopeningEncryptedHistory() {
+        val directory = File(context.cacheDir, "import-receipts-${UUID.randomUUID()}")
+        val store = AiChatStore(directory)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        val course = CourseItem("receipt", "Verified class", weeks = listOf(2), time = CourseTimeSlot(3, 2, 3))
+        val receipt = AiImportReceipt("removed-timetable", "Previously saved timetable", listOf(course))
+        val earlier = AiScheduleTurn("Earlier import", "Draft", listOf(course.copy(title = "Not confirmed")), id = 1)
+        val chat = AiChatRecord(name = "Saved import", turns = listOf(earlier), imports = listOf(receipt))
+        try {
+            runBlocking { store.save(chat, emptyList()) }
+            val chats = AiChatSessions(store, scope)
+            compose.setContent {
+                ClassScheduleTheme(ThemeMode.Dark, ThemeAccent.Purple) {
+                    AiScheduleConversationScreen(AiImportConfig("", "", ""), AiScheduleImportClient(), "",
+                        chats = chats, onOpenSettings = {}, onDismiss = {})
+                }
+            }
+            waitForTag("ai-chat-import-history")
+            compose.onNodeWithTag("ai-chat-import-history").performClick()
+            compose.onNodeWithText("Previously saved timetable").assertIsDisplayed()
+            compose.onNodeWithText("Verified class").assertIsDisplayed()
+            compose.waitForIdle()
+            ScreenshotCapture.save(ScreenshotCapture.take(), File(context.filesDir, "ai-chat-qa/saved-import-history.png"))
+            compose.onNodeWithText("Not confirmed").assertDoesNotExist()
+            compose.onNodeWithText(context.getString(R.string.settings_close)).performClick()
+            compose.onNodeWithTag("ai-history-draft-1").performScrollTo().performClick()
+            compose.onNodeWithText("Not confirmed").assertIsDisplayed()
+            compose.onNodeWithText(context.getString(R.string.ai_chat_history_draft_note)).assertIsDisplayed()
+        } finally {
+            scope.cancel()
+            directory.deleteRecursively()
+        }
     }
     private val composerContext by lazy {
         val languageTag = InstrumentationRegistry.getArguments().getString("aiChatQaLanguage")
@@ -311,6 +413,7 @@ class AiScheduleConversationUiTest {
             assertEquals(active, content.term)
             assertEquals(listOf(course), items)
             saved += name
+            "created"
         })
         compose.setContent {
             ClassScheduleTheme(ThemeMode.Dark) {
@@ -448,30 +551,56 @@ class AiScheduleConversationUiTest {
         }
     }
 
-    @Test fun unconfiguredQuickRequestsOpenSettingsBeforeAnyLookup() {
+    @Test fun unconfiguredQuickRequestsUseOnlyExplicitLocalLookups() {
         var opened = 0
         val chats = AiChatSessions()
+        val monday = LocalDate.of(2026, 12, 7)
+        val days = (0L..6L).joinToString(",") { index ->
+            """{"date":"${monday.plusDays(index)}","week":2,"courses":[],"events":[]}"""
+        }
+        val calls = mutableListOf<String>()
         compose.setContent {
             ClassScheduleTheme(ThemeMode.Light) {
                 AiScheduleConversationScreen(AiImportConfig("", "", ""), AiScheduleImportClient(), "",
                     timetables = exampleTimetables(), chats = chats, onOpenSettings = { opened++ }, onDismiss = {},
-                    mcpToolExecutor = { _, _ -> error("Unexpected read") })
+                    today = monday, mcpToolExecutor = { tool, _ ->
+                        calls += tool
+                        val response = when (tool) {
+                            "list_terms" -> """{"terms":[]}"""
+                            "get_schedule" -> """{"days":[$days]}"""
+                            else -> error("Unexpected read")
+                        }
+                        Json.parseToJsonElement(response).jsonObject
+                    })
             }
         }
-        for (index in 0..3) {
+        val send = compose.onNodeWithTag("ai-schedule-send")
+        for (index in 0..1) {
             compose.onNodeWithTag("ai-chat-quick-$index").performScrollTo().performClick()
-            compose.onNodeWithTag("ai-schedule-send").performSemanticsAction(SemanticsActions.OnClick)
+            send.performSemanticsAction(SemanticsActions.OnClick)
             compose.runOnIdle {
                 assertEquals(index + 1, opened)
                 assertTrue(chats.active.history.isEmpty())
             }
         }
         compose.onNodeWithTag("ai-schedule-prompt").performTextReplacement("hhh")
-        compose.onNodeWithTag("ai-schedule-send").performSemanticsAction(SemanticsActions.OnClick)
+        send.performSemanticsAction(SemanticsActions.OnClick)
         compose.runOnIdle {
-            assertEquals(5, opened)
+            assertEquals(3, opened)
             assertTrue(chats.active.history.isEmpty())
+            assertTrue(calls.isEmpty())
         }
+        for (index in 2..3) {
+            compose.onNodeWithTag("ai-chat-quick-$index").performScrollTo().performClick()
+            send.performSemanticsAction(SemanticsActions.OnClick)
+            waitForTag("ai-chat-mcp-badge")
+            compose.runOnIdle {
+                assertTrue(chats.active.history.single().localSchedule)
+                assertEquals(3, opened)
+            }
+            if (index == 2) compose.onNodeWithTag("ai-chat-new").performClick()
+        }
+        compose.runOnIdle { assertEquals(listOf("get_schedule", "list_terms"), calls) }
     }
 
     @Test fun allTermsRetryAndRegenerateReadAgainAndKeepTheListReadOnly() {
@@ -610,7 +739,7 @@ class AiScheduleConversationUiTest {
         assertTrue(tools.isEmpty())
         assertTrue("Reply 1" in requests[1])
         ScreenshotCapture.save(ScreenshotCapture.take(), File(context.filesDir, "ai-chat-qa/short-replies.png"))
-        send("查询上学期的课表")
+        send("查询我的课表和教室")
         waitForAnswer(3)
         val toolNames = listOf(R.string.ai_tool_terms, R.string.ai_tool_schedule)
             .joinToString(composerContext.getString(R.string.settings_list_separator)) { composerContext.getString(it) }
@@ -632,7 +761,7 @@ class AiScheduleConversationUiTest {
                 val body = requests[request]
                 assertTrue("\"model\":\"selected\"" in body && "\"stream\":true" in body)
                 assertTrue("tools" !in Json.parseToJsonElement(body).jsonObject)
-                assertTrue("高数" !in body && "A203" !in body && "查询上学期" !in body)
+                assertTrue("高数" !in body && "A203" !in body && "查询我的课表和教室" !in body)
             }
             assertEquals(listOf("list_terms", "get_schedule"), tools)
         }
@@ -782,7 +911,8 @@ class AiScheduleConversationUiTest {
         click("ai-chat-history")
         compose.onNode(hasTestTag("ai-history-row") and hasText("English")).performClick()
         field.assertTextContains("Unsent")
-        click("ai-schedule-send")
+        // Switching an already loaded conversation must not enter a second channel loading state.
+        compose.onNodeWithTag("ai-schedule-send").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
         waitForTag("ai-assistant-actions-2")
         compose.onNodeWithText("Result Unsent 1").assertIsDisplayed()
         click("ai-chat-history")
@@ -806,6 +936,188 @@ class AiScheduleConversationUiTest {
         waitForTag("ai-history-empty")
         click("ai-history-back")
         waitForTag("ai-chat-welcome")
+    }
+
+    @Test fun multiSelectProcessesEveryFileSeparatelyAndRetriesOnlyTheFailedOne() {
+        val directory = File(context.cacheDir, "ai-import/multi-${UUID.randomUUID()}").apply { mkdirs() }
+        fun fileUri(file: File) = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val photos = listOf(Color.RED, Color.BLUE, Color.GREEN).mapIndexed { index, color ->
+            val file = File(directory, "photo$index.png")
+            val bitmap = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+            bitmap.eraseColor(color)
+            file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            bitmap.recycle()
+            fileUri(file)
+        }
+        val docs = listOf("one.txt", "two.txt").map { name ->
+            fileUri(File(directory, name).apply { writeText("Document $name") })
+        }
+        val picker = ChatImagePicker(*photos.toTypedArray(), documents = docs)
+        val chats = AiChatSessions()
+        val sent = mutableListOf<String>()
+        val gate = CompletableDeferred<Unit>()
+        val saved = mutableListOf<CourseItem>()
+        val dark = InstrumentationRegistry.getArguments().getString("qaDark") == "true"
+        try {
+            compose.setContent {
+                ComposerTestLocale {
+                    CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) {
+                        ClassScheduleTheme(if (dark) ThemeMode.Dark else ThemeMode.Light,
+                            if (dark) ThemeAccent.Purple else ThemeAccent.Green) {
+                            AiScheduleConversationScreen(
+                                AiImportConfig("https://example.org", "fixture", "vision"), AiScheduleImportClient(), "",
+                                chats = chats, onOpenSettings = {}, onDismiss = {},
+                                timetables = exampleTimetables(append = { _, items -> saved.addAll(items); items.size }),
+                                recognize = { image, _, previous, prompt, _, fresh ->
+                                    val source = checkNotNull(image)
+                                    assertNull(source.previousDataUrl)
+                                    assertTrue(previous.all { it.sourceKey == source.key })
+                                    sent += source.key
+                                    if (sent.size == 1) gate.await()
+                                    if (sent.size == 2) error("Second image unavailable")
+                                    if (!fresh) {
+                                        assertEquals("第一张在哪上课？", prompt)
+                                        assertEquals("Math", previous.single().courses.single().title)
+                                        AiScheduleTurn(prompt, "A201", emptyList(), updatesDraft = false)
+                                    } else {
+                                        val title = source.documentName ?: if (sent.size == 1) "Math" else "English"
+                                        val item = CourseItem(title, title, teacher = "Teacher", location = "A201",
+                                            time = CourseTimeSlot(1, 1, 2), weeks = listOf(1), aiRecognized = true)
+                                        AiScheduleTurn(prompt, "Read $title", listOf(item))
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            val attach = compose.onNodeWithTag("ai-chat-attach")
+            attach.performClick()
+            compose.onNodeWithText(composerContext.getString(R.string.ai_chat_gallery)).performClick()
+            compose.waitUntil(10_000) { chats.active.attachmentKeys.size == 3 && !chats.active.loadingImage }
+            val original = chats.active.attachmentKeys
+            compose.onNodeWithTag("ai-remove-attachment-1").performClick()
+            compose.runOnIdle { assertEquals(listOf(original[0], original[2]), chats.active.attachmentKeys) }
+            attach.performClick()
+            compose.onNodeWithTag("ai-chat-attach-document").performClick()
+            compose.waitUntil(10_000) { chats.active.attachmentKeys.size == 4 && !chats.active.loadingImage }
+            val keys = chats.active.attachmentKeys
+            compose.onNodeWithTag("ai-attachment-count").assertIsDisplayed()
+            compose.waitForIdle()
+            ScreenshotCapture.save(ScreenshotCapture.take(), File(context.filesDir, "ai-chat-qa/batch-selection.png"))
+            compose.onNodeWithTag("ai-schedule-send").performClick()
+            waitForTag("ai-attachment-progress")
+            compose.onNodeWithTag("ai-attachment-progress").assertIsDisplayed()
+            gate.complete(Unit)
+            compose.waitUntil(10_000) { chats.active.history.size == 4 && chats.active.request == null }
+            assertEquals(keys, sent)
+            assertEquals(listOf("Math", null, "one.txt", "two.txt"), chats.active.history.map { it.courses.firstOrNull()?.title })
+            assertTrue(chats.active.attachmentKeys.isEmpty())
+            assertTrue(chats.active.history[1].attachmentFailed)
+            val transcript = compose.onNodeWithTag("ai-chat-transcript")
+            transcript.performScrollToKey("assistant-2")
+            compose.onNodeWithTag("ai-retry-attachment-2").performScrollTo().performClick()
+            waitForTag("ai-preview-close")
+            compose.onNodeWithTag("ai-preview-close").performClick()
+            assertEquals(keys + keys[1], sent)
+            assertTrue(saved.isEmpty())
+            transcript.performScrollToKey("user-1")
+            compose.waitForIdle()
+            ScreenshotCapture.save(ScreenshotCapture.take(), File(context.filesDir, "ai-chat-qa/batch-result.png"))
+            transcript.performScrollToKey("assistant-1")
+            compose.onNodeWithTag("ai-preview-attachment-1").performScrollTo().performClick()
+            waitForTag("ai-preview-confirm")
+            compose.onNodeWithTag("ai-preview-confirm").performClick()
+            compose.onNodeWithTag("ai-import-save").performClick()
+            compose.waitUntil(10_000) { saved.isNotEmpty() }
+            assertEquals(listOf("Math"), saved.map { it.title })
+            compose.onNodeWithTag("ai-schedule-prompt").performTextInput("第一张在哪上课？")
+            compose.onNodeWithTag("ai-schedule-send").performSemanticsAction(SemanticsActions.OnClick)
+            compose.waitUntil(10_000) { chats.active.history.size == 6 }
+            assertEquals(keys.first(), sent.last())
+            assertEquals("A201", chats.active.history.last().reply)
+        } finally {
+            gate.complete(Unit)
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test fun stoppedBatchKeepsOnlyUnfinishedFilesAndEachQuestionUsesItsOwnSource() {
+        val chats = AiChatSessions()
+        val files = List(3) { PreparedAiScheduleImage("", documentName = "file$it.txt", documentText = "Week $it") }
+        files.forEach(chats.active::attach)
+        val inputs = mutableListOf<String>()
+        val gate = CompletableDeferred<Unit>()
+        compose.setContent {
+            ClassScheduleTheme(ThemeMode.Light, ThemeAccent.Green) {
+                AiScheduleConversationScreen(AiImportConfig("https://example.org", "fixture", "test"), AiScheduleImportClient(), "",
+                    onOpenSettings = {}, onDismiss = {}, chats = chats, recognize = { source, _, history, prompt, _, fresh ->
+                        val key = checkNotNull(source).key
+                        inputs += key
+                        if (inputs.size == 2) gate.await()
+                        if (fresh) {
+                            assertTrue(history.isEmpty())
+                            AiScheduleTurn(prompt, "", emptyList(), false, question = AiScheduleQuestion(
+                                "Which week for ${source.documentName}?", listOf("A", "B"), false), draftQuestion = true)
+                        } else {
+                            assertTrue(history.all { it.sourceKey == files.first().key })
+                            assertEquals("A", prompt)
+                            AiScheduleTurn(prompt, "Resolved", emptyList(), false)
+                        }
+                    })
+            }
+        }
+        compose.onNodeWithTag("ai-schedule-prompt").performTextInput("请分别识别这几张课表")
+        compose.onNodeWithTag("ai-schedule-send").performClick()
+        compose.waitUntil(10_000) { chats.active.pending?.batch?.index == 2 }
+        compose.onNodeWithTag("ai-chat-stop").performClick()
+        waitForTag("ai-schedule-send")
+        compose.runOnIdle {
+            assertEquals(files.drop(1).map { it.key }, chats.active.attachmentKeys)
+            assertEquals(listOf(2, 3), chats.active.record.pausedBatch.map { it.index })
+            assertEquals(1, chats.active.history.size)
+        }
+        compose.onNodeWithTag("ai-schedule-send").performClick()
+        compose.waitUntil(10_000) { chats.active.history.size == 3 && chats.active.request == null }
+        assertEquals(listOf(1, 2, 3), chats.active.history.map { it.batch?.index })
+        assertEquals(1, chats.active.history.map { it.batch?.batchId }.distinct().size)
+        val transcript = compose.onNodeWithTag("ai-chat-transcript")
+        transcript.performScrollToKey("assistant-1")
+        compose.onNodeWithTag("ai-reply-attachment-1").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(1L, chats.active.replyTo) }
+        waitForTag("ai-chat-option-0")
+        ScreenshotCapture.save(ScreenshotCapture.take(), File(context.filesDir, "ai-chat-qa/batch-question.png"))
+        compose.onNodeWithTag("ai-chat-option-0").performScrollTo().performClick()
+        compose.waitUntil(10_000) { chats.active.history.size == 4 && chats.active.request == null }
+        assertEquals("Resolved", chats.active.history.last().reply)
+        assertEquals(files.first().key, inputs.last())
+        assertEquals(5, inputs.size)
+    }
+
+    @Test fun encryptedBatchRestoresPendingAttachmentsAndRetainsOnlyReferencedFiles() = runBlocking {
+        val directory = File(context.cacheDir, "batch-${UUID.randomUUID()}")
+        val store = AiChatStore(directory)
+        val files = List(3) { PreparedAiScheduleImage("", documentName = "File $it", documentText = "test $it") }
+        val keys = files.map { it.key }
+        val chat = AiChatRecord(attachment = keys[0], extraAttachments = keys.drop(1))
+        try {
+            store.save(chat, files)
+            val restored = checkNotNull(store.read()[chat.id])
+            assertEquals(keys, restored.attachmentKeys)
+            val turn = AiScheduleTurn("Read", "First", emptyList(), false, id = 1,
+                sourceKey = keys[0], arrivedWithImage = true, batch = com.x500x.cursimple.app.ai.AiAttachmentPosition("test", 1, 3))
+            val editing = restored.copy(attachment = keys[0], extraAttachments = emptyList(), turns = listOf(turn),
+                beforeEdit = "Draft" to keys[1], beforeEditExtras = listOf(keys[2]))
+            store.save(editing, emptyList(), restored)
+            assertEquals(editing, store.read()[chat.id])
+            val trimmed = editing.copy(beforeEditExtras = emptyList(), beforeEdit = null, attachment = null)
+            store.save(trimmed, emptyList(), editing)
+            assertEquals(files.first(), store.image(chat.id, keys.first(), false))
+            assertTrue(keys.drop(1).none { File(directory, "${chat.id}/$it").exists() })
+        } finally {
+            directory.deleteRecursively()
+        }
+        Unit
     }
 
     @Test fun encryptedHistoryRestoresAttachmentsAndDraftsWithoutReplayingActions() {
@@ -853,7 +1165,7 @@ class AiScheduleConversationUiTest {
             compose.runOnIdle {
                 assertEquals("archive", chats.active.draftTarget)
                 assertEquals(19L, chats.active.nextId)
-                chats.active.attachmentKey = null
+                chats.active.attachmentKeys = emptyList()
                 chats.active.rename("Changed")
             }
             compose.waitUntil(5_000) { root.walkTopDown().none { it.name == file.key } }
@@ -922,13 +1234,13 @@ class AiScheduleConversationUiTest {
             val first = chats.active
             compose.runOnIdle {
                 first.message = "No file yet"
-                first.attachmentKey = UUID.randomUUID().toString()
+                first.attachmentKeys = listOf(UUID.randomUUID().toString())
                 chats.create()
                 chats.active.message = "Keep this draft"
             }
             compose.waitUntil(5_000) { chats.failed && File(root, "${chats.active.id}/chat").isFile }
             assertEquals("Keep this draft", runBlocking { store.read()[chats.active.id]?.draft })
-            compose.runOnIdle { first.attachmentKey = null }
+            compose.runOnIdle { first.attachmentKeys = emptyList() }
             compose.waitUntil(5_000) { !chats.failed }
             assertEquals("No file yet", runBlocking { store.read()[first.id]?.draft })
         } finally {
@@ -1096,6 +1408,118 @@ class AiScheduleConversationUiTest {
         put("delta", text)
     }.toString()
 
+    @Test fun assistantRendersTimetableTasksAndCopyableCode() {
+        val reply = """
+            ## 周三的安排
+
+            上午有 **2 门课**，下午没有课。
+
+            | 时间 | 课程 | 教室 |
+            | :--- | :--- | ---: |
+            | 08:00 | 高等数学 | A203 |
+            | 10:00 | 大学英语 | B106 |
+
+            > 英语课提前到上午，记得带听力材料。
+
+            - [x] 核对教室
+            - [ ] 复习 `Unit 3`
+
+            ```json
+            {"room": "B106"}
+            ```
+        """.trimIndent()
+        val dark = InstrumentationRegistry.getArguments().getString("aiChatDark") == "true"
+        compose.setContent {
+            ComposerTestLocale {
+                ClassScheduleTheme(if (dark) ThemeMode.Dark else ThemeMode.Light, if (dark) ThemeAccent.Purple else ThemeAccent.Green) {
+                    AiScheduleConversationScreen(AiImportConfig("https://example.org", "fixture", "lab/vision"),
+                        AiScheduleImportClient(), "", onOpenSettings = {}, onDismiss = {},
+                        recognize = { _, _, _, prompt, _, _ -> AiScheduleTurn(prompt, reply, emptyList(),
+                            updatesDraft = false, usage = AiTokenUsage(130, 86, 216)) })
+                }
+            }
+        }
+        compose.onNodeWithTag("ai-schedule-prompt").performTextInput("周三有什么课？帮我列个清单。")
+        compose.onNodeWithTag("ai-schedule-send").performClick()
+        waitForTag("ai-chat-table")
+        compose.onNodeWithTag("ai-chat-transcript").performScrollToKey("assistant-1")
+        compose.onNodeWithText("周三的安排").assertIsDisplayed()
+        compose.onNodeWithText("上午有 2 门课，下午没有课。").assertIsDisplayed()
+        compose.onNodeWithText("高等数学").assertIsDisplayed()
+        compose.onNodeWithText("B106").assertIsDisplayed()
+        compose.onNodeWithText("核对教室").assertExists()
+        compose.onNodeWithText("复习 Unit 3").assertExists()
+        ScreenshotCapture.save(ScreenshotCapture.take(), File(context.filesDir, "ai-chat-qa/rich-answer.png"))
+        compose.onNodeWithContentDescription(composerContext.getString(R.string.ai_chat_copy_code)).performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals("""{"room": "B106"}""", context.getSystemService(ClipboardManager::class.java)
+                ?.primaryClip?.getItemAt(0)?.text?.toString())
+        }
+    }
+
+    @Test fun selectedChannelTestsOnlyTheDraftAndClearsTheResultAfterEditing() {
+        val probes = AtomicInteger()
+        val ready = CountDownLatch(1)
+        val config = AiImportConfig("https://lab.example/v1/responses", "test-channel-key", "lab/vision")
+        val channel = AiChatChannel("lab", "Lab", config)
+        val preferences = AiChatChannelPreferences(listOf(channel), activeId = channel.id)
+        val client = AiScheduleImportClient(OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            assertEquals("Bearer test-channel-key", request.header("Authorization"))
+            val (status, body) = if (request.method == "GET") {
+                200 to """{"data":[{"id":"lab/vision"},{"id":"lab/second"},{"id":"lab/math"},{"id":"lab/text"},{"id":"lab/long-model-name-for-timetable-analysis"}]}"""
+            } else {
+                val payload = Buffer().also { request.body!!.writeTo(it) }.readUtf8()
+                assertEquals("lab/second", Json.parseToJsonElement(payload).jsonObject["model"]?.jsonPrimitive?.content)
+                if (probes.incrementAndGet() == 1) {
+                    check(ready.await(12, TimeUnit.SECONDS))
+                    429 to """{"error":{"message":"Too many requests"}}"""
+                } else 200 to """{"output_text":"OK"}"""
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(status).message("Fixture")
+                .body(body.toResponseBody("application/json".toMediaType())).build()
+        }.build())
+        val dark = InstrumentationRegistry.getArguments().getString("aiChatDark") == "true"
+        compose.setContent {
+            ComposerTestLocale {
+                ClassScheduleTheme(if (dark) ThemeMode.Dark else ThemeMode.Light, if (dark) ThemeAccent.Purple else ThemeAccent.Green) {
+                    AiChatChannelControls(AiImportConfig("", "", ""), config, preferences, client, true,
+                        onChange = { error("Test must not save the draft") }, onConfigureDefault = { error("Wrong channel") })
+                }
+            }
+        }
+        compose.onNodeWithTag("ai-chat-channel-model").performClick()
+        waitForTag("ai-model-lab/vision")
+        compose.onNodeWithTag("ai-model-lab/vision").assertIsSelected()
+        compose.waitForIdle()
+        ScreenshotCapture.save(ScreenshotCapture.take(), File(context.filesDir, "ai-chat-qa/model-list.png"))
+        compose.onNodeWithTag("ai-channel-settings").performClick()
+        waitForTag("ai-draft-model-picker")
+        compose.onNodeWithTag("ai-draft-model-picker").performScrollTo().performClick()
+        compose.onNodeWithTag("ai-model-search").performTextInput("second")
+        compose.onNodeWithTag("ai-model-lab/second").assertIsDisplayed().performClick()
+        val test = compose.onNodeWithTag("ai-channel-editor-test")
+        try {
+            test.assertIsDisplayed().performClick()
+            waitForTag("ai-connection-testing")
+            test.assertIsNotEnabled()
+            compose.onNodeWithTag("ai-connection-testing").assertIsDisplayed()
+        } finally {
+            ready.countDown()
+        }
+        waitForTag("ai-chat-error")
+        compose.onNodeWithTag("ai-chat-error").assertIsDisplayed()
+        ScreenshotCapture.save(ScreenshotCapture.take(), File(context.filesDir, "ai-chat-qa/connection-failed.png"))
+        test.performClick()
+        waitForTag("ai-connection-success")
+        compose.onNodeWithTag("ai-connection-success").assertIsDisplayed()
+        compose.onNode(hasAnyAncestor(hasTestTag("ai-connection-success")) and hasText("lab/second")).assertIsDisplayed()
+        ScreenshotCapture.save(ScreenshotCapture.take(), File(context.filesDir, "ai-chat-qa/connection-tested.png"))
+        compose.onNodeWithTag("ai-channel-model").performScrollTo().performTextReplacement("changed")
+        compose.onNodeWithTag("ai-connection-success").assertDoesNotExist()
+        assertEquals(2, probes.get())
+    }
+
     @Test fun responseTextGrowsWhileTheNetworkRequestIsStillOpen() {
         val pipe = Pipe(64 * 1024L)
         val client = streamingClient(pipe)
@@ -1118,7 +1542,7 @@ class AiScheduleConversationUiTest {
             compose.onNodeWithTag("ai-chat-stop").assertIsDisplayed()
             ScreenshotCapture.save(ScreenshotCapture.take(), File(context.filesDir, "ai-chat-qa/reasoning-live.png"))
             sendEvent(delta("{\""))
-            sendEvent(delta("reply\":\"**第一段已经到了。**"))
+            sendEvent(delta("reply\":\"**第一段已经到了。"))
             compose.waitUntil(8_000) { compose.onAllNodesWithText("第一段已经到了。").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("第一段已经到了。").assertIsDisplayed()
             compose.onNodeWithTag("ai-chat-stop").assertIsDisplayed()
@@ -1129,7 +1553,7 @@ class AiScheduleConversationUiTest {
             ScreenshotCapture.save(ScreenshotCapture.take(), File(context.filesDir, "ai-chat-qa/stream-first-part.png"))
 
             val paragraphs = (1..36).joinToString("") { "\\n\\n第 $it 段，继续整理课程、教室和时间。" }
-            sendEvent(delta(paragraphs))
+            sendEvent(delta("**" + paragraphs))
             compose.waitUntil(8_000) {
                 compose.onAllNodesWithText("第 36 段，继续整理课程、教室和时间。").fetchSemanticsNodes().isNotEmpty()
             }
@@ -1199,7 +1623,7 @@ class AiScheduleConversationUiTest {
             val share = compose.onNodeWithTag("ai-chat-share-image")
             val prompt = compose.onNodeWithTag("ai-schedule-prompt")
             val send = compose.onNodeWithTag("ai-schedule-send")
-            share.assertIsNotEnabled()
+            share.assertDoesNotExist()
             compose.onNodeWithTag("ai-chat-attach").performClick()
             compose.onNodeWithText(context.getString(R.string.ai_chat_gallery)).performClick()
             compose.waitUntil(8_000) {
@@ -1290,7 +1714,7 @@ class AiScheduleConversationUiTest {
         qwen.performClick()
         compose.onNodeWithTag("ai-settings-url").assertTextContains(AiImportPreset.Qwen.endpoint)
         compose.onNodeWithTag("ai-settings-model").assertTextContains(AiImportPreset.Qwen.model)
-        compose.onNodeWithText(context.getString(R.string.settings_save)).performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.settings_save)).assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals("", saved?.apiKey) }
     }
 
@@ -1310,10 +1734,10 @@ class AiScheduleConversationUiTest {
         val save = compose.onNodeWithText(context.getString(R.string.settings_save))
         url.assertTextContains(saved.apiUrl)
         compose.onNodeWithTag("ai-settings-model").assertTextContains(saved.model)
-        save.performScrollTo().performClick()
+        save.assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(saved, result) }
         url.performScrollTo().performTextReplacement("http://example.org/v1")
-        save.performScrollTo().assertIsNotEnabled()
+        save.assertIsDisplayed().assertIsNotEnabled()
     }
 
     @Test fun connectionSettingsAutomaticallyDiscoverSearchAndSaveModels() {
@@ -1352,10 +1776,12 @@ class AiScheduleConversationUiTest {
         ScreenshotCapture.save(ScreenshotCapture.take(), File(context.filesDir, "ai-chat-qa/auto-model-picker.png"))
         compose.onNodeWithTag("ai-model-search").performTextInput("Vision 2")
         compose.onNodeWithTag("ai-model-chat").assertDoesNotExist()
+        compose.onNodeWithTag("ai-model-search").performImeAction()
         compose.onNodeWithTag("ai-model-lab/vision").assertIsDisplayed().performClick()
+        waitForTag("ai-settings-model")
         compose.onNodeWithTag("ai-settings-model").performScrollTo().assertTextContains("lab/vision")
         compose.runOnIdle { assertEquals(null, saved) }
-        compose.onNodeWithText(context.getString(R.string.settings_save)).performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.settings_save)).assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(AiImportConfig(url, "fixture-catalog-key", "lab/vision", 180), saved) }
         assertEquals(1, requests.get())
     }
@@ -1378,6 +1804,7 @@ class AiScheduleConversationUiTest {
         }
         compose.onNodeWithTag("ai-chat-channel-model").performClick()
         compose.onNodeWithTag("ai-chat-add-channel").performClick()
+        waitForTag("ai-channel-name")
         compose.onNodeWithTag("ai-channel-name").performScrollTo().performTextInput("Custom")
         compose.onNodeWithTag("ai-channel-url").performScrollTo().performTextInput("https://catalog.example/v1")
         compose.onNodeWithTag("ai-channel-key").performScrollTo().performTextInput("fixture-channel-key")
@@ -1571,6 +1998,7 @@ class AiScheduleConversationUiTest {
         val prompts = mutableListOf<String>()
         val groups = listOf("计科 12401/2", "计科 12403/4", "计科 12405/6")
         val weeks = listOf("第16周", "第17周")
+        val singleAnswer = CompletableDeferred<Unit>()
         compose.setContent {
             ClassScheduleTheme(ThemeMode.Dark, com.x500x.cursimple.core.data.ThemeAccent.Purple) {
                 AiScheduleConversationScreen(
@@ -1580,7 +2008,10 @@ class AiScheduleConversationUiTest {
                         prompts += prompt
                         val question = when (previous.size) {
                             0 -> AiScheduleQuestion("选哪个班？", groups, false)
-                            1 -> AiScheduleQuestion("选哪些周？", weeks, true)
+                            1 -> {
+                                singleAnswer.await()
+                                AiScheduleQuestion("选哪些周？", weeks, true)
+                            }
                             2 -> AiScheduleQuestion("选哪几天？", listOf("星期三", "星期五"), true)
                             else -> null
                         }
@@ -1591,11 +2022,14 @@ class AiScheduleConversationUiTest {
         }
         compose.onNodeWithTag("ai-schedule-prompt").performTextInput("请读课表")
         compose.onNodeWithTag("ai-schedule-send").performSemanticsAction(SemanticsActions.OnClick)
-        compose.onNodeWithTag("ai-chat-choice-confirm").performScrollTo().assertIsNotEnabled()
-        compose.onNodeWithTag("ai-chat-option-0").performScrollTo().performClick()
-        compose.onNodeWithTag("ai-chat-option-2").performScrollTo().performClick().assertIsSelected()
-        compose.onNodeWithTag("ai-chat-option-0").assertIsNotSelected()
-        compose.onNodeWithTag("ai-chat-choice-confirm").performScrollTo().performClick()
+        compose.onNodeWithTag("ai-chat-choice-confirm").assertDoesNotExist()
+        compose.onNodeWithTag("ai-chat-option-2").performScrollTo().performClick()
+        waitForTag("ai-chat-waiting")
+        compose.onNodeWithTag("ai-chat-option-2").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(listOf("请读课表", groups.last()), prompts) }
+        singleAnswer.complete(Unit)
+        waitForTag("ai-chat-choice-confirm")
+        compose.onNodeWithTag("ai-chat-choice-confirm").assertIsNotEnabled()
         compose.onNodeWithTag("ai-chat-option-0").performScrollTo().performClick()
         compose.onNodeWithTag("ai-chat-option-1").performScrollTo().performClick()
         compose.onNodeWithTag("ai-chat-choice-confirm").performScrollTo().performClick()
@@ -1604,10 +2038,62 @@ class AiScheduleConversationUiTest {
         compose.onNodeWithTag("ai-schedule-send").performSemanticsAction(SemanticsActions.OnClick)
         compose.runOnIdle {
             assertEquals(listOf("请读课表",
-                context.getString(R.string.ai_chat_choice_message, "选哪个班？", groups.last()),
+                groups.last(),
                 context.getString(R.string.ai_chat_choice_message, "选哪些周？", weeks.joinToString("\n")),
                 "只要星期五上午"), prompts)
         }
+    }
+
+    @Test fun importLetsUsersFillMissingDetailsOrSaveThemBlank() {
+        val math = CourseItem("missing-location", "Mathematics", teacher = "Dr. Chen",
+            weeks = listOf(2), time = CourseTimeSlot(1, 1, 2))
+        val lab = CourseItem("missing-teacher", "Physics lab", location = "L105",
+            weeks = listOf(2), time = CourseTimeSlot(2, 3, 4))
+        val music = CourseItem("weekly-details", "Music", weekTeachers = mapOf(2 to "Dr. Lin"),
+            weekLocations = mapOf(2 to "A101"), weeks = listOf(2), time = CourseTimeSlot(3, 3, 4))
+        val saved = mutableListOf<CourseItem>()
+        val dark = InstrumentationRegistry.getArguments().getString("aiChatDark") == "true"
+        compose.setContent {
+            ComposerTestLocale {
+                ClassScheduleTheme(if (dark) ThemeMode.Dark else ThemeMode.Light, ThemeAccent.Purple) {
+                    AiScheduleConversationScreen(
+                        AiImportConfig("https://example.org", "fixture", "vision"), AiScheduleImportClient(), "",
+                        onOpenSettings = {}, onDismiss = {},
+                        timetables = exampleTimetables { _, items ->
+                            saved += items
+                            items.size
+                        },
+                        recognize = { _, _, _, prompt, _, _ -> AiScheduleTurn(prompt, "Draft", listOf(math, lab, music)) },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag("ai-schedule-prompt").performTextInput("Import these courses")
+        compose.onNodeWithTag("ai-schedule-send").performSemanticsAction(SemanticsActions.OnClick)
+        waitForTag("ai-preview-confirm")
+        compose.onNodeWithTag("ai-preview-confirm").performClick()
+        compose.onNodeWithTag("ai-import-missing-details", useUnmergedTree = true).assertIsDisplayed()
+        val list = compose.onNodeWithTag("ai-import-confirm-list", useUnmergedTree = true)
+        fun fillRoom(room: String) {
+            list.performScrollToKey(math.id)
+            compose.onNodeWithTag("ai-import-teacher-${math.id}").assertDoesNotExist()
+            compose.onNodeWithTag("ai-import-location-${math.id}").performScrollTo().performTextInput(room)
+        }
+        fillRoom("Discard this")
+        compose.onNodeWithText(composerContext.getString(R.string.ie_cancel)).performClick()
+        compose.runOnIdle { assertTrue(saved.isEmpty()) }
+        compose.onNodeWithTag("ai-preview-confirm").performClick()
+        fillRoom("  B402  ")
+        list.performScrollToKey(lab.id)
+        compose.onNodeWithTag("ai-import-teacher-${lab.id}").assertIsDisplayed()
+        compose.onNodeWithTag("ai-import-location-${lab.id}").assertDoesNotExist()
+        list.performScrollToKey(music.id)
+        compose.onNodeWithTag("ai-import-teacher-${music.id}").assertDoesNotExist()
+        compose.onNodeWithTag("ai-import-location-${music.id}").assertDoesNotExist()
+        list.performScrollToIndex(0)
+        ScreenshotCapture.save(ScreenshotCapture.take(), File(context.filesDir, "ai-chat-qa/import-fill-details.png"))
+        compose.onNodeWithTag("ai-import-save").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(listOf(math.copy(location = "B402"), lab, music), saved) }
     }
 
     @Test fun markdownEditRegenerateAndPreviewUseTheCurrentDraft() {
@@ -1872,7 +2358,7 @@ class AiScheduleConversationUiTest {
                 }
             }
         }
-        compose.onNodeWithText(composerContext.getString(R.string.ie_ai_panel_title)).assertIsDisplayed()
+        compose.onNodeWithText(composerContext.getString(R.string.screen_ai_assistant)).assertIsDisplayed()
         compose.onNodeWithTag("ai-chat-composer").assertIsDisplayed()
         compose.onNodeWithTag("ai-chat-channel-model").assertIsDisplayed()
         val field = compose.onNodeWithTag("ai-schedule-prompt")
@@ -1888,9 +2374,16 @@ class AiScheduleConversationUiTest {
         val fieldBounds = bounds.getValue("ai-schedule-prompt")
         val modelBounds = bounds.getValue("ai-chat-channel-model")
         val actionBounds = bounds.getValue("ai-schedule-send")
-        assertTrue(bounds.toString(), modelBounds.top >= cardBounds.top && fieldBounds.top >= modelBounds.bottom)
+        assertTrue(bounds.toString(), fieldBounds.top >= cardBounds.top && modelBounds.top >= fieldBounds.bottom)
+        assertTrue(bounds.toString(), bounds.getValue("ai-chat-attach").right < modelBounds.left && modelBounds.right < actionBounds.left)
+        assertEquals(actionBounds.center.y, modelBounds.center.y, 2f)
         assertTrue(bounds.toString(), actionBounds.top >= fieldBounds.bottom && actionBounds.bottom <= cardBounds.bottom)
         assertTrue(bounds.toString(), bounds.getValue("ai-chat-attach").right < actionBounds.left)
+        val targetPx = 48f * composerContext.resources.displayMetrics.density
+        for (tag in listOf("ai-chat-attach", "ai-schedule-send", "ai-chat-channel-model")) {
+            val touch = compose.onNodeWithTag(tag).fetchSemanticsNode().touchBoundsInRoot
+            assertTrue("$tag has touch bounds $touch", touch.width >= targetPx - 1 && touch.height >= targetPx - 1)
+        }
         ScreenshotCapture.save(ScreenshotCapture.take(), File(context.filesDir, "ai-chat-qa/composer-typing.png"))
         send.performSemanticsAction(SemanticsActions.OnClick)
         field.assertIsNotFocused()
@@ -1900,7 +2393,7 @@ class AiScheduleConversationUiTest {
         ScreenshotCapture.save(ScreenshotCapture.take(), File(context.filesDir, "ai-chat-qa/composer-answer.png"))
     }
 
-    private class ChatImagePicker(private val image: Uri) : ActivityResultRegistryOwner {
+    private class ChatImagePicker(private vararg val images: Uri, private val documents: List<Uri> = emptyList()) : ActivityResultRegistryOwner {
         var opened = false
             private set
         override val activityResultRegistry = object : ActivityResultRegistry() {
@@ -1908,7 +2401,12 @@ class AiScheduleConversationUiTest {
                 requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?,
             ) {
                 opened = true
-                dispatchResult(requestCode, image)
+                val result = when (contract) {
+                    is androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia -> images.toList()
+                    is androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments -> documents
+                    else -> error("Expected multiple selection")
+                }
+                dispatchResult(requestCode, result)
             }
         }
     }

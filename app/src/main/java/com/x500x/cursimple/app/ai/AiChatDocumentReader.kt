@@ -19,6 +19,8 @@ import javax.xml.parsers.SAXParserFactory
 
 private const val MAX_AI_DOC_BYTES = 15L * 1024 * 1024
 private const val MAX_AI_DOC_XML_BYTES = 6 * 1024 * 1024
+private const val MAX_OFFICE_EXPANDED_BYTES = 24L * 1024 * 1024
+private const val MAX_OFFICE_PAGES = 512
 private const val MAX_AI_DOC_CHARS = 24_000
 private const val MAX_AI_PDF_PAGES = 3
 private const val MAX_AI_PDF_SIDE = 1600
@@ -35,29 +37,30 @@ internal fun prepareAiDocument(context: Context, uri: Uri): PreparedAiScheduleIm
     val source = context.contentResolver.openInputStream(uri) ?: aiImportError(R.string.ai_error_document_read)
     val extracted = LimitedInput(source, MAX_AI_DOC_BYTES).use { input ->
         when (kind) {
-            AiDocumentKind.Doc -> extractLegacyWordDocText(input)
-            AiDocumentKind.Html -> stripHtmlToText(input.bufferedReader().readText())
-            AiDocumentKind.Text -> input.bufferedReader().readText()
+            AiDocumentKind.Doc -> ExtractedDocumentText(extractLegacyWordDocText(input), truncated = false)
+            AiDocumentKind.Html -> ExtractedDocumentText(stripHtmlToText(input.bufferedReader().readText()), truncated = false)
+            AiDocumentKind.Text -> ExtractedDocumentText(input.bufferedReader().readText(), truncated = false)
             else -> {
                 val file = File.createTempFile("ai-import-", ".tmp", context.cacheDir)
                 try {
                     file.outputStream().use { input.copyTo(it) }
                     if (kind == AiDocumentKind.Pdf) return renderPdfForAi(file, fileName)
-                    ZipFile(file).use { extractOfficeText(it, kind) }
+                    ZipFile(file).use { extractOfficeDocument(it, kind) }
                 } finally {
                     file.delete()
                 }
             }
         }
     }
-    val cleaned = normalizeExtractedDocumentText(extracted)
-    aiImportRequire(cleaned.isNotBlank(), R.string.ai_error_document_empty)
+    val normalized = normalizeExtractedDocument(extracted)
+    aiImportRequire(normalized.text.isNotBlank(), R.string.ai_error_document_empty)
     return PreparedAiScheduleImage(
         dataUrl = "",
         preview = null,
         documentName = fileName,
         documentFormat = kind.badge,
-        documentText = cleaned,
+        documentText = normalized.text,
+        documentTruncated = normalized.truncated,
     )
 }
 
@@ -112,7 +115,6 @@ private fun renderPdfForAi(file: File, fileName: String): PreparedAiScheduleImag
         PdfRenderer(source).use { renderer ->
             aiImportRequire(renderer.pageCount > 0, R.string.ai_error_document_empty)
             val count = minOf(renderer.pageCount, MAX_AI_PDF_PAGES)
-            var preview: Bitmap? = null
             val pages = List(count) { index ->
                 renderer.openPage(index).use { page ->
                     val scale = minOf(MAX_AI_PDF_SIDE.toFloat() / maxOf(page.width, page.height, 1), 2.5f)
@@ -122,21 +124,20 @@ private fun renderPdfForAi(file: File, fileName: String): PreparedAiScheduleImag
                     try {
                         bitmap.eraseColor(Color.WHITE)
                         page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        val image = bitmap.aiJpegUrl(86, R.string.ai_error_document_read)
-                        if (index == 0) preview = bitmap.scaleDown(720)
-                        image
+                        bitmap.aiJpegUrl(86, R.string.ai_error_document_read)
                     } finally {
-                        if (bitmap !== preview) bitmap.recycle()
+                        bitmap.recycle()
                     }
                 }
             }
             PreparedAiScheduleImage(
                 dataUrl = pages.first(),
-                preview = preview,
+                preview = null,
                 documentName = fileName,
                 documentFormat = "PDF",
                 documentText = "PDF document ($fileName): pages 1–$count of ${renderer.pageCount} attached as images.",
                 extraImageUrls = pages.drop(1),
+                documentTruncated = count < renderer.pageCount,
             )
         }
     }
@@ -150,37 +151,62 @@ private fun officeParser() = SAXParserFactory.newInstance().apply {
 }.newSAXParser()
 
 private fun ZipFile.parseXml(entry: ZipEntry, handler: DefaultHandler) {
-    aiImportRequire(entry.size <= MAX_AI_DOC_XML_BYTES, R.string.ai_error_document_too_large)
-    LimitedInput(getInputStream(entry), MAX_AI_DOC_XML_BYTES.toLong()).use { officeParser().parse(it, handler) }
+    aiImportRequire(entry.size in 0..MAX_AI_DOC_XML_BYTES.toLong(), R.string.ai_error_document_complex)
+    LimitedInput(getInputStream(entry), entry.size).use { officeParser().parse(it, handler) }
 }
 
 private val slidePath = Regex("^ppt/slides/slide(\\d+)\\.xml$")
 private val sheetPath = Regex("^xl/worksheets/sheet(\\d+)\\.xml$")
 private val cellWhitespace = Regex("\\s+")
 
-internal fun extractOfficeText(archive: ZipFile, kind: AiDocumentKind): String {
+internal data class ExtractedDocumentText(
+    val text: String,
+    val truncated: Boolean,
+)
+
+internal fun extractOfficeText(archive: ZipFile, kind: AiDocumentKind): String =
+    extractOfficeDocument(archive, kind).text
+
+internal fun extractOfficeDocument(archive: ZipFile, kind: AiDocumentKind): ExtractedDocumentText {
     if (kind == AiDocumentKind.Docx) {
         val document = archive.getEntry("word/document.xml") ?: aiImportError(R.string.ai_error_document_read)
         return archive.readParagraphs(document)
     }
     val slides = kind == AiDocumentKind.Pptx
     val pattern = if (slides) slidePath else sheetPath
-    val pages = archive.entries().asSequence().mapNotNull { entry ->
-        pattern.matchEntire(entry.name)?.groupValues?.get(1)?.toIntOrNull()?.let { it to entry }
-    }.sortedBy { it.first }
-    val shared = if (slides) emptyList() else archive.getEntry("xl/sharedStrings.xml")?.let { archive.readSharedStrings(it) }.orEmpty()
-    return buildString {
+    val strings = if (slides) null else archive.getEntry("xl/sharedStrings.xml")
+    var remaining = MAX_OFFICE_EXPANDED_BYTES - (strings?.size ?: 0L)
+    val pages = mutableListOf<Pair<Int, ZipEntry>>()
+    for (entry in archive.entries()) {
+        val number = pattern.matchEntire(entry.name)?.groupValues?.get(1)?.toIntOrNull() ?: continue
+        aiImportRequire(pages.size < MAX_OFFICE_PAGES && entry.size in 0..remaining,
+            R.string.ai_error_document_complex)
+        remaining -= entry.size
+        pages.add(number to entry)
+    }
+    pages.sortBy { it.first }
+    val shared = strings?.let { archive.readSharedStrings(it) }.orEmpty()
+    var truncated = false
+    val combined = buildString {
         for ((number, entry) in pages) {
-            if (length >= MAX_AI_DOC_CHARS) break
-            val text = if (slides) archive.readParagraphs(entry) else archive.readSheet(entry, shared)
-            if (text.isBlank()) continue
-            append(if (slides) "--- Slide " else "--- Sheet ").append(number).append(" ---\n").append(text).append('\n')
+            val part = if (slides) archive.readParagraphs(entry) else archive.readSheet(entry, shared)
+            if (part.truncated) truncated = true
+            if (part.text.isBlank()) continue
+            if (length >= MAX_AI_DOC_CHARS) {
+                truncated = true
+                break
+            }
+            append(if (slides) "--- Slide " else "--- Sheet ").append(number).append(" ---\n").append(part.text).append('\n')
         }
-    }.take(MAX_AI_DOC_CHARS).ifEmpty { aiImportError(R.string.ai_error_document_empty) }
+    }
+    if (combined.isEmpty()) aiImportError(R.string.ai_error_document_empty)
+    if (combined.length > MAX_AI_DOC_CHARS) truncated = true
+    return ExtractedDocumentText(combined.take(MAX_AI_DOC_CHARS), truncated)
 }
 
-private fun ZipFile.readParagraphs(entry: ZipEntry): String {
+private fun ZipFile.readParagraphs(entry: ZipEntry): ExtractedDocumentText {
     val out = StringBuilder()
+    var truncated = false
     var inTable = false
     var inCell = false
     var inText = false
@@ -202,7 +228,11 @@ private fun ZipFile.readParagraphs(entry: ZipEntry): String {
         }
 
         override fun characters(ch: CharArray, start: Int, length: Int) {
-            if (!inText || out.length >= MAX_AI_DOC_CHARS) return
+            if (out.length >= MAX_AI_DOC_CHARS) {
+                if (!truncated && (start until start + length).any { !ch[it].isWhitespace() }) truncated = true
+                return
+            }
+            if (!inText) return
             if (inCell) cellBuf.append(ch, start, length) else paraBuf.append(ch, start, length)
         }
 
@@ -227,11 +257,13 @@ private fun ZipFile.readParagraphs(entry: ZipEntry): String {
             }
         }
     })
-    return out.toString()
+    if (out.length > MAX_AI_DOC_CHARS) truncated = true
+    return ExtractedDocumentText(out.toString().take(MAX_AI_DOC_CHARS), truncated)
 }
 
-private fun ZipFile.readSheet(entry: ZipEntry, sharedStrings: List<String>): String {
+private fun ZipFile.readSheet(entry: ZipEntry, sharedStrings: List<String>): ExtractedDocumentText {
     val sheet = StringBuilder()
+    var truncated = false
     val row = mutableListOf<String>()
     val cell = StringBuilder()
     var type: String? = null
@@ -259,7 +291,15 @@ private fun ZipFile.readSheet(entry: ZipEntry, sharedStrings: List<String>): Str
         }
 
         override fun characters(ch: CharArray, start: Int, length: Int) {
-            if (reading) cell.append(ch, start, minOf(length, MAX_AI_DOC_CHARS - cell.length))
+            if (sheet.length >= MAX_AI_DOC_CHARS) {
+                if (!truncated && (start until start + length).any { !ch[it].isWhitespace() }) truncated = true
+                return
+            }
+            if (reading) {
+                val allowed = (MAX_AI_DOC_CHARS - cell.length).coerceAtLeast(0)
+                if (length > allowed) truncated = true
+                if (allowed > 0) cell.append(ch, start, minOf(length, allowed))
+            }
         }
 
         override fun endElement(uri: String?, localName: String?, qName: String) {
@@ -270,9 +310,14 @@ private fun ZipFile.readSheet(entry: ZipEntry, sharedStrings: List<String>): Str
                     if (rowLength < MAX_AI_DOC_CHARS) {
                         val raw = cell.toString().trim()
                         val value = if (type == "s") raw.toIntOrNull()?.let(sharedStrings::getOrNull).orEmpty() else raw
-                        val text = value.take(MAX_AI_DOC_CHARS - rowLength).replace(cellWhitespace, " ").trim()
+                        val normalizedCell = value.replace(cellWhitespace, " ").trim()
+                        val remaining = (MAX_AI_DOC_CHARS - rowLength).coerceAtLeast(0)
+                        if (normalizedCell.length > remaining) truncated = true
+                        val text = normalizedCell.take(remaining)
                         row.add(text)
                         rowLength += text.length + 3
+                    } else if (cell.isNotBlank()) {
+                        truncated = true
                     }
                     type = null
                 }
@@ -282,7 +327,8 @@ private fun ZipFile.readSheet(entry: ZipEntry, sharedStrings: List<String>): Str
             }
         }
     })
-    return sheet.toString()
+    if (sheet.length > MAX_AI_DOC_CHARS) truncated = true
+    return ExtractedDocumentText(sheet.toString().take(MAX_AI_DOC_CHARS), truncated)
 }
 
 private fun ZipFile.readSharedStrings(entry: ZipEntry): List<String> {
@@ -327,9 +373,18 @@ private fun stripHtmlToText(html: String): String = html
     .replace("&lt;", "<")
     .replace("&gt;", ">")
 
-internal fun normalizeExtractedDocumentText(raw: String): String = raw
-    .replace("\r\n", "\n")
-    .replace('\r', '\n')
-    .replace(Regex("\n{3,}"), "\n\n")
-    .trim()
-    .take(MAX_AI_DOC_CHARS)
+internal fun normalizeExtractedDocument(extracted: ExtractedDocumentText): ExtractedDocumentText {
+    val normalized = extracted.text
+        .replace("\r\n", "\n")
+        .replace('\r', '\n')
+        .replace(Regex("\n{3,}"), "\n\n")
+        .trim()
+    val overLimit = normalized.length > MAX_AI_DOC_CHARS
+    return ExtractedDocumentText(
+        text = normalized.take(MAX_AI_DOC_CHARS),
+        truncated = extracted.truncated || overLimit,
+    )
+}
+
+internal fun normalizeExtractedDocumentText(raw: String): String =
+    normalizeExtractedDocument(ExtractedDocumentText(raw, truncated = false)).text

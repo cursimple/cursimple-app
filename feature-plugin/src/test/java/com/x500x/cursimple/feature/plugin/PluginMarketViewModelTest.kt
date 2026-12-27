@@ -3,6 +3,7 @@ package com.x500x.cursimple.feature.plugin
 import com.x500x.cursimple.core.data.UserPreferences
 import com.x500x.cursimple.core.data.UserPreferencesRepository
 import com.x500x.cursimple.core.data.navigation.AppLayoutSelection
+import com.x500x.cursimple.core.data.navigation.BUILT_IN_BOTTOM_BAR
 import com.x500x.cursimple.core.data.navigation.NavDestination
 import com.x500x.cursimple.core.data.navigation.SHELL_BOTTOM_BAR
 import com.x500x.cursimple.core.plugin.install.InstalledPluginRecord
@@ -754,6 +755,16 @@ class PluginMarketViewModelTest {
         }
     }
 
+    @Test fun `removing a plugin leaves the built-in bottom bar selected`() {
+        Harness(initialPrefs = prefs(listOf("one/registry"), emptyList()).copy(appLayout = BUILT_IN_BOTTOM_BAR)).use { h ->
+            val plugin = record()
+            h.ops.installedPluginsFlow.value = listOf(plugin)
+            h.ops.remove = { h.ops.installedPluginsFlow.value = emptyList() }
+            h.vm.removePlugin(plugin.installKey)
+            assertEquals(BUILT_IN_BOTTOM_BAR, h.prefs.value.appLayout)
+        }
+    }
+
     @Test fun `removing the layout owner returns the app to the drawer`() {
         val layout = AppLayoutSelection("one", SHELL_BOTTOM_BAR, listOf(NavDestination.Schedule, NavDestination.Memos))
         Harness(initialPrefs = prefs(listOf("one/registry"), emptyList()).copy(appLayout = layout)).use { h ->
@@ -838,6 +849,107 @@ class PluginMarketViewModelTest {
                 assertEquals(setOf(installed.installKey), restored.state.availableUpdateKeys())
                 restored.vm.refreshInstalledPluginVersions(automatic = true)
                 assertTrue(restored.ops.releaseCalls.isEmpty())
+            }
+        }
+    }
+
+    @Test fun `foreground open checks installed plugins and components immediately with anti-bounce and fixed long heartbeat`() {
+        Harness().use { h ->
+            val plugin = record().copy(pluginId = "school-p", sourceRepo = "school/plugin")
+            val component = record().copy(pluginId = "ext-c", sourceRepo = "school/component", kind = PluginManifest.KIND_EXTENSION)
+            h.ops.installedPluginsFlow.value = listOf(plugin, component)
+            h.ops.release = { slug, _, _ -> if (slug.endsWith("plugin")) asset("2.0.0") else asset("1.0.0") }
+
+            // 1. Cold foreground open checks immediately.
+            h.vm.refreshInstalledPluginVersions(automatic = true, foregroundOpen = true)
+            assertEquals(2, h.ops.releaseCalls.size)
+            assertEquals(setOf(plugin.installKey), h.state.availableUpdateKeys())
+            assertEquals(6 * 3_600_000L, h.vm.nextInstalledUpdateDelayMillis())
+
+            // 2. Rapid foreground bounce (< 20s) is debounced.
+            h.now += 5_000L
+            h.vm.refreshInstalledPluginVersions(automatic = true, foregroundOpen = true)
+            assertEquals(2, h.ops.releaseCalls.size)
+
+            // 3. Genuine foreground re-open (> 20s) checks immediately and picks up newly pushed component update.
+            h.now += 25_000L
+            h.ops.release = { _, _, _ -> asset("2.0.0") }
+            h.vm.refreshInstalledPluginVersions(automatic = true, foregroundOpen = true)
+            assertEquals(4, h.ops.releaseCalls.size)
+            assertEquals(setOf(plugin.installKey, component.installKey), h.state.availableUpdateKeys())
+
+            // 4. Staying in foreground obeys the 6-hour fixed heartbeat.
+            h.now += 2 * 3_600_000L
+            h.vm.refreshInstalledPluginVersions(automatic = true)
+            assertEquals(4, h.ops.releaseCalls.size)
+            assertEquals(4 * 3_600_000L, h.vm.nextInstalledUpdateDelayMillis())
+
+            h.now += 4 * 3_600_000L
+            h.vm.refreshInstalledPluginVersions(automatic = true)
+            assertEquals(6, h.ops.releaseCalls.size)
+        }
+    }
+
+    @Test fun `background heartbeat helper checks due installed items and preserves cached market sources`() = kotlinx.coroutines.runBlocking {
+        Harness().use { h ->
+            val plugin = record().copy(pluginId = "school-p", sourceRepo = "school/plugin")
+            val component = record().copy(pluginId = "ext-c", sourceRepo = "school/component", kind = PluginManifest.KIND_EXTENSION)
+            h.ops.installedPluginsFlow.value = listOf(plugin, component)
+            h.ops.source = { _, _ -> listOf(repo("school/plugin")) }
+            h.ops.release = { _, _, _ -> asset("1.0.0") }
+            h.vm.loadRegistry()
+            h.vm.refreshInstalledPluginVersions(force = true)
+
+            // Within the 6-hour heartbeat: background worker does no network work.
+            h.ops.releaseCalls.clear()
+            h.now += 2 * 3_600_000L
+            assertFalse(checkInstalledPluginUpdatesInBackground(h.ops, h.preferences, nowMillis = { h.now }))
+            assertTrue(h.ops.releaseCalls.isEmpty())
+
+            // Once 6 hours elapse: background worker checks and persists the newer releases into the shared cache.
+            h.now += 4 * 3_600_000L
+            h.ops.release = { _, _, _ -> asset("3.0.0") }
+            assertTrue(checkInstalledPluginUpdatesInBackground(h.ops, h.preferences, nowMillis = { h.now }))
+            assertEquals(2, h.ops.releaseCalls.size)
+
+            Harness(initialPrefs = h.prefs.value, accounts = MutableStateFlow(null)).use { restored ->
+                restored.ops.installedPluginsFlow.value = listOf(plugin, component)
+                assertEquals(setOf(plugin.installKey, component.installKey), restored.state.availableUpdateKeys())
+                assertEquals(1, restored.state.marketRepos.size)
+            }
+        }
+    }
+
+    @Test fun `empty eligible plugins avoid 1-second busy loop and background merge preserves concurrent foreground catalog`() = kotlinx.coroutines.runBlocking {
+        Harness().use { h ->
+            val plugin = record().copy(pluginId = "school-p", sourceRepo = "school/plugin")
+            h.ops.installedPluginsFlow.value = listOf(plugin)
+            h.ops.release = { _, _, _ -> asset("1.0.0") }
+            h.vm.refreshInstalledPluginVersions(force = true)
+
+            // Removing the last eligible plugin with an overdue timestamp must not clamp delay to 1s.
+            h.ops.installedPluginsFlow.value = emptyList()
+            h.now += 10 * 3_600_000L
+            assertEquals(6 * 3_600_000L, h.vm.nextInstalledUpdateDelayMillis())
+
+            // Re-install plugin; while background release check is in flight, foreground loads a newer catalog.
+            h.ops.installedPluginsFlow.value = listOf(plugin)
+            h.ops.source = { _, _ -> listOf(repo("school/plugin"), repo("school/fresh-catalog")) }
+            var triggeredForeground = false
+            h.ops.release = { _, _, _ ->
+                // Simulate concurrent foreground catalog persistence before background check finishes.
+                if (!triggeredForeground) {
+                    triggeredForeground = true
+                    h.vm.loadRegistry()
+                }
+                asset("2.5.0")
+            }
+            assertTrue(checkInstalledPluginUpdatesInBackground(h.ops, h.preferences, nowMillis = { h.now }))
+
+            Harness(initialPrefs = h.prefs.value, accounts = MutableStateFlow(null)).use { restored ->
+                restored.ops.installedPluginsFlow.value = listOf(plugin)
+                assertEquals(2, restored.state.marketRepos.size)
+                assertEquals(setOf(plugin.installKey), restored.state.availableUpdateKeys())
             }
         }
     }
@@ -1020,7 +1132,7 @@ class PluginMarketViewModelTest {
         var now = 5_000_000L
         private val uncaught = mutableListOf<Throwable>()
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined + CoroutineExceptionHandler { _, error -> uncaught += error })
-        private val preferences = Proxy.newProxyInstance(UserPreferencesRepository::class.java.classLoader, arrayOf(UserPreferencesRepository::class.java)) { _, method, args ->
+        val preferences = Proxy.newProxyInstance(UserPreferencesRepository::class.java.classLoader, arrayOf(UserPreferencesRepository::class.java)) { _, method, args ->
             when (method.name) {
                 "getPreferencesFlow" -> prefs
                 "setPluginUpdateOptions" -> {
@@ -1032,9 +1144,22 @@ class PluginMarketViewModelTest {
                     prefs.value = prefs.value.copy(pluginMarketCacheJson = args[0] as String, pluginMarketCachedAtMillis = args[1] as Long, pluginMarketCachedRegistry = args[2] as String)
                     Unit
                 }
+                "updatePluginMarketCache" -> {
+                    val at = args!![0] as Long?
+                    val reg = args[1] as String?
+                    @Suppress("UNCHECKED_CAST")
+                    val transform = args[2] as (String) -> String
+                    val current = prefs.value
+                    prefs.value = current.copy(
+                        pluginMarketCacheJson = transform(current.pluginMarketCacheJson),
+                        pluginMarketCachedAtMillis = at ?: current.pluginMarketCachedAtMillis,
+                        pluginMarketCachedRegistry = reg ?: current.pluginMarketCachedRegistry,
+                    )
+                    Unit
+                }
                 "setPluginEnabled" -> Unit
-                "setAppLayout" -> {
-                    prefs.value = prefs.value.copy(appLayout = args!![0] as AppLayoutSelection?)
+                "clearComponentLayout" -> {
+                    if (prefs.value.appLayout?.componentOwnerId == args!![0]) prefs.value = prefs.value.copy(appLayout = null)
                     Unit
                 }
                 else -> error("Unexpected preference operation: ${method.name}")

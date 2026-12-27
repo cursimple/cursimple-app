@@ -4,18 +4,12 @@ import com.x500x.cursimple.core.kernel.mood.dayMoodLine
 import com.x500x.cursimple.core.kernel.mood.DayMood
 import com.x500x.cursimple.core.kernel.model.resolveScheduleDay
 import android.content.Context
-import com.x500x.cursimple.core.data.DataStoreManualCourseRepository
-import com.x500x.cursimple.core.data.DataStoreScheduleRepository
 import com.x500x.cursimple.core.data.DataStoreUserPreferencesRepository
 import com.x500x.cursimple.core.data.ThemeAccent
-import com.x500x.cursimple.core.data.event.DataStoreScheduleEventRepository
 import com.x500x.cursimple.core.data.reminder.DataStoreReminderRepository
 import com.x500x.cursimple.core.data.term.DataStoreTermProfileRepository
-import com.x500x.cursimple.core.data.widget.DataStoreWidgetPreferencesRepository
 import com.x500x.cursimple.core.data.widget.WidgetThemePreferences
 import com.x500x.cursimple.core.data.widget.courseSlotLabelText
-import com.x500x.cursimple.core.data.widget.resolveAccent
-import com.x500x.cursimple.core.data.widget.resolveThemeMode
 import com.x500x.cursimple.core.kernel.model.CourseCategory
 import com.x500x.cursimple.core.kernel.model.CourseItem
 import com.x500x.cursimple.core.kernel.model.CourseEndWarning
@@ -24,7 +18,6 @@ import com.x500x.cursimple.core.kernel.model.HolidayCalendarSettings
 import com.x500x.cursimple.core.kernel.model.ScheduleEvent
 import com.x500x.cursimple.core.kernel.model.TemporaryScheduleOverride
 import com.x500x.cursimple.core.kernel.model.TermTimingProfile
-import com.x500x.cursimple.core.kernel.model.allCoursesWith
 import com.x500x.cursimple.core.kernel.model.occurrencesOn
 import com.x500x.cursimple.core.reminder.model.ReminderRule
 import kotlinx.coroutines.flow.first
@@ -70,100 +63,65 @@ internal data class ScheduleWidgetDayData(
 }
 
 internal object ScheduleWidgetDataSource {
-    private val dayCache = WidgetDataCache<ScheduleWidgetDayData>()
+    private val dayCache = WidgetDataCache<ScheduleWidgetDayData>(capacity = 8)
 
-    /** [reuseRecent] shares one read between header and list. */
-    suspend fun loadDay(
-        context: Context,
-        appWidgetId: Int,
-        reuseRecent: Boolean = false,
-    ): ScheduleWidgetDayData {
-        if (reuseRecent) {
-            dayCache.get(appWidgetId, System.nanoTime())?.let { return it }
-        }
-        return loadFreshDay(context, appWidgetId)
-            .also { dayCache.put(appWidgetId, System.nanoTime(), it) }
+    suspend fun loadDay(context: Context, appWidgetId: Int): ScheduleWidgetDayData {
+        dayCache.get(appWidgetId, System.nanoTime())?.let { return it }
+        return dayLoader(context.widgetLocaleContext(), WidgetScheduleBatch())(appWidgetId)
     }
 
-    /** Invalidate short-lived reads after preference or schedule changes. */
-    fun invalidate() {
-        dayCache.clear()
-    }
+    fun invalidate() = dayCache.clear()
 
-    private suspend fun loadFreshDay(context: Context, appWidgetId: Int): ScheduleWidgetDayData {
-        val appContext = context.widgetLocaleContext()
-        val termProfileRepository = DataStoreTermProfileRepository(appContext)
-        val scheduleRepository = DataStoreScheduleRepository(appContext, termProfileRepository)
-        val manualCourseRepository = DataStoreManualCourseRepository(appContext, termProfileRepository)
-        val reminderRepository = DataStoreReminderRepository(appContext)
-        val userPreferencesRepository = DataStoreUserPreferencesRepository(appContext)
-        val widgetPreferencesRepository = DataStoreWidgetPreferencesRepository(appContext)
-
-        val userPrefs = userPreferencesRepository.preferencesFlow.first()
-        val timingProfile = widgetPreferencesRepository.timingProfileFlow.first()
-        val widgetTheme = widgetPreferencesRepository.themePreferencesFlow.first()
-            .resolveAccent(userPrefs.themeAccent, userPrefs.themeCustomColorArgb)
-            .resolveThemeMode(userPrefs.themeMode)
-        val clock = userPrefs.widgetClock()
-        val today = clock.today
-        val now = clock.now.toLocalTime()
-        // Day-anchored offsets expire at midnight; zero identifies shared instance state.
-        val manualOffset = widgetPreferencesRepository.effectiveWidgetDayOffset(
-            appWidgetId = appWidgetId,
-            todayIso = today.toString(),
-        )
-        val termStart = resolveWidgetTermStartDate(
-            termProfileRepository = termProfileRepository,
-            timingProfile = timingProfile,
-            preferenceTermStartDate = userPrefs.termStartDate,
-        )
+    suspend fun dayLoader(context: Context, batch: WidgetScheduleBatch): suspend (Int) -> ScheduleWidgetDayData {
+        val snapshot = batch.read(context)
         val sources = DaySources(
-            schedule = scheduleRepository.scheduleFlow.first(),
-            manualCourses = manualCourseRepository.manualCoursesFlow.first(),
-            reminderRules = reminderRepository.reminderRulesFlow.first(),
-            temporaryScheduleOverrides = userPrefs.temporaryScheduleOverrides,
-            holidayCalendar = userPrefs.holidayCalendar,
-            events = if (widgetTheme.showEvents) {
-                DataStoreScheduleEventRepository(appContext, termProfileRepository).eventsFlow.first()
-            } else {
-                emptyList()
-            },
+            courseIndex = snapshot.courseIndex,
+            reminderRules = DataStoreReminderRepository(context).reminderRulesFlow.first(),
+            temporaryScheduleOverrides = snapshot.prefs.temporaryScheduleOverrides,
+            holidayCalendar = snapshot.prefs.holidayCalendar,
+            events = batch.events(context),
         )
-
-        fun dayAt(offset: Int) = loadDate(
-            context = appContext,
+        val today = snapshot.clock.today
+        val todayIso = today.toString()
+        val days = mutableMapOf<Int, ScheduleWidgetDayData>()
+        fun dayAt(offset: Int, manualOffset: Int) = loadDate(
+            context = context,
             targetDate = today.plusDays(offset.toLong()),
-            clock = clock,
+            clock = snapshot.clock,
             offset = offset,
             manualOffset = manualOffset,
-            termStart = termStart,
-            timingProfile = timingProfile,
+            termStart = snapshot.termStart,
+            timingProfile = snapshot.timing,
             sources = sources,
-            widgetTheme = widgetTheme,
-            courseEndWarningMode = userPrefs.scheduleDisplay.courseEndWarningMode,
+            widgetTheme = snapshot.theme,
+            courseEndWarningMode = snapshot.prefs.scheduleDisplay.courseEndWarningMode,
         )
-
-        if (manualOffset != 0) return dayAt(manualOffset).data
-
-        val currentDay = dayAt(0)
-        if (!shouldShowNextDayAtNight(now, currentDay.courses, timingProfile)) return currentDay.data
-        val nextDay = (1..AUTO_ADVANCE_MAX_DAYS)
-            .firstNotNullOfOrNull { offset ->
-                dayAt(offset).takeIf { it.rows.isNotEmpty() && !it.onHoliday }
+        return { id ->
+            val offset = snapshot.widgets.effectiveWidgetDayOffset(id, todayIso)
+            val data = days.getOrPut(offset) {
+                val day = dayAt(offset, offset)
+                if (offset != 0 || !shouldShowNextDayAtNight(snapshot.clock.now.toLocalTime(), day.courses, snapshot.timing)) {
+                    day.data
+                } else {
+                    val tomorrow = dayAt(1, 0)
+                    (tomorrow.takeIf { it.rows.isNotEmpty() && !it.onHoliday }
+                        ?: (2..AUTO_ADVANCE_MAX_DAYS).firstNotNullOfOrNull { next ->
+                            dayAt(next, 0).takeIf { it.rows.isNotEmpty() && !it.onHoliday }
+                        } ?: tomorrow).data
+                }
             }
-        return (nextDay ?: dayAt(1)).data
+            dayCache.put(id, System.nanoTime(), data)
+            data
+        }
     }
 
-    private data class DaySources(
-        val schedule: com.x500x.cursimple.core.kernel.model.TermSchedule?,
-        val manualCourses: List<CourseItem>,
+    private class DaySources(
+        val courseIndex: WidgetCourseIndex,
         val reminderRules: List<ReminderRule>,
         val temporaryScheduleOverrides: List<TemporaryScheduleOverride>,
         val holidayCalendar: HolidayCalendarSettings,
         val events: List<ScheduleEvent>,
-    ) {
-        val courseIndex = WidgetCourseIndex(schedule.allCoursesWith(manualCourses))
-    }
+    )
 
     private const val AUTO_ADVANCE_MAX_DAYS = 7
 
@@ -381,8 +339,9 @@ internal suspend fun resolveWidgetTermStartDate(
     termProfileRepository: DataStoreTermProfileRepository,
     timingProfile: TermTimingProfile?,
     preferenceTermStartDate: LocalDate?,
+    termId: String? = null,
 ): LocalDate? {
-    val activeTermId = termProfileRepository.activeTermId()
+    val activeTermId = termId ?: termProfileRepository.activeTermId()
     val activeTermStartIso = termProfileRepository.termsFlow.first()
         .firstOrNull { it.id == activeTermId }
         ?.termStartDate

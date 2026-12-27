@@ -379,28 +379,26 @@ internal fun <K> assignLanesCollapsing(
     return CollapsedLanes(positions, overflows, trimmed, hasTwoLaneCluster)
 }
 
-/**
- * Pick how many lanes each day may use. Every day starts with [maxLanes]; while the weights need more than
- * [budgetUnits] columns, the day with the fewest items that still uses more than one lane loses one lane
- * (its overlaps fold into the chip), later days first on ties. Only [foldable] days may lose a lane: a day
- * whose overlaps are all crowds of three or more, since a pair of courses must never fold into a chip.
- */
+/** Spend spare lanes on pairs first, then crowded days. Fold the least busy day first within a tie. */
 internal fun chooseLaneLimits(
     weights: List<Float>,
     itemCounts: List<Int>,
     budgetUnits: Float,
     maxLanes: Int = MAX_DAY_LANES,
-    foldable: List<Boolean> = List(weights.size) { true },
+    pairs: List<Boolean> = List(weights.size) { false },
 ): List<Int> {
     val limits = MutableList(weights.size) { maxLanes }
     val current = weights.toMutableList()
+    val priority = compareBy<Int>({ pairs[it] && current[it] <= 2f }, { itemCounts[it] }, { -it })
     while (current.sum() > budgetUnits) {
-        val day = current.indices
-            .filter { current[it] > 1f && foldable[it] }
-            .minWithOrNull(compareBy({ itemCounts[it] }, { -it }))
-            ?: break
-        limits[day] = (limits[day] - 1).coerceAtLeast(1)
-        current[day] = minOf(current[day], limits[day].toFloat())
+        var day = -1
+        for (index in current.indices) {
+            if (current[index] <= 1f) continue
+            if (day < 0 || priority.compare(index, day) < 0) day = index
+        }
+        if (day < 0) break
+        limits[day] = (current[day].toInt() - 1).coerceAtLeast(1)
+        current[day] = limits[day].toFloat()
     }
     return limits
 }

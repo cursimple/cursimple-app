@@ -313,7 +313,25 @@ class UserPreferencesTest {
 
         assertEquals("this-device-password", restored.first { it.name == "webdav_password" }.stringValue)
         assertEquals("sk-this-device", restored.first { it.name == "ai_import_api_key" }.stringValue)
-        assertEquals(DEFAULT_WEBDAV_URL, restored.first { it.name == "webdav_url" }.stringValue)
+        assertTrue(restored.none { it.name == "webdav_url" })
+    }
+
+    @Test
+    fun `restored hosts cannot receive encrypted device credentials`() {
+        val saved = listOf(
+            stringEntry("ai_import_api_url", "https://ai.local.example"),
+            stringEntry("ai_import_api_key_encrypted_v1", "local-ai"),
+            stringEntry("webdav_url", "https://files.local.example"),
+            stringEntry("webdav_username", "local-user"),
+            stringEntry("webdav_password_encrypted_v1", "local-dav"),
+        )
+        val other = saved.map { it.copy(stringValue = "remote") } + stringEntry("theme_mode", "Dark")
+        val exported = excludeBackupEntries(saved, USER_PREFERENCES_CREDENTIAL_KEYS)
+        assertEquals(setOf("ai_import_api_url", "webdav_url", "webdav_username"), exported.map { it.name }.toSet())
+        val restored = mergeRestoredBackupEntries(other, saved, USER_PREFERENCES_CREDENTIAL_KEYS)
+        assertEquals(saved.toSet() + stringEntry("theme_mode", "Dark"), restored.toSet())
+        val fresh = mergeRestoredBackupEntries(saved, emptyList(), USER_PREFERENCES_CREDENTIAL_KEYS)
+        assertEquals(exported, fresh)
     }
 
     @Test

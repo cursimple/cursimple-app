@@ -41,5 +41,5 @@ fun applyLayoutRequest(ownerId: String, declared: Set<String>, payload: JsonObje
 fun currentLayoutJson(effective: AppLayoutSelection?, callerId: String): JsonElement = buildJsonObject {
     put("shell", effective?.shell ?: SHELL_DRAWER)
     putJsonArray("items") { effective?.items?.forEach { add(JsonPrimitive(it.id)) } }
-    put("ownedByCaller", effective?.ownerId == callerId)
+    put("ownedByCaller", effective?.componentOwnerId == callerId)
 }

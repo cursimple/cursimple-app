@@ -156,7 +156,7 @@ class WebDavClient(private val httpClient: OkHttpClient? = null) {
 
     private companion object {
         val sharedClient by lazy {
-            OkHttpClient.Builder().callTimeout(Duration.ofSeconds(25)).followSslRedirects(false).build()
+            OkHttpClient.Builder().callTimeout(Duration.ofSeconds(25)).followRedirects(false).build()
         }
         val propertyRequest by lazy {
             """<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getlastmodified/></d:prop></d:propfind>"""
@@ -204,7 +204,9 @@ private fun webDavPort(uri: URI?): Int {
 private const val DEFAULT_HTTPS_PORT = 443
 
 internal fun requireHttpsWebDavUrl(url: String): String {
-    val scheme = runCatching { URI(url).scheme?.lowercase() }.getOrNull()
-    webDavRequire(scheme == "https", R.string.webdav_https_required)
+    val uri = runCatching { URI(url) }.getOrNull()
+    webDavRequire(uri?.scheme.equals("https", ignoreCase = true), R.string.webdav_https_required)
+    webDavRequire(uri?.host != null && uri.rawUserInfo == null && uri.rawFragment == null &&
+        (uri.port == -1 || uri.port in 1..65535), R.string.webdav_backup_url_unparseable)
     return url
 }

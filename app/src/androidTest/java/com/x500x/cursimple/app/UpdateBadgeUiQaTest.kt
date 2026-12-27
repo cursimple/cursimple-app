@@ -3,7 +3,12 @@ package com.x500x.cursimple.app
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isOff
+import androidx.compose.ui.test.isOn
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -53,6 +58,7 @@ class UpdateBadgeUiQaTest {
                 originalPreferences = repository.preferencesFlow.first()
                 val dark = InstrumentationRegistry.getArguments().getString("updateQaDark") == "true"
                 repository.apply {
+                    setAppLayout(null)
                     setThemeMode(if (dark) ThemeMode.Dark else ThemeMode.Light)
                     setThemeAccent(if (dark) ThemeAccent.Blue else ThemeAccent.Green)
                     setDisclaimerAccepted(true)
@@ -61,7 +67,7 @@ class UpdateBadgeUiQaTest {
                     markIslandStartupPromptShown()
                     markNotificationPermissionStartupAsked()
                     setTermStartDate(originalPreferences?.termStartDate ?: LocalDate.now().minusWeeks(1))
-                    // Disable live checks so they cannot overwrite the injected update state.
+                    // Preserve the injected badge until the user opens the manual update check.
                     setAutoUpdateEnabled(false)
                     setUpdatePopupEnabled(false)
                     setBetaUpdatesEnabled(false)
@@ -78,6 +84,7 @@ class UpdateBadgeUiQaTest {
     @After fun restore() {
         val original = originalPreferences ?: return
         runBlocking {
+            repository.setAppLayout(original.appLayout)
             repository.setThemeMode(original.themeMode)
             repository.setThemeAccent(original.themeAccent)
             repository.setTermStartDate(original.termStartDate)
@@ -109,19 +116,28 @@ class UpdateBadgeUiQaTest {
         compose.onNodeWithTag("menu-update-dot", useUnmergedTree = true).assertIsDisplayed()
 
         compose.onNodeWithContentDescription(activity.getString(R.string.main_open_drawer)).performClick()
-        compose.onNodeWithText(activity.getString(R.string.main_drawer_update_shortcut)).performClick()
-        val betaTitle = activity.getString(R.string.settings_beta_updates_title)
-        compose.onNodeWithText(betaTitle).assertIsDisplayed()
-        compose.waitForIdle()
+        compose.onNodeWithText(activity.getString(R.string.main_drawer_update_shortcut))
+            .performScrollTo().assertIsDisplayed().performClick()
+        // The dialog opens after the drawer finishes closing. Its switch rows scroll independently.
+        val beta = hasAnyAncestor(isDialog()) and isToggleable() and hasText(activity.getString(R.string.settings_beta_updates_title))
+        val switch = compose.onNode(beta)
+        compose.waitUntil(10_000) { compose.onAllNodes(beta).fetchSemanticsNodes().isNotEmpty() }
+        switch.performScrollTo().assertIsDisplayed().assertIsOff()
         capture("update-dialog-beta.png")
 
-        compose.onNodeWithText(betaTitle).performClick()
-        compose.onNodeWithText(activity.getString(R.string.settings_beta_updates_confirm_ok)).assertIsDisplayed().performClick()
-        compose.waitUntil(5_000) { runBlocking { repository.preferencesFlow.first().betaUpdatesEnabled } }
+        switch.performClick()
+        val confirm = compose.onNodeWithText(activity.getString(R.string.settings_beta_updates_confirm_ok))
+        confirm.assertIsDisplayed()
+        assertFalse(runBlocking { repository.preferencesFlow.first().betaUpdatesEnabled })
+        confirm.performClick()
+        compose.waitUntil(5_000) { compose.onAllNodes(beta and isOn()).fetchSemanticsNodes().isNotEmpty() }
+        switch.assertIsDisplayed().assertIsOn()
         assertTrue(runBlocking { repository.preferencesFlow.first().betaUpdatesEnabled })
 
-        compose.onNodeWithText(betaTitle).performClick()
-        compose.waitUntil(5_000) { !runBlocking { repository.preferencesFlow.first().betaUpdatesEnabled } }
+        switch.performClick()
+        compose.waitUntil(5_000) { compose.onAllNodes(beta and isOff()).fetchSemanticsNodes().isNotEmpty() }
+        switch.assertIsDisplayed().assertIsOff()
+        confirm.assertDoesNotExist()
         assertFalse(runBlocking { repository.preferencesFlow.first().betaUpdatesEnabled })
     }
 
@@ -155,7 +171,8 @@ class UpdateBadgeUiQaTest {
 
         compose.onNodeWithContentDescription(text(R.string.main_open_drawer)).performClick()
         compose.onNodeWithText(text(R.string.screen_about)).performClick()
-        val popupSwitch = compose.onNodeWithText(text(R.string.update_popup_title))
+        val popup = isToggleable() and hasText(text(R.string.update_popup_title))
+        val popupSwitch = compose.onNode(popup)
         val updateSettings = compose.onNodeWithText(text(R.string.about_update_preferences_title))
         updateSettings.performScrollTo().performClick()
         popupSwitch.performScrollTo().assertIsOff()
@@ -174,8 +191,10 @@ class UpdateBadgeUiQaTest {
         compose.onNodeWithText(text(R.string.update_dialog_later)).performClick()
 
         updateSettings.performScrollTo().performClick()
-        popupSwitch.performScrollTo().performClick()
+        popupSwitch.performScrollTo().assertIsDisplayed().assertIsOff().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodes(popup and isOn()).fetchSemanticsNodes().isNotEmpty() }
         popupSwitch.assertIsOn()
+        assertTrue(runBlocking { repository.preferencesFlow.first().updatePopupEnabled })
         androidx.test.espresso.Espresso.pressBack()
         updateSettings.assertIsDisplayed()
         androidx.test.espresso.Espresso.pressBack()
@@ -183,6 +202,9 @@ class UpdateBadgeUiQaTest {
         compose.onNodeWithText(text(R.string.update_dialog_later)).performClick()
         title.assertDoesNotExist()
         compose.onNodeWithTag("menu-update-dot", useUnmergedTree = true).assertIsDisplayed()
+        compose.waitUntil(5_000) {
+            runBlocking { repository.preferencesFlow.first().mutedUpdateVersionCode == offer.versionCode }
+        }
     }
 
     private fun androidx.compose.ui.test.junit4.ComposeTestRule.onAllNodesWithTagCount(tag: String): Int =

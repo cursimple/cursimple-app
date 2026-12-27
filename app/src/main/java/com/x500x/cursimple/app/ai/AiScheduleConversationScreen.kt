@@ -43,21 +43,24 @@ import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Share
@@ -99,10 +102,14 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import com.x500x.cursimple.R
+import com.x500x.cursimple.app.AppDrawerMenuButton
+import com.x500x.cursimple.app.derivedWeekCount
 import com.x500x.cursimple.app.util.AppDiagnosticsLogger
 import com.x500x.cursimple.app.util.launchScheduleShare
-import com.x500x.cursimple.core.kernel.model.courseConflictOrNull
 import com.x500x.cursimple.core.kernel.model.CourseItem
+import com.x500x.cursimple.core.kernel.model.courseConflictOrNull
+import com.x500x.cursimple.core.kernel.model.locationForWeek
+import com.x500x.cursimple.core.kernel.model.teacherForWeek
 import com.x500x.cursimple.core.kernel.model.typedClock
 import com.x500x.cursimple.core.kernel.model.weekdayNameRes
 import com.x500x.cursimple.feature.schedule.schedulePeriodText
@@ -125,6 +132,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.LocalDate
+import java.util.UUID
 
 @Composable
 internal fun AiScheduleConversationScreen(
@@ -136,6 +144,11 @@ internal fun AiScheduleConversationScreen(
     onDismiss: () -> Unit,
     settings: AiSettings? = null,
     visible: Boolean = true,
+    standalone: Boolean = false,
+    onOpenDrawer: (() -> Unit)? = null,
+    drawerBadge: Boolean = false,
+    isBarTab: Boolean = false,
+    connectionSettings: (@Composable (AiImportConfig, () -> Unit) -> Unit)? = null,
     previewContext: AiSchedulePreviewContext = AiSchedulePreviewContext(),
     mcpToolExecutor: AiMcpToolExecutor? = null,
     today: LocalDate = LocalDate.now(),
@@ -143,15 +156,41 @@ internal fun AiScheduleConversationScreen(
     recognize: (suspend (PreparedAiScheduleImage?, AiImportConfig, List<AiScheduleTurn>, String, String, Boolean) -> AiScheduleTurn)? = null,
 ) {
     val scope = rememberCoroutineScope()
+    val navigationButton: @Composable (Boolean, () -> Unit) -> Unit = { enabled, dismiss ->
+        val haptics = rememberAppHaptics()
+        val focus = LocalFocusManager.current
+        if (onOpenDrawer != null) {
+            AppDrawerMenuButton(badge = drawerBadge, enabled = enabled) {
+                haptics.click()
+                focus.clearFocus()
+                onOpenDrawer()
+            }
+        } else if (!isBarTab) {
+            AppCircleIconButton(
+                onClick = { haptics.click(); dismiss() },
+                enabled = enabled,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                borderColor = Color.Transparent,
+                modifier = if (standalone) Modifier.testTag("bar-back") else Modifier,
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.settings_back))
+            }
+        }
+    }
     if (chats.loading) {
-        if (visible) AiChatHistoryLoading(chats, onDismiss)
+        if (visible) AiChatHistoryLoading(chats, onDismiss, standalone) { navigationButton(true, onDismiss) }
         return
     }
+    // Channel selection belongs to the assistant. Switching conversations must not reload it.
+    val app = LocalContext.current.applicationContext
+    val channels = remember(app) { AiChatChannels(AiChatChannelStore(app)) }
+    LaunchedEffect(channels) { channels.load() }
     val session = chats.active
     val tools = rememberAiChatTools(mcpToolExecutor, previewContext, timetables, session, visible && !chats.showingHistory)
     key(session.id) {
-        session.Conversation(chats, scope, config, client, termContext, timetables, onOpenSettings, onDismiss,
-            settings, visible, previewContext, tools, today, recognize)
+        session.Conversation(chats, channels, scope, config, client, termContext, timetables, onOpenSettings, onDismiss,
+            settings, visible, standalone, navigationButton, connectionSettings, previewContext, tools, today, recognize)
     }
     if (visible && chats.showingHistory) AiChatHistory(chats)
 }
@@ -160,6 +199,7 @@ internal fun AiScheduleConversationScreen(
 @Composable
 private fun AiChatSession.Conversation(
     chats: AiChatSessions,
+    channels: AiChatChannels,
     scope: CoroutineScope,
     config: AiImportConfig,
     client: AiScheduleImportClient,
@@ -169,6 +209,9 @@ private fun AiChatSession.Conversation(
     onDismiss: () -> Unit,
     settings: AiSettings?,
     visible: Boolean,
+    standalone: Boolean,
+    navigationButton: @Composable (Boolean, () -> Unit) -> Unit,
+    connectionSettings: (@Composable (AiImportConfig, () -> Unit) -> Unit)?,
     previewContext: AiSchedulePreviewContext,
     tools: AiMcpToolExecutor?,
     today: LocalDate,
@@ -179,122 +222,124 @@ private fun AiChatSession.Conversation(
     val motionEnabled = AppMotion.isMotionEnabled(context)
     val haptics = rememberAppHaptics()
     val messageFocus = remember { FocusRequester() }
-    val attachment = displayedImage(attachmentKey)
-    val preparing = loadingImage || attachmentKey != null && attachment == null
+    val uploads = attachmentKeys
+    val preparing = loadingImage
     var cameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     var attachmentMenu by remember { mutableStateOf(false) }
-    var previewImage by remember { mutableStateOf<Bitmap?>(null) }
-    val currentDraft = history.lastOrNull(AiScheduleTurn::updatesDraft)
+    var previewAttachment by remember { mutableStateOf<PreparedAiScheduleImage?>(null) }
+    fun openAttachment(key: String) {
+        scope.launch {
+            try {
+                val loaded = image(key)
+                if (loaded.preview != null || loaded.imageUrls.isNotEmpty()) {
+                    previewAttachment = loaded
+                } else {
+                    error = resources.getString(R.string.ai_history_attachment_failed)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                error = resources.getString(R.string.ai_history_attachment_failed)
+            }
+        }
+    }
+    var importHistoryOpen by rememberSaveable { mutableStateOf(false) }
+    var historyDraftId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var lastSavedReceipt by remember { mutableStateOf<AiImportReceipt?>(null) }
     val visibleHistory = remember(history, pending?.replacingId) {
         pending?.replacingId?.let { id -> history.takeWhile { it.id != id } } ?: history
     }
-    val questionTurn = history.lastOrNull()?.takeIf { it.question != null }
+    val replyTurn = history.lastOrNull { it.id == replyTo }
+    val editedBatch = history.lastOrNull { it.id == editingId }?.batch
+    val questionTurn = (replyTurn ?: history.lastOrNull())?.takeIf { it.question != null }
+    val batchLatest = remember(history) {
+        history.filter { it.batch != null && it.sourceKey != null }.associateBy { it.batch }
+    }
+    val batchDrafts = remember(history) {
+        history.filter { it.batch != null && it.updatesDraft }.associateBy { it.batch }
+    }
     val courses = currentDraft?.courses.orEmpty()
-    val selected = courses.filter { it.id in selection }
     fun previewDraft() {
+        val draft = currentDraft ?: return
+        val selected = draft.courses.filter { it.id in selection }
         if (selected.isEmpty()) {
             reviewing = true
             return
         }
         reviewing = false
-        preview = AiChatPreviewRequest(selected, showingSelection = selected.size < courses.size,
-            termId = draftTarget, newTerm = draftNewTerm, comparisonOnly = currentDraft?.comparisonOnly == true)
+        preview = AiChatPreviewRequest(selected, showingSelection = selected.size < draft.courses.size,
+            termId = draftTarget, newTerm = draftNewTerm, comparisonOnly = draft.comparisonOnly,
+            sourceTruncated = draft.sourceTruncated)
     }
     val defaultTerm = stringResource(R.string.ai_chat_default_term)
     val defaultPrompt = stringResource(R.string.ai_chat_default_prompt)
-    val quickPrompts = listOf(
-        stringResource(R.string.ai_chat_quick_extract),
-        stringResource(R.string.ai_chat_quick_check),
-        stringResource(R.string.ai_chat_quick_explain),
-        stringResource(R.string.ai_all_timetables),
-    )
-    val channelStore = remember(context.applicationContext) { AiChatChannelStore(context.applicationContext) }
-    var channelPreferences by remember { mutableStateOf(AiChatChannelPreferences()) }
-    var channelsLoading by remember { mutableStateOf(true) }
-    val activeChannel = channelPreferences.channels.firstOrNull { it.id == channelPreferences.activeId }
-    val modelOverride = channelPreferences.defaultModel.takeIf {
-        channelPreferences.defaultEndpoint == aiEndpointOrNull(config.apiUrl)?.toString()
+    val channelPreferences = channels.preferences
+    val channelsLoading = channels.busy || channels.loadFailed || channels.saveFailed
+    val defaultConfig = remember(config, channelPreferences) {
+        val model = channelPreferences.defaultModel?.takeIf {
+            channelPreferences.defaultEndpoint == aiEndpointOrNull(config.apiUrl)?.toString()
+        }
+        if (model == null) config else config.copy(model = model)
     }
-    val activeConfig = activeChannel?.config ?: config.copy(model = modelOverride ?: config.model)
-    val configured = activeConfig.isComplete
+    val activeConfig = remember(channelPreferences, defaultConfig) {
+        channelPreferences.channels.firstOrNull { it.id == channelPreferences.activeId }?.config ?: defaultConfig
+    }
+    val configured = remember(activeConfig) { activeConfig.isComplete }
     val canEdit = (configured || tools != null || settings != null) && request == null && !saving
-    LaunchedEffect(channelStore) {
-        try {
-            channelPreferences = channelStore.read()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            error = resources.getString(R.string.ai_chat_channels_failed)
-        } finally {
-            channelsLoading = false
-        }
-    }
-
     fun changeChannels(value: AiChatChannelPreferences) {
-        channelsLoading = true
-        scope.launch {
-            try {
-                channelStore.write(value)
-                channelPreferences = value
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                error = resources.getString(R.string.ai_chat_channels_failed)
-            } finally {
-                channelsLoading = false
-            }
-        }
+        scope.launch { channels.save(value) }
     }
 
-    fun loadImage(uri: Uri, deleteCapture: Boolean = false) {
+    fun loadAttachments(uris: List<Uri>, documents: Boolean = false, deleteCapture: Boolean = false) {
+        if (uris.isEmpty() || loadingImage) return
         loadingImage = true
+        failedRequest = null
         error = null
         notice = null
+        lastSavedReceipt = null
         scope.launch {
             try {
-                attach(client.prepareImage(context, uri))
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                error = context.aiImportErrorText(failure) ?: resources.getString(R.string.ai_error_open_image)
-                AppDiagnosticsLogger.warn("ai.image.failed", mapOf("type" to failure.javaClass.simpleName))
+                val selected = uris.distinct()
+                val available = AI_ATTACHMENT_LIMIT - attachmentKeys.size
+                val errors = mutableListOf<String>()
+                if (selected.size > available) errors += resources.getString(R.string.ai_chat_attachment_limit, AI_ATTACHMENT_LIMIT)
+                for ((index, uri) in selected.take(available.coerceAtLeast(0)).withIndex()) {
+                    try {
+                        val photo = !documents || withContext(Dispatchers.IO) {
+                            context.contentResolver.getType(uri)?.startsWith("image/") == true
+                        }
+                        val prepared = if (photo) client.prepareImage(context, uri) else client.prepareDocument(context, uri)
+                        prepared.preview?.recycle()
+                        attach(prepared.copy(preview = null))
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        val reason = context.aiImportErrorText(failure) ?: resources.getString(
+                            if (documents) R.string.ai_error_document_read else R.string.ai_error_open_image)
+                        val number: Int = index + 1
+                        errors += resources.getString(R.string.ai_chat_attachment_error, number, reason)
+                    }
+                }
+                error = errors.distinct().take(2).joinToString("\n").ifEmpty { null }
             } finally {
                 loadingImage = false
                 if (deleteCapture) withContext(NonCancellable + Dispatchers.IO) {
-                    runCatching { context.contentResolver.delete(uri, null, null) }
+                    runCatching { context.contentResolver.delete(uris.first(), null, null) }
                 }
             }
         }
     }
 
-    fun loadDocument(uri: Uri) {
-        loadingImage = true
-        error = null
-        notice = null
-        scope.launch {
-            try {
-                attach(client.prepareDocument(context, uri))
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                error = context.aiImportErrorText(failure) ?: resources.getString(R.string.ai_error_document_read)
-                AppDiagnosticsLogger.warn("ai.document.failed", mapOf("type" to failure.javaClass.simpleName))
-            } finally {
-                loadingImage = false
-            }
-        }
+    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(AI_ATTACHMENT_LIMIT)) {
+        loadAttachments(it)
     }
-
-    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) loadImage(uri)
-    }
-    val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) loadDocument(uri)
+    val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
+        loadAttachments(it, documents = true)
     }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
         val uri = cameraUri
         cameraUri = null
-        if (uri != null && saved) loadImage(uri, deleteCapture = true)
+        if (uri != null && saved) loadAttachments(listOf(uri), deleteCapture = true)
         else if (uri != null) scope.launch(Dispatchers.IO) { runCatching { context.contentResolver.delete(uri, null, null) } }
     }
     fun launchCamera() {
@@ -327,7 +372,7 @@ private fun AiChatSession.Conversation(
     }
     val viewportHeight by remember { derivedStateOf { listState.layoutInfo.viewportSize.height } }
     LaunchedEffect(history.lastOrNull()?.id, pending, interruptedReceipt, stream, followLatestReply, viewportHeight) {
-        if (!followLatestReply || listState.isScrollInProgress) return@LaunchedEffect
+        if (replyTo != null && pending == null || !followLatestReply || listState.isScrollInProgress) return@LaunchedEffect
         if (history.isEmpty() && pending == null && interruptedReceipt == null) return@LaunchedEffect
         val pendingItems = if (pending != null) 2 else 0
         val interruptedItems = if (interruptedReceipt != null) 1 else 0
@@ -335,10 +380,11 @@ private fun AiChatSession.Conversation(
     }
 
     fun beginEdit(turn: AiScheduleTurn) {
-        if (editingId == null) draftBeforeEdit = message to attachmentKey
+        if (editingId == null) draftBeforeEdit = message to attachmentKeys
         editingId = turn.id
         message = turn.prompt
-        attachmentKey = turn.sourceKey.takeIf { turn.arrivedWithImage }
+        replyTo = null
+        attachmentKeys = listOfNotNull(turn.sourceKey.takeIf { turn.arrivedWithImage })
         error = null
         failedRequest = null
         interruptedReceipt = null
@@ -346,10 +392,7 @@ private fun AiChatSession.Conversation(
     }
 
     if (!visible) return
-    Dialog(
-        onDismissRequest = { if (!saving) onDismiss() },
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false, decorFitsSystemWindows = false),
-    ) {
+    AiChatFrame(standalone, saving, onDismiss) {
         val colors = MaterialTheme.colorScheme
         val background = colors.background
         val shareHost = LocalView.current
@@ -357,17 +400,18 @@ private fun AiChatSession.Conversation(
         val density = LocalDensity.current
         val shareLabel = stringResource(R.string.ai_chat_share_screenshot)
         val focus = LocalFocusManager.current
-        val screenEntrance = remember(motionEnabled) { Animatable(if (motionEnabled) 0f else 1f) }
+        val animateDialog = motionEnabled && !standalone
+        val screenEntrance = remember(animateDialog) { Animatable(if (animateDialog) 0f else 1f) }
         var closing by remember { mutableStateOf(false) }
-        LaunchedEffect(motionEnabled) {
-            if (motionEnabled) {
+        LaunchedEffect(animateDialog) {
+            if (animateDialog) {
                 screenEntrance.snapTo(0f)
                 screenEntrance.animateTo(1f, tween(AppMotion.SWITCH_MILLIS, easing = AppMotion.EmphasizedDecelerate))
             } else screenEntrance.snapTo(1f)
         }
         fun dismissAnimated() {
             if (saving || closing) return
-            if (!motionEnabled) {
+            if (!animateDialog) {
                 onDismiss()
                 return
             }
@@ -386,102 +430,171 @@ private fun AiChatSession.Conversation(
             label = "chatTopDivider",
         )
 
-        fun send(answer: String = message, upload: PreparedAiScheduleImage? = attachment, replacingId: Long? = editingId,
-                 originalKey: String? = null) {
-            val hasUpload = upload != null || originalKey != null
+        fun send(
+            answer: String = message,
+            keys: List<String> = uploads,
+            replacingId: Long? = editingId,
+            fromChoice: Boolean = false,
+            inReplyTo: Long? = replyTo,
+            retryBatch: AiAttachmentPosition? = null,
+            preserveDraft: Boolean = false,
+        ) {
+            val hasUpload = keys.isNotEmpty()
             val prompt = answer.trim().ifEmpty { if (hasUpload) defaultPrompt else return }
             if (request != null || saving || preparing || channelsLoading) return
-            val prefix = if (replacingId == null) history else history.takeWhile { it.id != replacingId }
+            val edited = history.lastOrNull { it.id == replacingId }
+            val keepSiblings = edited?.batch != null && (replacingId == editingId || edited != history.lastOrNull())
+            val replacement = replacingId.takeUnless { keepSiblings }
+            val prefix = if (replacement == null) history else history.takeWhile { it.id != replacement }
             focus.clearFocus()
-            val previousKey = prefix.lastOrNull()?.sourceKey
-            val intent = aiChatIntent(prompt, prefix, hasUpload)
+            val ordinal = if (!hasUpload) prompt.attachmentOrdinal() else null
+            val addressed = when {
+                hasUpload -> null
+                ordinal != null -> prefix.attachmentAt(ordinal)
+                keepSiblings -> edited
+                else -> prefix.lastOrNull { it.id == inReplyTo }
+            }
+            if (ordinal != null && addressed == null && prefix.any { it.arrivedWithImage }) {
+                error = resources.getString(R.string.ai_chat_attachment_missing, ordinal)
+                return
+            }
+            val previousKey = addressed?.sourceKey ?: prefix.lastOrNull { it.sourceKey != null }?.sourceKey
+            val related = if (addressed?.sourceKey != null) prefix.forAttachment(addressed.sourceKey) else prefix
+            val intent = aiChatIntent(prompt, related, hasUpload, answeringAttachment = addressed?.batch != null)
             val offlineSetting = if (!configured && !hasUpload && prefix.lastOrNull()?.question == null &&
                 settings != null && "show_settings" in intent.tools) localAiSetting(prompt) else null
-            if (!configured && offlineSetting == null) {
+            val offlineSchedule = !configured && !hasUpload && tools != null && (
+                intent.courseLookup != null || "list_terms" in intent.tools && requestsAllTimetables(prompt) ||
+                    "get_schedule" in intent.tools && intent.tools.none { aiInternalTools[it]?.write == true } &&
+                    requestedAiScheduleRange(prompt, today) != null
+                )
+            if (!configured && offlineSetting == null && !offlineSchedule) {
                 onOpenSettings()
                 return
             }
             error = null
             notice = null
+            lastSavedReceipt = null
             failedRequest = null
+            interruptedReceipt = null
             stream = AiChatStreamUpdate()
             followLatestReply = true
             val started = SystemClock.elapsedRealtime()
-            var submission = PendingAiMessage(prompt, upload, replacingId, started, effectiveAiModel(activeConfig))
-            interruptedReceipt = null
-            pending = submission
+            val submission = PendingAiMessage(prompt, keys, replacingId, started, effectiveAiModel(activeConfig),
+                fromChoice, addressed?.id, retryBatch, preserveDraft)
             val responseConfig = activeConfig
-            val job = scope.launch(start = CoroutineStart.LAZY) {
+            val batchId = if (keys.size > 1) UUID.randomUUID().toString() else null
+            val positions = when {
+                hasUpload && !fromChoice && !preserveDraft && replacingId == null && keys == uploads && record.pausedBatch.size == keys.size ->
+                    record.pausedBatch
+                batchId == null -> listOf(retryBatch ?: edited?.batch?.takeIf { hasUpload })
+                else -> keys.indices.map { AiAttachmentPosition(batchId, it + 1, keys.size) }
+            }
+            val sourceKey = previousKey?.takeIf { !hasUpload && (intent.revisitAttachment || intent.canDraft &&
+                (addressed != null || related.lastOrNull()?.sourceKey != null || prompt.referencesAttachment())) }
+            val contextTurns = when {
+                positions.firstOrNull() != null -> prefix.filter(AiScheduleTurn::isOrdinaryMessage)
+                sourceKey != null && !explicitlyReferencesEarlierAttachment.containsMatchIn(prompt) -> related.forAttachment(sourceKey)
+                else -> related
+            }
+            var requestedPage: AiSetting? = null
+            suspend fun recognizeOne(key: String?, position: AiAttachmentPosition?): AiScheduleTurn {
                 val entries = linkedSetOf<AiSetting>()
-                var requestedPage: AiSetting? = null
+                val startTime = SystemClock.elapsedRealtime()
+                val source = (key ?: sourceKey)?.let { image(it, preview = false) }
+                val compareKey = when {
+                    source == null || position != null || !intent.canDraft ||
+                        !explicitlyReferencesEarlierAttachment.containsMatchIn(prompt) -> null
+                    else -> prefix.lastOrNull { it.sourceKey != null && it.sourceKey != source.key }?.sourceKey
+                }
+                val attachment = if (source != null && compareKey != null) {
+                    source.copy(previousDataUrl = image(compareKey, preview = false).dataUrl)
+                } else source
+                val response = when {
+                    recognize != null -> recognize(attachment, responseConfig, contextTurns, prompt, termContext, hasUpload)
+                    offlineSetting != null -> {
+                        entries += offlineSetting
+                        requestedPage = offlineSetting
+                        AiScheduleTurn(prompt, "", emptyList(), updatesDraft = false, localSchedule = true)
+                    }
+                    offlineSchedule -> checkNotNull(intent.readScheduleSource(prompt, today, termContext, checkNotNull(tools)))
+                        .localReply(prompt, resources)
+                    else -> client.recognizeStreaming(
+                        attachment, responseConfig, contextTurns, prompt, termContext, hasUpload,
+                        mcpToolExecutor = tools?.withSettings(settings, resources) { topic, show ->
+                            entries += topic
+                            if (show && requestedPage == null) requestedPage = topic
+                        },
+                        clarificationText = context::aiImportErrorText,
+                        today = today,
+                        replyLanguage = resources.configuration.locales[0].toLanguageTag(),
+                        localLookupReply = { it.localReply(prompt, resources) },
+                        position = position ?: addressed?.batch,
+                    ) { stream = it }
+                }
+                val localPage = requestedPage?.takeIf { response.localSchedule && settings != null }
+                return response.copy(
+                    reply = if (localPage == null) response.reply else checkNotNull(settings).describe(localPage, resources)
+                        .ifBlank { resources.getString(R.string.ai_setting_manual) },
+                    settings = entries.toList(), sourceKey = attachment?.key,
+                    targetTermId = response.targetTermId ?: if (response.courses.isNotEmpty()) {
+                        if (!hasUpload) contextTurns.lastOrNull(AiScheduleTurn::updatesDraft)?.targetTermId
+                            ?: timetables?.state?.activeTermId else timetables?.state?.activeTermId
+                    } else null,
+                    arrivedWithImage = hasUpload,
+                    documentLabel = attachment?.documentLabel.takeIf { hasUpload },
+                    modelLabel = if (response.localSchedule) null else effectiveAiModel(responseConfig),
+                    elapsedMs = SystemClock.elapsedRealtime() - startTime,
+                    comparisonOnly = intent.comparisonOnly,
+                    sourceTruncated = attachment?.documentTruncated == true,
+                    batch = position ?: contextTurns.lastOrNull { sourceKey != null && it.sourceKey == sourceKey }?.batch,
+                )
+            }
+
+            pending = submission.copy(replacingId = replacement)
+            val job = scope.launch(start = CoroutineStart.LAZY) {
                 try {
-                    val attached = originalKey?.let { image(it) } ?: upload
-                    if (originalKey != null) {
-                        submission = submission.copy(attachment = attached)
-                        pending = submission
-                    }
-                    val image = if (!hasUpload && !intent.canDraft) null else {
-                        val source = attached ?: previousKey?.let { image(it, preview = false) }
-                        val compare = when {
-                            source == null || !intent.canDraft -> null
-                            attached != null -> previousKey
-                            else -> prefix.lastOrNull { it.sourceKey != previousKey }?.sourceKey
+                    for ((index, position) in positions.withIndex()) {
+                        ensureActive()
+                        val key = keys.getOrNull(index)
+                        stream = AiChatStreamUpdate()
+                        pending = submission.copy(attachmentKeys = listOfNotNull(key), batch = position,
+                            replacingId = replacement.takeIf { index == 0 }, startedAt = SystemClock.elapsedRealtime())
+                        val result = try {
+                            recognizeOne(key, position)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (failure: Exception) {
+                            if (batchId == null) throw failure
+                            AiScheduleTurn(prompt, context.aiImportErrorText(failure) ?: resources.getString(R.string.ai_chat_failed),
+                                emptyList(), updatesDraft = false, sourceKey = key, arrivedWithImage = true, batch = position,
+                                attachmentFailed = true, modelLabel = submission.model)
                         }
-                        if (source != null && compare != null) source.copy(previousDataUrl = image(compare, preview = false).dataUrl)
-                        else source
-                    }
-                    val response = when {
-                        recognize != null -> recognize(image, responseConfig, prefix, prompt, termContext, attached != null)
-                        offlineSetting != null -> {
-                            entries += offlineSetting
-                            requestedPage = offlineSetting
-                            AiScheduleTurn(prompt, "", emptyList(), updatesDraft = false, localSchedule = true)
+                        ensureActive()
+                        val turn = result.copy(id = nextId++)
+                        val priorDraft = currentDraft
+                        history = (if (index == 0) prefix else history) + turn
+                        if (chats.active !== this@Conversation) markUnread()
+                        chosenOptions = emptySet()
+                        if (turn.updatesDraft || replacement != null) {
+                            selectDraft(history.lastOrNull(AiScheduleTurn::updatesDraft), priorDraft)
                         }
-                        else -> client.recognizeStreaming(
-                            image, responseConfig, prefix, prompt, termContext, attached != null,
-                            mcpToolExecutor = tools?.withSettings(settings, resources) { topic, show ->
-                                entries += topic
-                                if (show && requestedPage == null) requestedPage = topic
-                            },
-                            clarificationText = context::aiImportErrorText,
-                            today = today,
-                            replyLanguage = resources.configuration.locales[0].toLanguageTag(),
-                        ) { stream = it }
+                        if (batchId == null && turn.courses.isNotEmpty() && timetables != null && turn.question == null) {
+                            preview = AiChatPreviewRequest(turn.courses, termId = draftTarget, comparisonOnly = turn.comparisonOnly,
+                                sourceTruncated = turn.sourceTruncated)
+                        } else settingsPrompt = requestedPage
+                        if (!fromChoice && !preserveDraft) {
+                            keepRemaining(keys.drop(index + 1), positions.drop(index + 1).filterNotNull())
+                            if (index == positions.lastIndex) message = ""
+                        }
+                        if (!preserveDraft) {
+                            replyTo = null
+                            editingId = null
+                            draftBeforeEdit = null
+                        }
+                        AppDiagnosticsLogger.info(if (turn.attachmentFailed) "ai.recognition.failed" else "ai.recognition.completed",
+                            mapOf("durationMs" to (turn.elapsedMs ?: 0L), "courses" to turn.courses.size))
                     }
-                    ensureActive()
-                    val duration = SystemClock.elapsedRealtime() - started
-                    val localPage = requestedPage?.takeIf { response.localSchedule && settings != null }
-                    val turn = response.copy(
-                        reply = if (localPage == null) response.reply else checkNotNull(settings).describe(localPage, resources)
-                            .ifBlank { resources.getString(R.string.ai_setting_manual) },
-                        id = nextId++, settings = entries.toList(), sourceKey = image?.key,
-                        targetTermId = response.targetTermId ?: if (response.courses.isNotEmpty()) {
-                            if (attached == null) prefix.lastOrNull(AiScheduleTurn::updatesDraft)?.targetTermId
-                                ?: timetables?.state?.activeTermId else timetables?.state?.activeTermId
-                        } else null,
-                        arrivedWithImage = attached != null,
-                        documentLabel = attached?.documentLabel,
-                        modelLabel = if (response.localSchedule) null else effectiveAiModel(responseConfig),
-                        elapsedMs = duration,
-                        comparisonOnly = intent.comparisonOnly,
-                    )
-                    history = prefix + turn
-                    if (chats.active !== this@Conversation) markUnread()
-                    chosenOptions = emptySet()
-                    if (turn.updatesDraft || replacingId != null) {
-                        selection = history.currentAiDraft().mapTo(hashSetOf(), CourseItem::id)
-                        draftNewTerm = false
-                    }
-                    if (turn.courses.isNotEmpty() && timetables != null && turn.question == null) {
-                        preview = AiChatPreviewRequest(turn.courses, termId = draftTarget, comparisonOnly = turn.comparisonOnly)
-                    } else settingsPrompt = requestedPage
-                    attachmentKey = null
-                    message = ""
-                    editingId = null
-                    draftBeforeEdit = null
-                    AppDiagnosticsLogger.info("ai.recognition.completed", mapOf(
-                        "durationMs" to duration, "courses" to turn.courses.size,
-                    ))
                 } catch (cancelled: CancellationException) {
                     interruptedReceipt = AiReplyReceipt(AiReplyStatus.Stopped, SystemClock.elapsedRealtime() - started)
                     throw cancelled
@@ -505,7 +618,7 @@ private fun AiChatSession.Conversation(
             job.start()
         }
 
-        AiChatDialogSystemBars()
+        if (!standalone) AiChatDialogSystemBars()
         Surface(
             Modifier.fillMaxSize().graphicsLayer {
                 val p = screenEntrance.value
@@ -516,31 +629,37 @@ private fun AiChatSession.Conversation(
         ) {
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().wrapContentWidth()
                 .widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 16.dp)) {
-                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    AppCircleIconButton(onClick = { haptics.click(); dismissAnimated() }, enabled = !saving) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.settings_back))
+                    navigationButton(!saving) { dismissAnimated() }
+                    val heading = record.name.ifBlank { if (history.isNotEmpty()) title else "" }
+                    val historyLabel = stringResource(R.string.ai_history_title)
+                    Box(Modifier.weight(1f)) {
+                        Surface(
+                            onClick = {
+                                haptics.click()
+                                focus.clearFocus()
+                                chats.showingHistory = true
+                            },
+                            enabled = !saving && !sharing,
+                            shape = MaterialTheme.shapes.medium,
+                            color = Color.Transparent,
+                            contentColor = colors.onSurface,
+                            modifier = Modifier.testTag("ai-chat-history"),
+                        ) {
+                            Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(heading.ifBlank { stringResource(R.string.screen_ai_assistant) }, Modifier.weight(1f, fill = false),
+                                    style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                BadgedBox(badge = {
+                                    if (chats.all.any { it !== this@Conversation && (it.approval != null || it.record.unread) }) Badge()
+                                }) {
+                                    Icon(Icons.Rounded.KeyboardArrowDown, historyLabel, Modifier.size(20.dp), tint = colors.onSurfaceVariant)
+                                }
+                            }
+                        }
                     }
-                    val heading = record.name.ifBlank { if (chats.all.size > 1 && history.isNotEmpty()) title else "" }
-                    Text(heading.ifBlank { stringResource(R.string.ie_ai_panel_title) }, Modifier.weight(1f),
-                        style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    AppCircleIconButton(onClick = {
-                        haptics.click()
-                        focus.clearFocus()
-                        chats.showingHistory = true
-                    }, enabled = !saving && !sharing, modifier = Modifier.testTag("ai-chat-history")) {
-                        BadgedBox(badge = {
-                            if (chats.all.any { it !== this@Conversation && (it.approval != null || it.record.unread) }) Badge()
-                        }) { Icon(Icons.Rounded.History, stringResource(R.string.ai_history_title)) }
-                    }
-                    AppCircleIconButton(onClick = {
-                        haptics.click()
-                        focus.clearFocus()
-                        chats.create()
-                    }, enabled = !empty && !saving && !sharing, modifier = Modifier.testTag("ai-chat-new")) {
-                        Icon(Icons.Rounded.Add, stringResource(R.string.ai_chat_new))
-                    }
-                    AppCircleIconButton(
+                    if (history.isNotEmpty()) AppCircleIconButton(
                         onClick = {
                             if (!sharing && history.isNotEmpty() && request == null) {
                                 haptics.click()
@@ -566,8 +685,10 @@ private fun AiChatSession.Conversation(
                                 }
                             }
                         },
-                        enabled = history.isNotEmpty() && request == null && !sharing,
+                        enabled = request == null && !sharing,
                         modifier = Modifier.testTag("ai-chat-share-image"),
+                        contentColor = colors.onSurfaceVariant, containerColor = colors.surfaceContainerLow,
+                        borderColor = Color.Transparent,
                     ) {
                         AnimatedContent(
                             targetState = sharing,
@@ -581,70 +702,46 @@ private fun AiChatSession.Conversation(
                             if (busy) {
                                 CircularProgressIndicator(Modifier.size(20.dp).semantics { contentDescription = shareLabel },
                                     strokeWidth = 2.dp)
-                            } else Icon(Icons.Rounded.Share, shareLabel)
+                            } else Icon(Icons.Rounded.Share, shareLabel, Modifier.size(21.dp))
+                        }
+                    }
+                    if (empty) {
+                        AppCircleIconButton(onClick = { haptics.click(); onOpenSettings() }, enabled = !channelsLoading,
+                            modifier = Modifier.testTag("ai-chat-settings"), contentColor = colors.primary,
+                            containerColor = colors.surfaceContainerLow, borderColor = Color.Transparent) {
+                            Icon(Icons.Rounded.Tune, stringResource(R.string.settings_ai_import_panel_title))
+                        }
+                    } else {
+                        AppCircleIconButton(onClick = {
+                            haptics.click()
+                            focus.clearFocus()
+                            chats.create()
+                        }, enabled = !saving && !sharing, modifier = Modifier.testTag("ai-chat-new"),
+                            containerColor = colors.primaryContainer, contentColor = colors.onPrimaryContainer,
+                            borderColor = Color.Transparent) {
+                            Icon(Icons.Rounded.EditNote, stringResource(R.string.ai_chat_new))
                         }
                     }
                 }
                 HorizontalDivider(color = topDivider)
                 if (chats.failed) AiHistoryRetry(chats)
+                if (channels.loadFailed || channels.saveFailed) {
+                    AiChatErrorNotice(stringResource(R.string.ai_chat_channels_failed), null,
+                        retryEnabled = !channels.busy, onRetry = { scope.launch { channels.retry() } })
+                }
                 Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
                 val showWelcome = history.isEmpty() && pending == null && interruptedReceipt == null
                 if (showWelcome) {
-                    Column(
-                        Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(vertical = 24.dp)
-                            .testTag("ai-chat-welcome"),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Surface(shape = CircleShape, color = colors.secondaryContainer,
-                            contentColor = colors.onSecondaryContainer) {
-                            Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
-                                Icon(Icons.Rounded.AutoAwesome, null, Modifier.size(28.dp))
-                            }
-                        }
-                        Text(stringResource(R.string.ai_chat_assistant), style = MaterialTheme.typography.headlineSmall,
-                            textAlign = TextAlign.Center)
-                        Text(stringResource(R.string.ai_chat_welcome), style = MaterialTheme.typography.bodyLarge,
-                            color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
-                        FlowRow(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            quickPrompts.forEachIndexed { index, prompt ->
-                                val source = remember { MutableInteractionSource() }
-                                Surface(
-                                    onClick = {
-                                        haptics.click()
-                                        message = prompt
-                                        messageFocus.requestFocus()
-                                    },
-                                    modifier = Modifier.heightIn(min = 48.dp).pressFeedback(source).testTag("ai-chat-quick-$index"),
-                                    shape = CircleShape,
-                                    color = colors.surfaceContainerLow,
-                                    border = BorderStroke(1.dp, colors.outlineVariant),
-                                    interactionSource = source,
-                                ) {
-                                    Row(
-                                        Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) { Text(prompt, style = MaterialTheme.typography.labelLarge) }
-                                }
-                            }
-                        }
-                        if (!configured) AppOutlinedButton(onClick = { haptics.click(); onOpenSettings() }) {
-                            Text(stringResource(R.string.ie_go_configure))
-                        }
+                    AiChatWelcome(configured, today, previewContext, onOpenSettings) { prompt ->
+                        message = prompt
+                        messageFocus.requestFocus()
                     }
                 } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize().testTag("ai-chat-transcript"),
                     state = listState,
-                    contentPadding = PaddingValues(top = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    contentPadding = PaddingValues(top = 16.dp, bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     visibleHistory.forEach { turn ->
                         item(key = "user-${turn.id}") {
@@ -653,8 +750,9 @@ private fun AiChatSession.Conversation(
                                 UserMessage(
                                     text = turn.prompt,
                                     bitmap = original?.preview,
-                                    documentLabel = turn.documentLabel,
-                                    onPreview = { previewImage = it },
+                                    documentLabel = turn.documentLabel ?: original?.documentLabel,
+                                    onPreview = { turn.sourceKey?.let(::openAttachment) },
+                                    position = turn.batch,
                                 ) {
                                     AiMessageActions(turn.prompt, canEdit && !loadingImage, "ai-user-actions-${turn.id}",
                                         onEdit = { beginEdit(turn) })
@@ -667,17 +765,41 @@ private fun AiChatSession.Conversation(
                             AssistantMessage(turn.modelLabel, footer = {
                                 AiMessageActions(
                                     responseText, canEdit && !loadingImage, "ai-assistant-actions-${turn.id}",
-                                        receipt = AiReplyReceipt(AiReplyStatus.Completed, turn.elapsedMs, turn.usage, turn.localSchedule),
-                                    onRegenerate = if (turn == history.lastOrNull()) {
-                                        { send(turn.prompt, null, turn.id, turn.sourceKey.takeIf { turn.arrivedWithImage }) }
+                                        receipt = AiReplyReceipt(if (turn.attachmentFailed) AiReplyStatus.Failed else AiReplyStatus.Completed,
+                                            turn.elapsedMs, turn.usage, turn.localSchedule),
+                                    onRegenerate = if (turn == history.lastOrNull() && !turn.attachmentFailed) {
+                                        {
+                                            val original = history.dropLast(1).lastOrNull {
+                                                turn.sourceKey != null && it.sourceKey == turn.sourceKey
+                                            }
+                                            send(
+                                                answer = turn.prompt, keys = listOfNotNull(turn.sourceKey.takeIf { turn.arrivedWithImage }),
+                                                replacingId = turn.id, inReplyTo = original?.id,
+                                                retryBatch = turn.batch.takeIf { turn.arrivedWithImage },
+                                                preserveDraft = true,
+                                            )
+                                        }
                                     } else null,
                                 )
                             }) {
                                 if (turn.mcpCalls.isNotEmpty()) AiChatMcpBadge(turn.mcpCalls, active = false)
                                 if (turn.reasoning.isNotBlank()) AiChatReasoning(turn.reasoning)
-                                if (turn.reply.isNotBlank()) SelectionContainer {
-                                    AiChatMarkdown(responseText, wrapWideContent = turn.localSchedule || turn.previewWeek != null, assistantReply = true)
+                                val activeSource = turn.batch != null && batchLatest[turn.batch]?.id == turn.id
+                                if (turn.attachmentFailed) {
+                                    Text(responseText, color = colors.error)
+                                    if (activeSource && turn.sourceKey != null) {
+                                        AppOutlinedButton(
+                                            enabled = canEdit && !preparing && editingId == null,
+                                            onClick = { send(turn.prompt, listOf(turn.sourceKey), replacingId = null,
+                                                fromChoice = true, retryBatch = turn.batch) },
+                                            modifier = Modifier.heightIn(min = 48.dp).testTag("ai-retry-attachment-${turn.id}"),
+                                        ) { Text(stringResource(R.string.ai_chat_retry)) }
+                                    }
+                                } else if (turn.reply.isNotBlank() && responseText != turn.question?.text?.withoutAiDividers()) SelectionContainer {
+                                    AiChatMarkdown(responseText, assistantReply = true)
                                 }
+                                if (turn.sourceTruncated) Text(stringResource(R.string.ai_chat_partial_source),
+                                    style = MaterialTheme.typography.bodySmall, color = colors.error)
                                 if (settings != null) turn.settings.forEach { topic ->
                                     AppOutlinedButton(
                                         onClick = { haptics.click(); settingsPrompt = topic },
@@ -695,35 +817,57 @@ private fun AiChatSession.Conversation(
                                     AppOutlinedButton(
                                         onClick = { haptics.click(); preview = AiChatPreviewRequest(emptyList(), existingWeek = week, termId = turn.targetTermId) },
                                         enabled = request == null && !saving,
-                                        modifier = Modifier.testTag("ai-chat-open-week"),
+                                        modifier = Modifier.heightIn(min = 48.dp).testTag("ai-chat-open-week"),
                                     ) { Text(stringResource(R.string.week_picker_title)) }
                                 }
                                 val question = turn.question
                                 if (question != null) {
-                                    if (turn == questionTurn) {
+                                    if (turn == questionTurn && pending == null) {
+                                        fun answerChoice(answer: String) {
+                                            if ((history.lastOrNull()?.id == turn.id || replyTo == turn.id) && editingId == null) {
+                                                send(answer, keys = emptyList(), replacingId = null, fromChoice = true, inReplyTo = turn.id)
+                                            }
+                                        }
                                         AiQuestionCard(
                                             question = question,
                                             selected = chosenOptions,
-                                            enabled = canEdit && !loadingImage,
+                                            enabled = canEdit && !preparing && !channelsLoading && editingId == null,
                                             onSelect = { option ->
-                                                chosenOptions = when {
-                                                    !question.multiple -> setOf(option)
-                                                    option in chosenOptions -> chosenOptions - option
-                                                    else -> chosenOptions + option
-                                                }
+                                                if (!question.multiple) answerChoice(option)
+                                                else chosenOptions = if (option in chosenOptions) chosenOptions - option else chosenOptions + option
                                             },
                                             onCustom = { messageFocus.requestFocus() },
                                             onConfirm = {
-                                                send(resources.getString(R.string.ai_chat_choice_message, question.text,
+                                                answerChoice(resources.getString(R.string.ai_chat_choice_message, question.text,
                                                     question.options.filter { it in chosenOptions }.joinToString("\n")))
                                             },
                                         )
                                     } else Text(question.text.withoutAiDividers())
                                 }
+                                if (activeSource && !turn.attachmentFailed && replyTo != turn.id) {
+                                    AppOutlinedButton(
+                                        enabled = canEdit && !preparing && editingId == null && uploads.isEmpty(),
+                                        onClick = {
+                                            replyTo = turn.id
+                                            chosenOptions = emptySet()
+                                            followLatestReply = false
+                                            if (question?.options.isNullOrEmpty()) messageFocus.requestFocus()
+                                            else {
+                                                focus.clearFocus()
+                                                val row = visibleHistory.indexOfFirst { it.id == turn.id }
+                                                if (row >= 0) listState.requestScrollToItem(row * 2 + 1)
+                                            }
+                                        },
+                                        modifier = Modifier.heightIn(min = 48.dp).testTag("ai-reply-attachment-${turn.id}"),
+                                    ) { Text(stringResource(R.string.ai_chat_reply_attachment, turn.batch.index)) }
+
+                                }
                                 if (turn.courses.isNotEmpty()) {
                                     val count = turn.courses.size
                                     val summary = pluralStringResource(R.plurals.ai_chat_review, count, count)
-                                    if (turn == currentDraft && questionTurn == null && timetables != null) {
+                                    val canPreview = if (turn.batch != null) batchDrafts[turn.batch]?.id == turn.id
+                                        else turn == currentDraft && questionTurn == null
+                                    if (timetables != null && canPreview) {
                                         Surface(
                                             modifier = Modifier.fillMaxWidth(),
                                             shape = MaterialTheme.shapes.medium,
@@ -741,14 +885,23 @@ private fun AiChatSession.Conversation(
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             verticalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
-                                            AppOutlinedButton(onClick = { haptics.click(); reviewing = true },
+                                            AppOutlinedButton(onClick = { haptics.click(); selectDraft(turn); reviewing = true },
                                                 enabled = request == null && !saving,
-                                                modifier = Modifier.heightIn(min = 48.dp).testTag("ai-chat-review")) { Text(summary) }
-                                            AppOutlinedButton(onClick = { haptics.click(); previewDraft() },
+                                                modifier = Modifier.heightIn(min = 48.dp).testTag(if (turn.batch == null) "ai-chat-review"
+                                                    else "ai-chat-review-${turn.id}")) { Text(summary) }
+                                            AppOutlinedButton(onClick = { haptics.click(); selectDraft(turn); previewDraft() },
                                                 enabled = request == null && !saving,
-                                                modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.ai_chat_preview)) }
+                                                modifier = Modifier.heightIn(min = 48.dp).testTag("ai-preview-attachment-${turn.id}")) {
+                                                Text(stringResource(R.string.ai_chat_preview))
+                                            }
                                         }
-                                    } else Text(summary, style = MaterialTheme.typography.labelMedium)
+                                    } else {
+                                        Text(summary, style = MaterialTheme.typography.labelMedium)
+                                        AppOutlinedButton(onClick = { haptics.click(); historyDraftId = turn.id },
+                                            modifier = Modifier.heightIn(min = 48.dp).testTag("ai-history-draft-${turn.id}")) {
+                                            Text(stringResource(R.string.ai_chat_history_draft))
+                                        }
+                                    }
                                 } else if (turn.reply.isBlank() && question == null) {
                                     Text(stringResource(R.string.ai_chat_empty_draft))
                                 }
@@ -759,22 +912,32 @@ private fun AiChatSession.Conversation(
                     pending?.let { turn ->
                         item(key = "user-$nextId") {
                             Box(Modifier.testTag("ai-chat-user-$nextId")) {
+                                val currentKey = turn.attachmentKeys.firstOrNull()
+                                val current = displayedImage(currentKey)
                                 UserMessage(
                                     text = turn.prompt,
-                                    bitmap = turn.attachment?.preview,
-                                    documentLabel = turn.attachment?.documentLabel,
-                                    onPreview = { previewImage = it },
+                                    bitmap = current?.preview,
+                                    documentLabel = current?.documentLabel,
+                                    onPreview = { currentKey?.let(::openAttachment) },
+                                    position = turn.batch,
                                 )
                             }
                         }
                         item(key = "assistant-$nextId") {
                             Box(Modifier.testTag("ai-chat-assistant-$nextId")) {
                                 AssistantMessage(turn.model, footer = { AiPendingReplyReceipt(turn.startedAt) }) {
+                                    turn.batch?.let { position ->
+                                        Text(stringResource(R.string.ai_chat_attachment_progress, position.index, position.total),
+                                            style = MaterialTheme.typography.labelLarge, color = colors.primary,
+                                            modifier = Modifier.testTag("ai-attachment-progress"))
+                                    }
                                     if (stream.mcpCalls.isNotEmpty()) {
                                         AiChatMcpBadge(stream.mcpCalls, active = stream.toolRunning)
                                     }
                                     if (stream.reasoning.isNotBlank()) AiChatReasoning(stream.reasoning, thinking = stream.reply.isBlank())
-                                    if (stream.reply.isNotBlank()) AiChatMarkdown(stream.reply, assistantReply = true)
+                                    if (stream.reply.isNotBlank()) SelectionContainer {
+                                        AiChatMarkdown(stream.reply, assistantReply = true, streaming = true)
+                                    }
                                     else if (stream.reasoning.isBlank() && !stream.toolRunning) {
                                         AiTypingDots(motionEnabled, afterTool = stream.mcpCalls.isNotEmpty())
                                     }
@@ -817,7 +980,7 @@ private fun AiChatSession.Conversation(
                 }
                 }
                 AnimatedVisibility(
-                    visible = notice != null,
+                    visible = notice != null || record.imports.isNotEmpty(),
                     enter = if (motionEnabled) AppMotion.revealEnter else EnterTransition.None,
                     exit = if (motionEnabled) AppMotion.revealExit else ExitTransition.None,
                 ) {
@@ -830,12 +993,25 @@ private fun AiChatSession.Conversation(
                                 border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.28f)),
                             ) { Text(it, Modifier.padding(horizontal = 12.dp, vertical = 10.dp), style = MaterialTheme.typography.bodySmall) }
                         }
-                        recentlyAdded?.let { saved ->
-                            AppOutlinedButton(
-                                onClick = { haptics.click(); preview = saved },
-                                enabled = request == null && !saving,
-                                modifier = Modifier.testTag("ai-chat-preview-added"),
-                            ) { Text(stringResource(R.string.ai_chat_preview_view_added)) }
+                        if (record.imports.isNotEmpty()) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                AppOutlinedButton(onClick = { haptics.click(); importHistoryOpen = true },
+                                    enabled = !saving, modifier = Modifier.heightIn(min = 48.dp).testTag("ai-chat-import-history")) {
+                                    Text(stringResource(R.string.ai_chat_import_history))
+                                }
+                                lastSavedReceipt?.takeIf { saved ->
+                                    notice != null && timetables?.state?.terms?.any { it.id == saved.termId } == true
+                                }?.let { saved ->
+                                    AppOutlinedButton(onClick = { haptics.click(); preview = saved.preview() },
+                                        enabled = request == null && !saving,
+                                        modifier = Modifier.heightIn(min = 48.dp).testTag("ai-chat-preview-added")) {
+                                        Text(stringResource(R.string.ai_chat_preview_view_added))
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -851,7 +1027,11 @@ private fun AiChatSession.Conversation(
                         } else {
                             AiChatErrorNotice(
                                 summary, failed.upstream, retryEnabled = canEdit && !loadingImage,
-                                onRetry = { failed.submitted.let { send(it.prompt, it.attachment, it.replacingId) } },
+                                onRetry = {
+                                    failed.submitted.let {
+                                        send(it.prompt, it.attachmentKeys, it.replacingId, it.fromChoice, it.replyTo, it.batch, it.preserveDraft)
+                                    }
+                                },
                                 modifier = Modifier.padding(top = 8.dp),
                             )
                         }
@@ -863,10 +1043,10 @@ private fun AiChatSession.Conversation(
                     exit = if (motionEnabled) AppMotion.revealExit else ExitTransition.None,
                 ) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.ai_chat_editing), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                        Text(stringResource(if (editedBatch == null) R.string.ai_chat_editing else R.string.ai_chat_edit_batch), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                         AppCircleIconButton(enabled = request == null, onClick = {
                             haptics.click()
-                            draftBeforeEdit?.let { (draft, image) -> message = draft; attachmentKey = image }
+                            draftBeforeEdit?.let { (draft, attachments) -> message = draft; attachmentKeys = attachments }
                             editingId = null
                             draftBeforeEdit = null
                             failedRequest = null
@@ -875,54 +1055,56 @@ private fun AiChatSession.Conversation(
                         }) { Icon(Icons.Rounded.Close, stringResource(android.R.string.cancel)) }
                     }
                 }
+                if (replyTurn?.batch != null && pending == null) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.ai_chat_reply_attachment, replyTurn.batch.index),
+                            Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = colors.primary)
+                        AppCircleIconButton(onClick = { replyTo = null; chosenOptions = emptySet() }) {
+                            Icon(Icons.Rounded.Close, stringResource(android.R.string.cancel))
+                        }
+                    }
+                }
                 if (notice != null || error != null) Spacer(Modifier.height(8.dp))
                 AiChatComposer(
                     message = if (request == null) message else "",
                     onMessageChange = { message = it.take(AI_SCHEDULE_PROMPT_LIMIT); failedRequest = null },
                     focusRequester = messageFocus,
                     editable = canEdit,
-                    sendEnabled = canEdit && !preparing && !channelsLoading && (message.isNotBlank() || attachment != null),
+                    sendEnabled = canEdit && !preparing && !channelsLoading && (message.isNotBlank() || uploads.isNotEmpty()),
                     onSend = { send() },
                     onStop = request?.let { running -> { running.cancel() } },
                     model = {
                         AiChatChannelControls(
-                            settingsConfig = config, activeConfig = activeConfig, preferences = channelPreferences,
-                            client = client, enabled = request == null && !saving && !channelsLoading,
+                            settingsConfig = defaultConfig, activeConfig = activeConfig, preferences = channelPreferences,
+                            client = client, enabled = request == null && !saving && !channels.busy && !channels.loadFailed,
                             onChange = ::changeChannels, onConfigureDefault = onOpenSettings,
                         )
                     },
-                    attachmentVisible = request == null && (preparing || attachment != null),
+                    attachmentVisible = request == null && (preparing || uploads.isNotEmpty()),
                     attachment = {
-                        if (preparing) {
-                            LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 4.dp))
-                        } else if (request == null) {
-                            val currentAttachment = attachment
-                            if (currentAttachment != null && (currentAttachment.preview != null || currentAttachment.documentName != null)) {
-                                Row(
-                                    Modifier.padding(start = 4.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    currentAttachment.preview?.let { bitmap ->
-                                        ChatThumbnail(bitmap, Modifier.size(60.dp).testTag("ai-chat-attachment-preview")) { previewImage = bitmap }
-                                    }
-                                    currentAttachment.documentLabel?.let { label ->
-                                        DocumentAttachmentChip(label, Modifier.weight(1f, fill = false).testTag("ai-chat-document-preview"))
-                                    }
-                                    AppCircleIconButton(onClick = { haptics.click(); attachmentKey = null; error = null }) {
-                                        Icon(Icons.Rounded.Close, stringResource(R.string.ai_chat_remove_attachment))
-                                    }
-                                }
+                        if (request == null) {
+                            if (preparing) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 4.dp))
+                            if (uploads.isNotEmpty()) DraftAttachments(uploads, ::openAttachment) { key ->
+                                haptics.click()
+                                attachmentKeys = attachmentKeys - key
+                                failedRequest = null
+                                error = null
                             }
                         }
                     },
                     attachmentAction = {
                         Box {
+                            val attachSource = remember { MutableInteractionSource() }
                             FilledTonalIconButton(
                                 onClick = { haptics.click(); focus.clearFocus(); attachmentMenu = true },
-                                enabled = configured && canEdit && !loadingImage,
-                                modifier = Modifier.minimumInteractiveComponentSize().size(36.dp).testTag("ai-chat-attach"),
-                            ) { Icon(Icons.Rounded.Add, stringResource(R.string.ai_chat_attach), modifier = Modifier.size(19.dp)) }
+                                enabled = configured && canEdit && !channelsLoading && !loadingImage && replyTo == null,
+                                interactionSource = attachSource,
+                                modifier = Modifier.testTag("ai-chat-attach").minimumInteractiveComponentSize().size(40.dp)
+                                    .pressFeedback(attachSource, 0.94f),
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = colors.surfaceContainerHigh, contentColor = colors.onSurface,
+                                ),
+                            ) { Icon(Icons.Rounded.Add, stringResource(R.string.ai_chat_attach), modifier = Modifier.size(22.dp)) }
                             DropdownMenu(expanded = attachmentMenu, onDismissRequest = { attachmentMenu = false }) {
                                 DropdownMenuItem(text = { Text(stringResource(R.string.ai_chat_gallery)) }, onClick = {
                                     attachmentMenu = false
@@ -964,6 +1146,20 @@ private fun AiChatSession.Conversation(
     }
 
     if (chats.showingHistory) return
+    connectionSettings?.invoke(defaultConfig) {
+        if (channelPreferences.defaultModel != null || channelPreferences.activeId != null) {
+            changeChannels(channelPreferences.copy(defaultModel = null, defaultEndpoint = null, activeId = null))
+        }
+    }
+    history.firstOrNull { it.id == historyDraftId }?.let { turn ->
+        AiHistoricalDraftDialog(turn.courses, onDismiss = { historyDraftId = null })
+    }
+    if (importHistoryOpen) AiImportHistoryDialog(
+        records = record.imports,
+        availableTerms = timetables?.state?.terms?.map { it.id }.orEmpty(),
+        onPreview = { saved -> importHistoryOpen = false; preview = saved.preview() },
+        onDismiss = { importHistoryOpen = false },
+    )
     if (reviewing && preview == null && courses.isNotEmpty()) {
         CourseReviewDialog(
             courses = courses,
@@ -979,8 +1175,9 @@ private fun AiChatSession.Conversation(
         if (timetables != null) AiTargetPreview(
             current, previewContext, timetables, saving,
             onChange = { updated ->
-                if (updated.termId != draftTarget && currentDraft != null && current.existingWeek == null && !current.alreadyAppended) {
-                    history = history.map { if (it.id == currentDraft.id) it.copy(targetTermId = updated.termId) else it }
+                val draft = currentDraft
+                if (updated.termId != draftTarget && draft != null && current.existingWeek == null && !current.alreadyAppended) {
+                    history = history.map { if (it.id == draft.id) it.copy(targetTermId = updated.termId) else it }
                 }
                 if (current.existingWeek == null && !current.alreadyAppended) draftNewTerm = updated.newTerm
                 preview = updated
@@ -1002,92 +1199,215 @@ private fun AiChatSession.Conversation(
     }
     if (timetables != null) reviewed?.let { plan ->
         val stacked = stackAiDialogActions()
+        val targetName = plan.target.term.aiDisplayName(timetables.state)
+        val existing = plan.target.snapshot.courses.takeIf { plan.newName == null }.orEmpty()
+        val missingDetails = remember(plan.items, existing, plan.target.snapshot.extraWeeks) {
+            val extraWeeks = if (plan.newName == null) plan.target.snapshot.extraWeeks.coerceAtLeast(0) else 0
+            val totalWeeks = derivedWeekCount(null, existing + plan.items, currentWeek = 1) + extraWeeks
+            plan.items.mapNotNull { course ->
+                val weeks: Iterable<Int> = if (course.weeks.isEmpty()) 1..totalWeeks else course.weeks
+                val teacher = course.teacher.isBlank() && weeks.any { course.teacherForWeek(it).isBlank() }
+                val location = course.location.isBlank() && weeks.any { course.locationForWeek(it).isBlank() }
+                if (teacher || location) course.id to MissingImportDetails(teacher, location) else null
+            }.toMap()
+        }
+        val editedCourses = remember(plan.items) { mutableStateMapOf<String, CourseItem>() }
         AppAlertDialog(
             onDismissRequest = { if (!saving) reviewed = null },
             stackActions = stacked,
             title = { Text(stringResource(R.string.ie_import_confirm_title)) },
             text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (plan.newName != null) {
-                        AppOutlinedTextField(value = plan.newName, onValueChange = { reviewed = plan.copy(newName = it.take(80)) },
-                            modifier = Modifier.testTag("ai-import-name"),
-                            label = { Text(stringResource(R.string.import_diff_new_term_label)) }, enabled = !saving, singleLine = true)
-                        Text(stringResource(R.string.ai_import_new_active, plan.target.term.aiDisplayName(timetables.state)))
-                    } else Text(plan.target.term.aiDisplayName(timetables.state), style = MaterialTheme.typography.titleMedium)
-                    Text(pluralStringResource(R.plurals.ai_chat_preview_selected, plan.items.size, plan.items.size))
-                    if (plan.hasDuplicates) Text(
-                        stringResource(R.string.ai_import_confirm_duplicates),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.testTag("ai-import-confirm-duplicates"),
-                    )
-                    val existing = plan.target.snapshot.courses.takeIf { plan.newName == null }.orEmpty()
-                    LazyColumn(Modifier.heightIn(max = 280.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(plan.items, key = CourseItem::id) { course ->
-                            val overlaps = remember(course, existing, plan.items) {
-                                (existing.asSequence() + plan.items.asSequence()).filter { other ->
-                                    val first = course.typedClock()
-                                    val second = other.typedClock()
-                                    !other.hidden && courseConflictOrNull(course, other) != null &&
-                                        (first == null || second == null || first.first < second.second && second.first < first.second)
-                                }.map { it.title }.distinct().take(3).toList()
-                            }
-                            Column {
-                                AiCourseSummary(course)
-                                if (overlaps.isNotEmpty()) Text(
-                                    stringResource(R.string.ai_import_overlap, overlaps.joinToString(stringResource(R.string.settings_list_separator))),
-                                    Modifier.testTag("ai-import-overlap"), color = MaterialTheme.colorScheme.error,
-                                    style = MaterialTheme.typography.labelMedium,
+                LazyColumn(
+                    Modifier.fillMaxWidth().heightIn(max = 400.dp).testTag("ai-import-confirm-list"),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (plan.newName != null) {
+                                AppOutlinedTextField(value = plan.newName, onValueChange = { reviewed = plan.copy(newName = it.take(80)) },
+                                    modifier = Modifier.testTag("ai-import-name"),
+                                    label = { Text(stringResource(R.string.import_diff_new_term_label)) }, enabled = !saving, singleLine = true)
+                                Text(stringResource(R.string.ai_import_new_active, targetName))
+                            } else Text(targetName, style = MaterialTheme.typography.titleMedium)
+                            Text(pluralStringResource(R.plurals.ai_chat_preview_selected, plan.items.size, plan.items.size))
+                            if (plan.hasDuplicates) Text(
+                                stringResource(R.string.ai_import_confirm_duplicates),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("ai-import-confirm-duplicates"),
+                            )
+                            if (missingDetails.isNotEmpty()) Text(
+                                stringResource(R.string.ai_import_fill_missing_details),
+                                modifier = Modifier.testTag("ai-import-missing-details"),
+                            )
+                            error?.let { failure ->
+                                Text(
+                                    failure,
+                                    color = MaterialTheme.colorScheme.error,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.testTag("ai-import-confirm-error"),
                                 )
                             }
+                        }
+                    }
+                    items(plan.items, key = CourseItem::id) { course ->
+                        val overlaps = remember(course, existing, plan.items) {
+                            (existing.asSequence() + plan.items.asSequence()).filter { other ->
+                                val first = course.typedClock()
+                                val second = other.typedClock()
+                                !other.hidden && courseConflictOrNull(course, other) != null &&
+                                    (first == null || second == null || first.first < second.second && second.first < first.second)
+                            }.map { it.title }.distinct().take(3).toList()
+                        }
+                        val fields = missingDetails[course.id]
+                        val edited = editedCourses[course.id] ?: course
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column { AiCourseSummary(course) }
+                            if (fields?.teacher == true) AppOutlinedTextField(
+                                value = edited.teacher,
+                                onValueChange = { editedCourses[course.id] = (editedCourses[course.id] ?: course).copy(teacher = it.take(120)) },
+                                modifier = Modifier.fillMaxWidth().testTag("ai-import-teacher-${course.id}"),
+                                label = { Text(stringResource(R.string.settings_display_summary_teacher)) },
+                                enabled = !saving,
+                                singleLine = true,
+                            )
+                            if (fields?.location == true) AppOutlinedTextField(
+                                value = edited.location,
+                                onValueChange = { editedCourses[course.id] = (editedCourses[course.id] ?: course).copy(location = it.take(160)) },
+                                modifier = Modifier.fillMaxWidth().testTag("ai-import-location-${course.id}"),
+                                label = { Text(stringResource(R.string.settings_display_summary_location)) },
+                                enabled = !saving,
+                                singleLine = true,
+                            )
+                            if (overlaps.isNotEmpty()) Text(
+                                stringResource(R.string.ai_import_overlap, overlaps.joinToString(stringResource(R.string.settings_list_separator))),
+                                Modifier.testTag("ai-import-overlap"), color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.labelMedium,
+                            )
                         }
                     }
                 }
             },
             confirmButton = {
                 AppDialogPrimaryButton(enabled = plan.newName?.isBlank() != true && !saving,
-                    modifier = Modifier.aiDialogAction(stacked).testTag("ai-import-save"), onClick = {
+                    modifier = Modifier.aiDialogAction(stacked).testTag("ai-import-save"), adaptiveHeight = true, onClick = {
                     if (!saving && reviewed == plan) {
+                        val items = plan.items.map { course ->
+                            val edited = editedCourses[course.id] ?: return@map course
+                            val fields = missingDetails[course.id]
+                            course.copy(
+                                teacher = if (fields?.teacher == true) edited.teacher.trim() else course.teacher,
+                                location = if (fields?.location == true) edited.location.trim() else course.location,
+                            )
+                        }
                         saving = true
                         error = null
                         notice = null
+                        lastSavedReceipt = null
                         scope.launch {
                             try {
                                 if (plan.newName != null) {
-                                    timetables.create(plan.newName.trim(), plan.target, plan.items)
+                                    val name = plan.newName.trim()
+                                    withContext(NonCancellable) {
+                                        val id = timetables.create(name, plan.target, items)
+                                        val receipt = AiImportReceipt(id, name, items)
+                                        recordImport(receipt)
+                                        lastSavedReceipt = receipt
+                                    }
+                                    reviewed = null
+                                    preview = null
                                     onDismiss()
                                 } else {
-                                    val count = timetables.append(plan.target, plan.items)
-                                    recentlyAdded = if (count == plan.items.size) AiChatPreviewRequest(
-                                        plan.items, alreadyAppended = true, termId = plan.target.term.id) else null
+                                    val receiptTermName = plan.target.term.aiStableName(timetables.state)
+                                    var createdReceipt: AiImportReceipt? = null
+                                    val count = withContext(NonCancellable) {
+                                        val saved = com.x500x.cursimple.core.data.newRecognizedCourses(plan.target.snapshot.manualCourses, items)
+                                        timetables.append(plan.target, items).also { added ->
+                                            if (added > 0 && saved.size == added) {
+                                                val receipt = AiImportReceipt(plan.target.term.id, receiptTermName, saved)
+                                                recordImport(receipt)
+                                                createdReceipt = receipt
+                                            }
+                                        }
+                                    }
+                                    lastSavedReceipt = createdReceipt
                                     notice = if (count > 0) resources.getQuantityString(R.plurals.ai_chat_added, count, count)
                                     else resources.getString(R.string.ai_chat_already_added)
+                                    reviewed = null
+                                    preview = null
                                 }
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (_: Exception) {
+                                // Keep the confirmation dialog and user-entered teacher/location edits open for retry.
                                 error = resources.getString(R.string.ai_import_retry_preview)
                             } finally {
                                 saving = false
-                                reviewed = null
-                                preview = null
                             }
                         }
                     }
                 }) { Text(stringResource(if (saving) R.string.ai_chat_saving else R.string.term_save)) }
             },
             dismissButton = {
-                AppDialogSecondaryButton(enabled = !saving, modifier = Modifier.aiDialogAction(stacked), onClick = { reviewed = null }) {
+                AppDialogSecondaryButton(enabled = !saving, modifier = Modifier.aiDialogAction(stacked), adaptiveHeight = true, onClick = { reviewed = null }) {
                     Text(stringResource(R.string.ie_cancel))
                 }
             },
         )
     }
 
-    previewImage?.let { bitmap ->
+    previewAttachment?.let { attachment ->
         AiChatZoomableImageDialog(
-            bitmap = bitmap,
-            onDismiss = { previewImage = null },
+            attachment = attachment,
+            onDismiss = { previewAttachment = null },
         )
+    }
+}
+
+private data class MissingImportDetails(val teacher: Boolean, val location: Boolean)
+
+@Composable
+private fun AiChatSession.DraftAttachments(keys: List<String>, open: (String) -> Unit, remove: (String) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (keys.size > 1) Text(
+            stringResource(R.string.ai_chat_attachment_batch, keys.size),
+            style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant,
+            modifier = Modifier.testTag("ai-attachment-count"),
+        )
+        LazyRow(Modifier.fillMaxWidth().testTag("ai-draft-attachments"),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            itemsIndexed(keys, key = { _, key -> key }) { index, key ->
+                val item = displayedImage(key)
+                Surface(shape = MaterialTheme.shapes.large, color = colors.surfaceContainerLow) {
+                    Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (keys.size > 1) Text((index + 1).toString(), Modifier.padding(start = 4.dp),
+                            style = MaterialTheme.typography.labelMedium, color = colors.primary)
+                        if (item == null) {
+                            Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            }
+                        }
+                        item?.preview?.let { bitmap ->
+                            ChatThumbnail(bitmap, Modifier.size(56.dp).testTag("ai-chat-attachment-preview")) { open(key) }
+                        }
+                        item?.documentLabel?.let { label ->
+                            DocumentAttachmentChip(label, Modifier.widthIn(max = 156.dp).testTag("ai-chat-document-preview"))
+                        }
+                        val removeDescription = item?.documentLabel?.let { label ->
+                            stringResource(R.string.ai_chat_remove_attachment_named, index + 1, label)
+                        } ?: if (keys.size > 1) {
+                            stringResource(R.string.ai_chat_remove_attachment_indexed, index + 1)
+                        } else {
+                            stringResource(R.string.ai_chat_remove_attachment)
+                        }
+                        AppCircleIconButton(onClick = { remove(key) }, modifier = Modifier.testTag("ai-remove-attachment-$index")) {
+                            Icon(Icons.Rounded.Close, removeDescription)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1098,14 +1418,28 @@ private fun AiChatSession.displayedImage(source: String?): PreparedAiScheduleIma
     return key(source) {
         produceState<PreparedAiScheduleImage?>(null) {
             try {
-                value = image(source)
+                value = thumbnail(source)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                if (attachmentKey == source) attachmentKey = null
+                if (source in attachmentKeys) attachmentKeys = attachmentKeys - source
                 error = resources.getString(R.string.ai_history_attachment_failed)
             }
         }.value
+    }
+}
+
+@Composable
+private fun AiChatFrame(standalone: Boolean, saving: Boolean, onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    if (standalone) {
+        androidx.activity.compose.BackHandler(enabled = saving) { }
+        content()
+    } else {
+        Dialog(
+            onDismissRequest = { if (!saving) onDismiss() },
+            properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false, decorFitsSystemWindows = false),
+            content = content,
+        )
     }
 }
 
@@ -1143,18 +1477,24 @@ private fun AiQuestionCard(
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(question.text.withoutAiDividers(), style = MaterialTheme.typography.titleSmall)
-            if (question.options.isNotEmpty()) {
+            if (question.multiple && question.options.isNotEmpty()) {
                 Text(
-                    stringResource(if (question.multiple) R.string.ai_chat_choice_multiple else R.string.ai_chat_choice_single),
+                    stringResource(R.string.ai_chat_choice_multiple),
                     style = MaterialTheme.typography.labelMedium,
                     color = colors.onSurfaceVariant,
                 )
             }
-            Column(
-                modifier = if (question.multiple) Modifier else Modifier.selectableGroup(),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                question.options.forEachIndexed { index, option ->
+            question.options.forEachIndexed { index, option ->
+                val tag = Modifier.testTag("ai-chat-option-$index")
+                val label = option.withoutAiDividers()
+                val choose = { haptics.click(); onSelect(option) }
+                if (!question.multiple) {
+                    AppOutlinedButton(
+                        onClick = choose,
+                        enabled = enabled,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).then(tag),
+                    ) { Text(label) }
+                } else {
                     val checked = option in selected
                     val interaction = remember { MutableInteractionSource() }
                     val container by animateColorAsState(
@@ -1169,24 +1509,6 @@ private fun AiQuestionCard(
                             easing = AppMotion.EmphasizedDecelerate) else snap(),
                         label = "questionOptionBorder",
                     )
-                    val choose = { haptics.click(); onSelect(option) }
-                    val action = if (question.multiple) {
-                        Modifier.toggleable(
-                            value = checked,
-                            enabled = enabled,
-                            role = Role.Checkbox,
-                            interactionSource = interaction,
-                            indication = LocalIndication.current,
-                        ) { choose() }
-                    } else {
-                        Modifier.selectable(
-                            selected = checked,
-                            enabled = enabled,
-                            role = Role.RadioButton,
-                            interactionSource = interaction,
-                            indication = LocalIndication.current,
-                        ) { choose() }
-                    }
                     Surface(
                         modifier = Modifier.pressFeedback(interaction),
                         shape = MaterialTheme.shapes.medium,
@@ -1194,14 +1516,15 @@ private fun AiQuestionCard(
                         border = BorderStroke(1.dp, border),
                     ) {
                         Row(
-                            Modifier.fillMaxWidth().heightIn(min = 48.dp).then(action)
-                                .testTag("ai-chat-option-$index").padding(horizontal = 12.dp, vertical = 8.dp),
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                .toggleable(checked, enabled = enabled, role = Role.Checkbox,
+                                    interactionSource = interaction, indication = LocalIndication.current) { choose() }
+                                .then(tag).padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            if (question.multiple) Checkbox(checked, null, enabled = enabled)
-                            else RadioButton(checked, null, enabled = enabled)
-                            Text(option.withoutAiDividers(), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                            Checkbox(checked, null, enabled = enabled)
+                            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 }
@@ -1217,11 +1540,13 @@ private fun AiQuestionCard(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Text(stringResource(R.string.ai_chat_choice_custom))
                 }
-                AppDialogPrimaryButton(
-                    onClick = { haptics.confirm(); onConfirm() },
-                    enabled = enabled && selected.isNotEmpty(),
-                    modifier = Modifier.fillMaxWidth().testTag("ai-chat-choice-confirm"),
-                ) { Text(stringResource(R.string.ai_chat_choice_confirm)) }
+                if (question.multiple) {
+                    Button(
+                        onClick = { haptics.confirm(); onConfirm() },
+                        enabled = enabled && selected.isNotEmpty(),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("ai-chat-choice-confirm"),
+                    ) { Text(stringResource(R.string.ai_chat_choice_confirm)) }
+                }
             }
         }
     }
@@ -1233,18 +1558,22 @@ internal fun UserMessage(
     bitmap: Bitmap?,
     documentLabel: String? = null,
     onPreview: ((Bitmap) -> Unit)? = null,
+    position: AiAttachmentPosition? = null,
     actions: (@Composable () -> Unit)? = null,
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
         val colors = MaterialTheme.colorScheme
         Column(Modifier.widthIn(max = minOf(maxWidth * 0.85f, 560.dp)), horizontalAlignment = Alignment.End) {
             Surface(
-                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 6.dp, bottomEnd = 20.dp, bottomStart = 20.dp),
+                shape = RoundedCornerShape(20.dp),
                 color = colors.primaryContainer,
                 contentColor = colors.onPrimaryContainer,
-                border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.24f)),
             ) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (position != null) {
+                        Text(stringResource(R.string.ai_chat_attachment_position, position.index, position.total),
+                            style = MaterialTheme.typography.labelLarge)
+                    }
                     bitmap?.let {
                         ChatThumbnail(it, Modifier.size(width = 132.dp, height = 104.dp),
                             onPreview?.let { preview -> { preview(it) } })
@@ -1321,14 +1650,42 @@ private fun DocumentAttachmentChip(label: String, modifier: Modifier = Modifier)
 
 @Composable
 private fun AiChatZoomableImageDialog(
-    bitmap: Bitmap,
+    attachment: PreparedAiScheduleImage,
     onDismiss: () -> Unit,
 ) {
-    var scale by remember(bitmap) { mutableFloatStateOf(1f) }
-    var offset by remember(bitmap) { mutableStateOf(Offset.Zero) }
+    val pageUrls = remember(attachment.key, attachment.dataUrl, attachment.extraImageUrls) { attachment.imageUrls }
+    val pageCount = maxOf(pageUrls.size, if (attachment.preview != null) 1 else 0)
+    var pageIndex by remember(attachment.key) { mutableIntStateOf(0) }
+    var scale by remember(attachment.key, pageIndex) { mutableFloatStateOf(1f) }
+    var offset by remember(attachment.key, pageIndex) { mutableStateOf(Offset.Zero) }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
-    val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
     val haptics = rememberAppHaptics()
+
+    val pageBitmapState = produceState<Result<Bitmap?>?>(
+        initialValue = if (pageIndex == 0 && attachment.preview != null) Result.success(attachment.preview) else null,
+        key1 = attachment.key,
+        key2 = pageIndex,
+    ) {
+        if (pageIndex == 0 && attachment.preview != null) {
+            value = Result.success(attachment.preview)
+            return@produceState
+        }
+        val url = pageUrls.getOrNull(pageIndex)
+        if (url == null) {
+            value = Result.failure(IllegalStateException("missing_page"))
+            return@produceState
+        }
+        val decoded = withContext(Dispatchers.Default) {
+            runCatching { decodeAiDataUrlBitmap(url, limit = 1600) }
+        }
+        value = decoded
+    }
+    val ownedBitmap = pageBitmapState.value?.getOrNull()?.takeIf { it !== attachment.preview }
+    DisposableEffect(ownedBitmap) {
+        onDispose { ownedBitmap?.recycle() }
+    }
+    val activeBitmap = pageBitmapState.value?.getOrNull()
+    val imageBitmap = remember(activeBitmap) { activeBitmap?.asImageBitmap() }
 
     fun clampOffset(raw: Offset, targetScale: Float): Offset {
         if (targetScale <= 1f || containerSize == IntSize.Zero) return Offset.Zero
@@ -1351,14 +1708,14 @@ private fun AiChatZoomableImageDialog(
                 Modifier
                     .fillMaxSize()
                     .onSizeChanged { containerSize = it }
-                    .pointerInput(bitmap) {
+                    .pointerInput(attachment.key, pageIndex) {
                         detectTransformGestures { _, pan, zoom, _ ->
                             val newScale = (scale * zoom).coerceIn(1f, 5f)
                             scale = newScale
                             offset = if (newScale <= 1.01f) Offset.Zero else clampOffset(offset + pan, newScale)
                         }
                     }
-                    .pointerInput(bitmap) {
+                    .pointerInput(attachment.key, pageIndex) {
                         detectTapGestures(
                             onDoubleTap = {
                                 if (scale > 1.2f) {
@@ -1373,19 +1730,27 @@ private fun AiChatZoomableImageDialog(
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                Image(
-                    bitmap = imageBitmap,
-                    contentDescription = stringResource(R.string.ai_chat_image),
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = scale
-                            scaleY = scale
-                            translationX = offset.x
-                            translationY = offset.y
-                        },
-                )
+                when {
+                    imageBitmap != null -> Image(
+                        bitmap = imageBitmap,
+                        contentDescription = stringResource(R.string.ai_chat_image),
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = scale
+                                scaleY = scale
+                                translationX = offset.x
+                                translationY = offset.y
+                            },
+                    )
+                    pageBitmapState.value == null -> CircularProgressIndicator(color = Color.White)
+                    else -> Text(
+                        stringResource(R.string.ai_history_attachment_failed),
+                        color = Color.White,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
             }
             Row(
                 Modifier
@@ -1412,43 +1777,100 @@ private fun AiChatZoomableImageDialog(
                         )
                     }
                     if (scale > 1.05f) {
+                        val resetSource = remember { MutableInteractionSource() }
                         FilledTonalIconButton(
                             onClick = { haptics.click(); scale = 1f; offset = Offset.Zero },
-                            modifier = Modifier.minimumInteractiveComponentSize().size(38.dp).testTag("ai-chat-image-reset"),
+                            interactionSource = resetSource,
+                            modifier = Modifier.minimumInteractiveComponentSize().size(48.dp)
+                                .pressFeedback(resetSource, 0.92f).testTag("ai-chat-image-reset"),
                             colors = IconButtonDefaults.filledTonalIconButtonColors(
                                 containerColor = Color.Black.copy(alpha = 0.56f),
                                 contentColor = Color.White,
                             ),
                         ) {
-                            Icon(Icons.Rounded.RestartAlt, stringResource(R.string.ai_chat_image_reset_zoom), Modifier.size(19.dp))
+                            Icon(Icons.Rounded.RestartAlt, stringResource(R.string.ai_chat_image_reset_zoom), Modifier.size(22.dp))
                         }
                     }
                 }
+                val closeSource = remember { MutableInteractionSource() }
                 FilledTonalIconButton(
                     onClick = { haptics.click(); onDismiss() },
-                    modifier = Modifier.minimumInteractiveComponentSize().size(38.dp).testTag("ai-chat-image-close"),
+                    interactionSource = closeSource,
+                    modifier = Modifier.minimumInteractiveComponentSize().size(48.dp)
+                        .pressFeedback(closeSource, 0.92f).testTag("ai-chat-image-close"),
                     colors = IconButtonDefaults.filledTonalIconButtonColors(
                         containerColor = Color.Black.copy(alpha = 0.56f),
                         contentColor = Color.White,
                     ),
                 ) {
-                    Icon(Icons.Rounded.Close, stringResource(R.string.settings_close), Modifier.size(19.dp))
+                    Icon(Icons.Rounded.Close, stringResource(R.string.settings_close), Modifier.size(22.dp))
                 }
             }
-            Surface(
+            Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
                     .padding(bottom = 20.dp),
-                shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.56f),
-                contentColor = Color.White.copy(alpha = 0.9f),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    stringResource(R.string.ai_chat_image_zoom_hint),
-                    Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                    style = MaterialTheme.typography.labelMedium,
-                )
+                if (pageCount > 1) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilledTonalIconButton(
+                            onClick = { haptics.click(); pageIndex = (pageIndex - 1).coerceAtLeast(0) },
+                            enabled = pageIndex > 0,
+                            modifier = Modifier.minimumInteractiveComponentSize().size(48.dp)
+                                .testTag("ai-chat-image-prev-page"),
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = Color.Black.copy(alpha = 0.56f),
+                                contentColor = Color.White,
+                                disabledContainerColor = Color.Black.copy(alpha = 0.28f),
+                                disabledContentColor = Color.White.copy(alpha = 0.4f),
+                            ),
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, stringResource(R.string.ai_chat_image_prev_page), Modifier.size(24.dp))
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.56f),
+                            contentColor = Color.White,
+                        ) {
+                            Text(
+                                "${pageIndex + 1} / $pageCount",
+                                Modifier.padding(horizontal = 14.dp, vertical = 8.dp).testTag("ai-chat-image-page-indicator"),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                        FilledTonalIconButton(
+                            onClick = { haptics.click(); pageIndex = (pageIndex + 1).coerceAtMost(pageCount - 1) },
+                            enabled = pageIndex < pageCount - 1,
+                            modifier = Modifier.minimumInteractiveComponentSize().size(48.dp)
+                                .testTag("ai-chat-image-next-page"),
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = Color.Black.copy(alpha = 0.56f),
+                                contentColor = Color.White,
+                                disabledContainerColor = Color.Black.copy(alpha = 0.28f),
+                                disabledContentColor = Color.White.copy(alpha = 0.4f),
+                            ),
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, stringResource(R.string.ai_chat_image_next_page), Modifier.size(24.dp))
+                        }
+                    }
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.56f),
+                    contentColor = Color.White.copy(alpha = 0.9f),
+                ) {
+                    Text(
+                        stringResource(R.string.ai_chat_image_zoom_hint),
+                        Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
             }
         }
     }
@@ -1461,28 +1883,16 @@ internal fun AssistantMessage(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth()) {
-        Surface(
-            shape = RoundedCornerShape(topStart = 6.dp, topEnd = 20.dp, bottomEnd = 20.dp, bottomStart = 20.dp),
-            color = colors.surfaceContainerLow,
-            border = BorderStroke(1.dp, colors.outlineVariant),
-        ) {
-            Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (model != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Surface(shape = CircleShape, color = colors.secondaryContainer, contentColor = colors.onSecondaryContainer) {
-                            Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-                                Icon(Icons.Rounded.AutoAwesome, null, Modifier.size(14.dp))
-                            }
-                        }
-                        Text(model, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
-                            color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                ProvideTextStyle(MaterialTheme.typography.bodyLarge) { content() }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (model != null) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Rounded.AutoAwesome, null, Modifier.size(18.dp), tint = colors.primary)
+                Text(model, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge,
+                    color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
-        if (footer != null) Box(Modifier.padding(start = 4.dp)) { footer() }
+        ProvideTextStyle(MaterialTheme.typography.bodyLarge) { content() }
+        footer?.invoke()
     }
 }
 
@@ -1585,8 +1995,13 @@ private fun CourseReviewDialog(
         stackActions = true,
         confirmButton = {
             AppDialogPrimaryButton(onClick = onPreview, enabled = !saving && selectedIds.isNotEmpty(),
-                modifier = Modifier.fillMaxWidth().testTag("ai-chat-preview")) { Text(stringResource(R.string.ai_chat_preview)) }
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("ai-chat-preview"),
+                adaptiveHeight = true) { Text(stringResource(R.string.ai_chat_preview)) }
         },
-        dismissButton = { AppDialogSecondaryButton(onClick = onDismiss, enabled = !saving) { Text(stringResource(R.string.settings_close)) } },
+        dismissButton = {
+            AppDialogSecondaryButton(onClick = onDismiss, enabled = !saving,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                adaptiveHeight = true) { Text(stringResource(R.string.settings_close)) }
+        },
     )
 }

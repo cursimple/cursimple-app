@@ -182,9 +182,12 @@ class WebDavAutoBackupSettingsUiQaTest {
         val activity = compose.activity
         compose.onNodeWithContentDescription(activity.getString(R.string.main_open_drawer)).performClick()
         compose.onNodeWithText(activity.getString(R.string.screen_settings)).performClick()
-        compose.onNodeWithText(activity.getString(R.string.ie_local_backup_title))
-            .performScrollTo()
-            .assertIsDisplayed()
+        compose.onAllNodesWithTextOrEmpty(activity.getString(R.string.main_later))
+        val backup = compose.onNodeWithText(activity.getString(R.string.ie_local_backup_title))
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasText(activity.getString(R.string.ie_local_backup_title))).fetchSemanticsNodes().isNotEmpty()
+        }
+        backup.performScrollTo().assertIsDisplayed()
     }
 
     @Test fun theSwitchRevealsTheKeepCountAndStatusAndPersists() {

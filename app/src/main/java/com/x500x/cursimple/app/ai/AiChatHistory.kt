@@ -17,6 +17,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
@@ -40,7 +41,16 @@ import java.text.SimpleDateFormat
 import java.util.Date
 
 @Composable
-internal fun AiChatHistoryLoading(chats: AiChatSessions, onDismiss: () -> Unit) {
+internal fun AiChatHistoryLoading(chats: AiChatSessions, onDismiss: () -> Unit, standalone: Boolean, navigationButton: @Composable () -> Unit) {
+    if (standalone) {
+        Box(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp, vertical = 4.dp)) {
+            navigationButton()
+            Box(Modifier.align(Alignment.Center)) {
+                if (chats.failed) AiHistoryRetry(chats) else CircularProgressIndicator()
+            }
+        }
+        return
+    }
     Dialog(onDismissRequest = onDismiss) {
         Surface(shape = MaterialTheme.shapes.extraLarge) {
             Box(Modifier.padding(24.dp), contentAlignment = Alignment.Center) {
@@ -80,7 +90,8 @@ internal fun AiChatHistory(chats: AiChatSessions) {
     val entries = chats.all.filterNot { it.empty }.sortedWith(
         compareByDescending<AiChatSession> { it.record.pinned }.thenByDescending { it.record.updated },
     )
-    val results = entries.filter { it.matches(query.trim()) }
+    val term = query.trim()
+    val results = if (term.isEmpty()) entries else entries.filter { it.matches(term) }
     val colors = MaterialTheme.colorScheme
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         AiChatDialogSystemBars()
@@ -91,7 +102,8 @@ internal fun AiChatHistory(chats: AiChatSessions) {
                     AppCircleIconButton(close, Modifier.testTag("ai-history-back")) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.settings_back))
                     }
-                    Text(stringResource(R.string.ai_history_title), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.ai_history_title), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold)
                     AppCircleIconButton(chats::create, Modifier.testTag("ai-history-new")) {
                         Icon(Icons.Rounded.Add, stringResource(R.string.ai_chat_new))
                     }
@@ -113,7 +125,7 @@ internal fun AiChatHistory(chats: AiChatSessions) {
                             color = colors.onSurfaceVariant, modifier = Modifier.testTag("ai-history-empty"))
                     }
                 } else {
-                    LazyColumn(Modifier.weight(1f).testTag("ai-history-list"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyColumn(Modifier.weight(1f).testTag("ai-history-list"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         items(results, key = { it.id }) { chat ->
                             HistoryRow(chat, chat === chats.active, { chats.open(chat) }, { renaming = chat }, { deleting = chat })
                         }
@@ -174,7 +186,7 @@ private fun HistoryRow(chat: AiChatSession, active: Boolean, open: () -> Unit, r
         chat.request != null -> R.string.ai_history_running
         chat.error != null -> R.string.ai_chat_request_failed
         chat.record.unread -> R.string.ai_history_unread
-        chat.message.isNotBlank() || chat.attachmentKey != null -> R.string.ai_history_draft
+        chat.message.isNotBlank() || chat.attachmentKeys.isNotEmpty() -> R.string.ai_history_draft
         else -> null
     }
     val locale = LocalResources.current.configuration.locales[0]
@@ -184,8 +196,8 @@ private fun HistoryRow(chat: AiChatSession, active: Boolean, open: () -> Unit, r
         SimpleDateFormat(pattern, locale).format(Date(chat.record.updated))
     }
     Surface(onClick = open, modifier = Modifier.fillMaxWidth().testTag("ai-history-row"),
-        shape = MaterialTheme.shapes.large, color = if (active) colors.secondaryContainer else colors.surfaceContainerLow,
-        contentColor = if (active) colors.onSecondaryContainer else colors.onSurface) {
+        shape = MaterialTheme.shapes.large, color = if (active) colors.primaryContainer.copy(alpha = 0.55f) else colors.background,
+        contentColor = colors.onSurface) {
         Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -205,7 +217,8 @@ private fun HistoryRow(chat: AiChatSession, active: Boolean, open: () -> Unit, r
                     color = if (status != null) colors.primary else LocalContentColor.current.copy(alpha = 0.78f))
             }
             Box {
-                AppCircleIconButton({ menu = true }, Modifier.testTag("ai-history-actions")) {
+                AppCircleIconButton({ menu = true }, Modifier.testTag("ai-history-actions"), contentColor = colors.onSurfaceVariant,
+                    containerColor = colors.surfaceContainerLow, borderColor = Color.Transparent) {
                     Icon(Icons.Rounded.MoreVert, stringResource(R.string.ai_history_manage, title))
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {

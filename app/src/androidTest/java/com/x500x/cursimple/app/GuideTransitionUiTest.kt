@@ -1,12 +1,14 @@
 package com.x500x.cursimple.app
 
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -14,11 +16,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -27,6 +32,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import com.x500x.cursimple.R
 import com.x500x.cursimple.app.guide.FirstRunGuideDialog
@@ -34,10 +41,16 @@ import com.x500x.cursimple.app.guide.FirstRunPermissionsPage
 import com.x500x.cursimple.app.guide.GuidePreferenceActions
 import com.x500x.cursimple.app.navigation.AnimatedPage
 import com.x500x.cursimple.app.navigation.AnimatedRoutes
+import com.x500x.cursimple.app.navigation.AppBottomBar
+import com.x500x.cursimple.app.navigation.BarTab
 import com.x500x.cursimple.app.theme.ClassScheduleTheme
 import com.x500x.cursimple.core.data.ThemeMode
 import com.x500x.cursimple.core.data.ThemeAccent
 import com.x500x.cursimple.core.data.UserPreferences
+import com.x500x.cursimple.core.data.navigation.AppLayoutSelection
+import com.x500x.cursimple.core.data.navigation.BUILT_IN_BOTTOM_BAR
+import com.x500x.cursimple.core.data.navigation.NavDestination
+import com.x500x.cursimple.core.data.navigation.SHELL_BOTTOM_BAR
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -47,6 +60,81 @@ import org.junit.Test
 class GuideTransitionUiTest {
     @get:Rule val compose = createComposeRule()
     private fun text(id: Int) = InstrumentationRegistry.getInstrumentation().targetContext.getString(id)
+
+    @Test fun navigationSelectionSurvivesPagingAndSkipping() {
+        var visible by mutableStateOf(true)
+        var preferences by mutableStateOf(UserPreferences())
+        compose.setContent {
+            ClassScheduleTheme(ThemeMode.Light, ThemeAccent.Green) {
+                if (visible) FirstRunGuideDialog(
+                    preferences = preferences,
+                    actions = guideActions(appLayout = { preferences = preferences.copy(appLayout = it) }),
+                    onFinish = { visible = false },
+                )
+            }
+        }
+        compose.onNodeWithTag("first-run-navigation").assertIsDisplayed()
+        compose.onNodeWithTag("layout-drawer").assertIsSelected()
+        capture("guide-navigation-drawer")
+        compose.onNodeWithTag("layout-bottom-bar").performScrollTo().performClick().assertIsSelected()
+        capture("guide-navigation-bottom")
+        compose.onNodeWithText(text(R.string.guide_next)).performClick()
+        compose.onNodeWithTag("first-run-scope").assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.guide_previous)).performClick()
+        compose.onNodeWithTag("layout-bottom-bar").assertIsSelected()
+        compose.onNodeWithText(text(R.string.guide_skip)).performClick()
+        compose.onNodeWithTag("first-run-guide").assertDoesNotExist()
+        assertEquals(BUILT_IN_BOTTOM_BAR, preferences.appLayout)
+    }
+
+    @Test fun replayAndSkipLeaveTheActiveComponentAndItsOrderIntact() {
+        val custom = AppLayoutSelection("layout", SHELL_BOTTOM_BAR, listOf(NavDestination.Schedule, NavDestination.Components))
+        val preferences = UserPreferences(firstRunGuideCompleted = true, appLayout = custom)
+        var visible by mutableStateOf(true)
+        compose.setContent {
+            ClassScheduleTheme(ThemeMode.Dark, ThemeAccent.Purple) {
+                if (visible) FirstRunGuideDialog(
+                    preferences = preferences,
+                    actions = guideActions(appLayout = { error("Replaying the guide must not replace the active layout") }),
+                    onFinish = { visible = false },
+                )
+            }
+        }
+        compose.onNodeWithTag("layout-bottom-bar").performScrollTo().assertIsSelected().performClick()
+        compose.onNodeWithText(text(R.string.settings_sidebar_component_layout), useUnmergedTree = true).assertIsDisplayed()
+        capture("guide-navigation-component")
+        compose.onNodeWithText(text(R.string.guide_skip)).performClick()
+        compose.onNodeWithTag("first-run-guide").assertDoesNotExist()
+    }
+
+    @Test fun builtInTabsStayTouchableInANarrowWindowWithLargeText() {
+        var selected by mutableStateOf<BarTab>(BarTab.Me)
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1.3f)) {
+                ClassScheduleTheme(ThemeMode.Dark, ThemeAccent.Purple) {
+                    AppBottomBar(
+                        items = BUILT_IN_BOTTOM_BAR.items,
+                        selected = selected,
+                        meBadge = true,
+                        onSelect = { selected = it },
+                        modifier = Modifier.width(320.dp),
+                    )
+                }
+            }
+        }
+        BUILT_IN_BOTTOM_BAR.items.forEach { destination ->
+            val tab = compose.onNodeWithTag("bar-tab-${destination.id}")
+            val bounds = tab.getBoundsInRoot()
+            assertTrue(bounds.right - bounds.left >= 48.dp && bounds.bottom - bounds.top >= 48.dp)
+            tab.performTouchInput { click() }.assertIsSelected()
+            assertEquals(BarTab.Destination(destination), selected)
+        }
+        compose.onNodeWithTag("bar-tab-me").performTouchInput { click() }.assertIsSelected()
+        compose.onNodeWithTag("me-update-dot", useUnmergedTree = true).assertIsDisplayed()
+        val bar = compose.onNodeWithTag("bottom-bar").captureToImage().asAndroidBitmap()
+        ScreenshotCapture.save(bar, routeScreenshot("bar-built-in-320-large-text"))
+    }
 
     @Test fun selectingScopeAndThemeUpdatesThePreviewAndSurvivesNavigation() {
         var visible by mutableStateOf(true)
@@ -71,8 +159,9 @@ class GuideTransitionUiTest {
                 }
             }
         }
+        compose.onNodeWithText(text(R.string.guide_next)).performClick()
         compose.onNodeWithTag("first-run-preview").assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.guide_scope_current), useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.guide_scope_current), useUnmergedTree = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText(text(R.string.guide_scope_total), useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithTag("guide-scope-true").assertIsSelected()
         capture("guide-full")
@@ -116,7 +205,8 @@ class GuideTransitionUiTest {
         if (skip.isDisplayed()) skip.performClick()
         else compose.onNodeWithText(text(R.string.guide_continue_to_demo)).performClick()
         compose.onNodeWithTag("first-run-permissions").assertDoesNotExist()
-        compose.onNodeWithTag("first-run-preview").assertIsDisplayed()
+        compose.onNodeWithTag("first-run-navigation").assertIsDisplayed()
+        compose.onNodeWithTag("layout-drawer").assertIsSelected()
     }
 
     @Test fun reminderPreviewChangesIndependentlyAndDemosCanBeSwitched() {
@@ -135,7 +225,10 @@ class GuideTransitionUiTest {
                 )
             }
         }
-        repeat(3) { compose.onNodeWithText(text(R.string.guide_next)).performClick() }
+        listOf("scope", "theme", "layout", "daily").forEach { page ->
+            compose.onNodeWithText(text(R.string.guide_next)).performClick()
+            compose.onNodeWithTag("first-run-$page").assertIsDisplayed()
+        }
         compose.onNodeWithTag("first-run-preview").assertContentDescriptionEquals(text(R.string.guide_daily_preview))
         compose.onNodeWithText(text(R.string.settings_display_teacher_title)).performScrollTo().assertIsDisplayed()
         capture("guide-daily")
@@ -254,11 +347,13 @@ class GuideTransitionUiTest {
     }
 
     private fun guideActions(
+        appLayout: (AppLayoutSelection?) -> Unit = {},
         totalSchedule: (Boolean) -> Unit = {},
         themeMode: (ThemeMode) -> Unit = {},
         themeAccent: (ThemeAccent) -> Unit = {},
         eventReminder: (Boolean) -> Unit = {},
     ) = GuidePreferenceActions(
+        appLayout = appLayout,
         themeMode = themeMode,
         themeAccent = themeAccent,
         customAccent = {},

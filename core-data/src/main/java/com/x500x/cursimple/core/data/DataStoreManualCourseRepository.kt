@@ -92,6 +92,31 @@ class DataStoreManualCourseRepository(
         editCourseFor(termId, course.id) { course }
     }
 
+    override suspend fun saveEdits(courses: List<CourseItem>) {
+        val termId = termProfileRepository?.activeTermId().orEmpty()
+        store.edit { prefs ->
+            val merged = mergeCourseEdits(decode(prefs, termId), courses)
+            prefs[coursesKey(termId)] = json.encodeToString(serializer, merged)
+        }
+    }
+
+    override suspend fun saveEditsFor(
+        termId: String,
+        courses: List<CourseItem>,
+        allowedInsertIds: Set<String>,
+    ): List<CourseItem> {
+        val resolvedTermId = termId.ifBlank { termProfileRepository?.activeTermId().orEmpty() }
+        var persisted = emptyList<CourseItem>()
+        store.edit { prefs ->
+            val result = mergeCourseEditsChecked(decode(prefs, resolvedTermId), courses, allowedInsertIds)
+            persisted = result.persisted
+            if (persisted.isNotEmpty()) {
+                prefs[coursesKey(resolvedTermId)] = json.encodeToString(serializer, result.merged)
+            }
+        }
+        return persisted
+    }
+
     suspend fun editCourseFor(
         termId: String,
         courseId: String,

@@ -1,19 +1,9 @@
 package com.x500x.cursimple.feature.widget
 
 import android.content.Context
-import com.x500x.cursimple.core.data.DataStoreManualCourseRepository
-import com.x500x.cursimple.core.data.DataStoreScheduleRepository
-import com.x500x.cursimple.core.data.DataStoreUserPreferencesRepository
-import com.x500x.cursimple.core.data.event.DataStoreScheduleEventRepository
-import com.x500x.cursimple.core.data.term.DataStoreTermProfileRepository
-import com.x500x.cursimple.core.data.widget.DataStoreWidgetPreferencesRepository
 import com.x500x.cursimple.core.data.widget.WidgetThemePreferences
 import com.x500x.cursimple.core.data.widget.classSlotLabelOfIndex
 import com.x500x.cursimple.core.data.widget.classSlotLabelText
-import com.x500x.cursimple.core.data.widget.resolveAccent
-import com.x500x.cursimple.core.data.widget.resolveThemeMode
-import com.x500x.cursimple.core.kernel.model.allCoursesWith
-import kotlinx.coroutines.flow.first
 import java.time.LocalDate
 import java.time.YearMonth
 
@@ -33,27 +23,17 @@ internal data class CalendarWidgetData(
 
 internal object CalendarWidgetDataSource {
 
-    suspend fun load(context: Context, appWidgetId: Int): CalendarWidgetData {
-        val appContext = context.applicationContext
-        val termProfiles = DataStoreTermProfileRepository(appContext)
-        val userPrefs = DataStoreUserPreferencesRepository(appContext).preferencesFlow.first()
-        val widgetPrefs = DataStoreWidgetPreferencesRepository(appContext)
-        val timingProfile = widgetPrefs.timingProfileFlow.first()
-        val widgetTheme = widgetPrefs.themePreferencesFlow.first()
-            .resolveAccent(userPrefs.themeAccent, userPrefs.themeCustomColorArgb)
-            .resolveThemeMode(userPrefs.themeMode)
-        val clock = userPrefs.widgetClock()
+    suspend fun load(context: Context, batch: WidgetScheduleBatch, mode: CalendarWidgetMode, offset: Int): CalendarWidgetData {
+        val snapshot = batch.read(context)
+        val userPrefs = snapshot.prefs
+        val timingProfile = snapshot.timing
+        val widgetTheme = snapshot.theme
+        val clock = snapshot.clock
         val now = clock.now
-        val today = now.toLocalDate()
-        val termStart = resolveWidgetTermStartDate(termProfiles, timingProfile, userPrefs.termStartDate)
-        val schedule = DataStoreScheduleRepository(appContext, termProfiles).scheduleFlow.first()
-        val manual = DataStoreManualCourseRepository(appContext, termProfiles).manualCoursesFlow.first()
-        val courseIndex = WidgetCourseIndex(schedule.allCoursesWith(manual))
-        val events = if (widgetTheme.showEvents) {
-            DataStoreScheduleEventRepository(appContext, termProfiles).eventsFlow.first()
-        } else {
-            emptyList()
-        }
+        val today = clock.today
+        val termStart = snapshot.termStart
+        val courseIndex = snapshot.courseIndex
+        val events = batch.events(context)
 
         fun dayOf(date: LocalDate): CalendarDay {
             val resolved = resolveWidgetScheduleDay(
@@ -76,8 +56,6 @@ internal object CalendarWidgetDataSource {
             )
         }
 
-        val mode = CalendarWidgetState.mode(appContext, appWidgetId)
-        val offset = CalendarWidgetState.offset(appContext, appWidgetId, today.toString())
         return when (mode) {
             CalendarWidgetMode.Week -> {
                 val weekStart = weekStartOf(today).plusWeeks(offset.toLong())
@@ -105,7 +83,7 @@ internal object CalendarWidgetDataSource {
                     ),
                     month = null,
                     widgetTheme = widgetTheme,
-                    termId = termProfiles.activeTermId(),
+                    termId = snapshot.termId,
                     refreshAtMillis = clock.nextRefresh {
                         if (days.any { it.isToday && !it.onHoliday }) {
                             rows.forEach { span(looseClock(it.startTime), looseClock(it.endTime), soon = false) }

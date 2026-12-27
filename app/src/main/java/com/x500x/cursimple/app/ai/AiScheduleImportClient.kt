@@ -75,6 +75,8 @@ class AiScheduleImportClient(
         clarificationText: ((AiImportException) -> String?)? = null,
         today: LocalDate = LocalDate.now(),
         replyLanguage: String = Locale.getDefault().toLanguageTag(),
+        localLookupReply: ((AiScheduleSource) -> AiScheduleTurn)? = null,
+        position: AiAttachmentPosition? = null,
         onUpdate: (AiChatStreamUpdate) -> Unit,
     ): AiScheduleTurn = coroutineScope {
         val partial = MutableStateFlow<AiChatStreamUpdate?>(null)
@@ -85,7 +87,7 @@ class AiScheduleImportClient(
             }
         }
         try {
-            requestTurn(image, config, turns, prompt, termContext, newAttachment, mcpToolExecutor, clarificationText, today, replyLanguage) {
+            requestTurn(image, config, turns, prompt, termContext, newAttachment, mcpToolExecutor, clarificationText, today, replyLanguage, localLookupReply, position) {
                 partial.value = it
             }
         } finally {
@@ -107,14 +109,16 @@ class AiScheduleImportClient(
         clarificationText: ((AiImportException) -> String?)? = null,
         today: LocalDate = LocalDate.now(),
         replyLanguage: String = Locale.getDefault().toLanguageTag(),
+        localLookupReply: ((AiScheduleSource) -> AiScheduleTurn)? = null,
+        position: AiAttachmentPosition? = null,
         onText: ((AiChatStreamUpdate) -> Unit)?,
     ): AiScheduleTurn = withContext(Dispatchers.Default) {
-        val intent = aiChatIntent(prompt, turns, newAttachment)
+        val intent = aiChatIntent(prompt, turns, newAttachment, answeringAttachment = !newAttachment && position != null)
         aiImportRequire(config.apiUrl.isNotBlank() && config.apiKey.isNotBlank(), R.string.ai_error_config_incomplete)
         val endpoint = normalizeAiEndpoint(config.apiUrl)
         val responses = URI(endpoint).path.endsWith("/responses", ignoreCase = true)
         val streaming = onText != null
-        val source = image.takeIf { newAttachment || intent.canDraft }
+        val source = image.takeIf { newAttachment || intent.canDraft || intent.revisitAttachment }
         val completed = linkedSetOf<String>()
         var reasoning = ""
         suspend fun runTool(name: String, args: JsonObject, batch: AiImportBatch? = null): JsonObject {
@@ -130,27 +134,25 @@ class AiScheduleImportClient(
                 onText?.invoke(AiChatStreamUpdate(reasoning = reasoning, mcpCalls = completed.toList()))
             }
         }
-        val schedule = if (!newAttachment && turns.lastOrNull()?.question == null) {
+        val schedule = if (executor != null && !newAttachment) {
             intent.readScheduleSource(prompt, today, termContext) { name, args -> runTool(name, args) }
         } else null
+        if (schedule?.lookup != null && localLookupReply != null &&
+            (schedule.lookup.clarification != null || schedule.context.length > MAX_AI_TOOL_RESULT_CHARS)
+        ) return@withContext localLookupReply(schedule)
         if (schedule != null) aiImportRequire(schedule.context.length <= MAX_AI_TOOL_RESULT_CHARS, R.string.ai_chat_schedule_unavailable)
-        val history = when {
-            schedule != null -> emptyList()
-            intent.canDraft -> turns.filter { it.updatesDraft || intent.tools.containsAll(it.mcpCalls) }
-            else -> turns.takeLastWhile {
-                !it.updatesDraft && it.sourceKey == null && it.settings.isEmpty() &&
-                    (it.mcpCalls.isNotEmpty() && intent.tools.containsAll(it.mcpCalls) || !it.localSchedule && it.mcpCalls.isEmpty())
-            }
-        }
+        val history = turns.chatContext(prompt, intent, newAttachment, schedule != null)
         fun initialBody(tools: Set<String>) = buildAiConversationRequest(
             endpoint, config.model, source?.dataUrl, history, prompt, if (intent.needsTiming) termContext else "",
             newAttachment, source?.previousDataUrl,
             stream = streaming, streamUsage = streaming, reasoningSummary = streaming,
             documentName = source?.documentName, documentText = source?.documentText,
             extraImageUrls = source?.extraImageUrls.orEmpty(), tools = tools, allowDraft = intent.canDraft,
-            scheduleSource = schedule, replyLanguage = replyLanguage,
+            scheduleSource = schedule, replyLanguage = replyLanguage, position = position,
         )
-        var body = initialBody(if (executor == null || schedule != null) emptySet() else intent.tools)
+        val exposedTools = if (executor == null || schedule != null) emptySet()
+            else if (source != null) intent.tools - aiImportTools else intent.tools
+        var body = initialBody(exposedTools)
         val calls = linkedMapOf<String, Pair<AiPendingToolCall, String>>()
         var usage: AiTokenUsage? = null
         fun finish(parse: () -> AiScheduleTurn): AiScheduleTurn {
@@ -171,7 +173,8 @@ class AiScheduleImportClient(
             return turn.copy(usage = usage, reasoning = reasoning, mcpCalls = completed.toList(),
                 previewWeek = schedule?.previewWeek, showTimetables = schedule?.showTimetables == true,
                 targetTermId = if (schedule == null) turn.targetTermId else schedule.targetTermId,
-                draftQuestion = intent.canDraft && turn.question != null)
+                draftQuestion = intent.canDraft && turn.question != null,
+                lookup = schedule?.courseLookup, queryDate = schedule?.queryDate)
         }
         fun publish(update: AiChatStreamUpdate) {
             onText?.invoke(update.copy(
@@ -201,16 +204,19 @@ class AiScheduleImportClient(
                     parseAiScheduleTurn(prompt, result.text, json, readOnly = !intent.canDraft)
                 }
             }
-            if (executor == null || "tools" !in body || result.toolCalls.none { it.name in intent.tools }) {
+            if (executor == null || "tools" !in body || result.toolCalls.none { it.name in exposedTools }) {
                 aiImportError(R.string.ai_chat_tool_blocked)
             }
             if (rounds == MAX_AI_MCP_TOOL_ROUNDS) aiImportError(R.string.ai_chat_failed)
             aiImportRequire(result.toolCalls.size <= MAX_AI_CALLS_PER_ROUND, R.string.ai_chat_failed)
             val unique = result.toolCalls.distinctBy(AiPendingToolCall::callId)
             aiImportRequire(unique.size == result.toolCalls.size, R.string.ai_chat_failed)
-            val imports = unique.count { it.name in aiImportTools && it.name in intent.tools }
+            val imports = unique.count { it.name in aiImportTools && it.name in exposedTools }
             val batch = if (imports > 0) AiImportBatch() else null
-            val roundExecutor: AiMcpToolExecutor = { name, args -> runTool(name, args, batch) }
+            val roundExecutor: AiMcpToolExecutor = { name, args ->
+                if (name !in exposedTools) fail("This action was not requested.")
+                runTool(name, args, batch)
+            }
             val outputs = unique.map { call ->
                 val previous = calls[call.callId]
                 aiImportRequire(previous == null || previous.first == call, R.string.ai_chat_failed)
@@ -247,6 +253,11 @@ class AiScheduleImportClient(
                 readAiEventStream(body.source(), json, MAX_AI_RESPONSE_BYTES, config.apiKey, response.aiRequestId(), publish)
             } else {
                 val root = readResponseObject(response, config.apiKey)
+                val finish = root["choices"]?.asArrayOrNull()?.firstOrNull()?.asObjectOrNull()
+                    ?.get("finish_reason")?.asTextOrNull()
+                if (finish == "length" || finish == "content_filter") {
+                    throw aiUpstreamError(buildJsonObject { put("code", finish) }, null, config.apiKey, response.aiRequestId())
+                }
                 val calls = extractAiToolCalls(root, responses)
                 AiTextResponse(if (calls.isEmpty()) extractAiTextContent(root) else "", root.aiTokenUsage(), root.aiReasoningText(), calls)
             }
@@ -283,13 +294,13 @@ class AiScheduleImportClient(
             .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
         val startedNanos = System.nanoTime()
-        val reply = requestText(request, config.timeoutSeconds.coerceAtMost(30)) { response ->
+        requestText(request, config.timeoutSeconds.coerceAtMost(30)) { response ->
             if (!response.isSuccessful) throw readUpstreamError(response, config.apiKey)
             val root = readResponseObject(response, config.apiKey)
-            extractAiTextContent(root).trim().take(60)
+            extractAiTextContent(root)
         }
         val elapsedMs = ((System.nanoTime() - startedNanos) / 1_000_000L).coerceAtLeast(1L)
-        return AiConnectionTestResult(model = model, elapsedMs = elapsedMs, replyPreview = reply)
+        return AiConnectionTestResult(model = model, elapsedMs = elapsedMs)
     }
 
     private fun readResponseObject(response: Response, apiKey: String): JsonObject {
@@ -341,6 +352,7 @@ class AiScheduleImportClient(
             if (stream == null) aiImportError(R.string.ai_error_open_image)
             BitmapFactory.decodeStream(stream, null, bounds)
         }
+        aiImportRequire(bounds.outWidth > 0 && bounds.outHeight > 0, R.string.ai_error_image_format)
         val decodeOptions = BitmapFactory.Options().apply {
             inSampleSize = aiImageSampleSize(bounds.outWidth, bounds.outHeight, MAX_IMAGE_SIDE)
         }
@@ -352,13 +364,10 @@ class AiScheduleImportClient(
         val bitmap = applyExifOrientation(uri, decoded)
         val scaled = bitmap.scaleDown(MAX_IMAGE_SIDE)
         if (scaled !== bitmap) bitmap.recycle()
-        var preview: Bitmap? = null
         return try {
-            val dataUrl = scaled.aiJpegUrl(JPEG_QUALITY, R.string.ai_error_image_format)
-            preview = scaled.scaleDown(1600)
-            PreparedAiScheduleImage(dataUrl, preview)
+            PreparedAiScheduleImage(scaled.aiJpegUrl(JPEG_QUALITY, R.string.ai_error_image_format))
         } finally {
-            if (preview !== scaled) scaled.recycle()
+            scaled.recycle()
         }
     }
 
@@ -398,7 +407,7 @@ class AiScheduleImportClient(
     }
 
     private companion object {
-        const val MAX_IMAGE_SIDE = 1800
+        const val MAX_IMAGE_SIDE = 2400
         const val JPEG_QUALITY = 90
         // Limit schedule JSON responses to 2 MiB.
         const val MAX_AI_RESPONSE_BYTES = 2L * 1024 * 1024
@@ -996,7 +1005,6 @@ internal fun normalizeAiEndpoint(rawUrl: String): String {
 internal data class AiConnectionTestResult(
     val model: String,
     val elapsedMs: Long,
-    val replyPreview: String = "",
 )
 
 internal fun buildAiConnectionTestRequest(endpoint: String, model: String): JsonObject {

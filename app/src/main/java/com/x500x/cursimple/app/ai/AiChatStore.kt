@@ -3,6 +3,7 @@ package com.x500x.cursimple.app.ai
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
+import com.x500x.cursimple.core.kernel.model.CourseItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -16,6 +17,16 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+
+@Serializable
+internal data class AiImportReceipt(
+    val termId: String,
+    val termName: String,
+    val courses: List<CourseItem>,
+    val savedAt: Long = System.currentTimeMillis(),
+) {
+    fun preview() = AiChatPreviewRequest(courses, alreadyAppended = true, termId = termId)
+}
 
 @Serializable
 internal data class AiChatRecord(
@@ -33,11 +44,21 @@ internal data class AiChatRecord(
     val selection: Set<String> = emptySet(),
     val newTerm: Boolean = false,
     val answers: Set<String> = emptySet(),
+    val imports: List<AiImportReceipt> = emptyList(),
+    val extraAttachments: List<String> = emptyList(),
+    val beforeEditExtras: List<String> = emptyList(),
+    val replyTo: Long? = null,
+    val reviewId: Long? = null,
+    val pausedBatch: List<AiAttachmentPosition> = emptyList(),
+    val otherSelections: Map<Long, Set<String>> = emptyMap(),
+    val otherNewTerms: Set<Long> = emptySet(),
 ) {
-    val hasContent get() = turns.isNotEmpty() || draft.isNotBlank() || attachment != null || name.isNotBlank() || pinned
+    val attachmentKeys get() = listOfNotNull(attachment) + extraAttachments
+    val hasContent get() = turns.isNotEmpty() || imports.isNotEmpty() || draft.isNotBlank() || attachmentKeys.isNotEmpty() || name.isNotBlank() || pinned
     val files: Set<String> get() = buildSet {
         turns.mapNotNullTo(this) { it.sourceKey }
-        attachment?.let(::add)
+        addAll(attachmentKeys)
+        addAll(beforeEditExtras)
         beforeEdit?.second?.let(::add)
     }
 }
@@ -96,7 +117,8 @@ internal class AiChatStore(private val root: File) {
         check(directory.isDirectory || directory.mkdirs())
         val chat = File(directory, "chat")
         if (images.isEmpty() && previous?.id == record.id && previous.turns === record.turns &&
-            previous.attachment == record.attachment && previous.beforeEdit?.second == record.beforeEdit?.second
+            previous.attachmentKeys == record.attachmentKeys && previous.beforeEdit?.second == record.beforeEdit?.second &&
+            previous.beforeEditExtras == record.beforeEditExtras
         ) {
             encrypt(chat, json.encodeToString(record))
             return@withContext

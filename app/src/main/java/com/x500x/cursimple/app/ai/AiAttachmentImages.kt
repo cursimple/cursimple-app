@@ -9,6 +9,8 @@ import kotlinx.serialization.Transient
 import java.io.ByteArrayOutputStream
 import java.util.UUID
 
+internal const val AI_ATTACHMENT_LIMIT = 10
+
 @Serializable
 internal data class PreparedAiScheduleImage(
     val dataUrl: String,
@@ -19,23 +21,36 @@ internal data class PreparedAiScheduleImage(
     val documentText: String? = null,
     val extraImageUrls: List<String> = emptyList(),
     val key: String = UUID.randomUUID().toString(),
+    val documentTruncated: Boolean = false,
 ) {
     val documentLabel: String? get() = documentName?.let { name ->
         documentFormat?.let { "$it  $name" } ?: name
     }
 
-    fun withPreview(): PreparedAiScheduleImage {
-        if (dataUrl.isBlank() || preview != null) return this
-        val bytes = Base64.decode(dataUrl.substringAfter(','), Base64.DEFAULT)
-        val limit = if (documentName != null) 720 else 1600
-        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-        options.inJustDecodeBounds = false
-        options.inSampleSize = 1
-        while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > limit * 2) options.inSampleSize *= 2
-        val bitmap = checkNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options))
-        return copy(preview = bitmap.scaleDown(limit))
+    val imageUrls: List<String> get() = buildList {
+        if (dataUrl.isNotBlank()) add(dataUrl)
+        addAll(extraImageUrls.filter(String::isNotBlank))
     }
+
+    fun withPreview(limit: Int = if (documentName != null) 720 else 1600): PreparedAiScheduleImage {
+        if (dataUrl.isBlank() || preview != null) return this
+        val scaled = decodeAiDataUrlBitmap(dataUrl, limit) ?: error("Could not decode image preview")
+        return copy(preview = scaled)
+    }
+}
+
+internal fun decodeAiDataUrlBitmap(dataUrl: String, limit: Int = 1600): Bitmap? {
+    if (dataUrl.isBlank()) return null
+    val bytes = Base64.decode(dataUrl.substringAfter(','), Base64.DEFAULT)
+    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    options.inJustDecodeBounds = false
+    options.inSampleSize = 1
+    while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > limit * 2) options.inSampleSize *= 2
+    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
+    val scaled = bitmap.scaleDown(limit)
+    if (scaled !== bitmap) bitmap.recycle()
+    return scaled
 }
 
 internal fun Bitmap.aiJpegUrl(quality: Int, error: Int): String {

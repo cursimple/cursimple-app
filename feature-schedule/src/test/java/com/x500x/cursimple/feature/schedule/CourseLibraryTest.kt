@@ -326,7 +326,7 @@ class CourseLibraryTest {
             weekLocations = mapOf(3 to "B202", 4 to "B202"),
             weekTeachers = mapOf(4 to "李老师"),
         )
-        val variants = groupCourseLibrary(buildCourseLibrary(emptyList(), listOf(math))).single().variants
+        val variants = groupCourseLibrary(buildCourseLibrary(emptyList(), listOf(math))).map { it.variants.single() }
 
         assertEquals(listOf(listOf(1, 2, 5, 6, 7, 8), listOf(3), listOf(4)), variants.map { it.weeks })
         assertEquals(listOf(emptySet(), setOf(VariantField.Location), setOf(VariantField.Location, VariantField.Teacher)), variants.map { it.changed })
@@ -349,10 +349,43 @@ class CourseLibraryTest {
     @Test
     fun `a course without listed weeks keeps a remaining-weeks variant`() {
         val math = course("m", "高数", location = "A101").copy(weekLocations = mapOf(5 to "B202"))
-        val variants = groupCourseLibrary(buildCourseLibrary(emptyList(), listOf(math))).single().variants
+        val variants = groupCourseLibrary(buildCourseLibrary(emptyList(), listOf(math))).map { it.variants.single() }
 
         assertEquals(listOf(emptyList<Int>(), listOf(5)), variants.map { it.weeks })
         assertEquals("B202", variants[1].location)
+    }
+
+    @Test fun `only the remaining slot is editable and its time is no longer a change`() {
+        val first = course("a", "Algebra", dayOfWeek = 1)
+        val second = course("b", "Algebra", dayOfWeek = 3).copy(weeks = listOf(4, 3, 4))
+        val catalog = prepareCourseCatalog(buildCourseLibrary(emptyList(), listOf(first, second)),
+            CourseSortMode.ByWeekday, listOf(1, 2, 3, 4, 5))
+        val visible = filterCourseCards(catalog, CourseLibraryFilters(weekdays = setOf(3)), "", emptySet(), false, emptySet()).single()
+        assertTrue(visible.editTarget.separateSlot)
+        assertEquals(listOf(second), visible.editTarget.courses)
+        assertEquals(listOf(3, 4), visible.variants.single().weeks)
+        assertTrue(visible.variants.single().changed.isEmpty())
+        assertEquals(listOf(first, second), catalog.single().editTarget.courses)
+    }
+
+    @Test fun `hiding the first slot keeps the remaining courses in timetable order`() {
+        val entries = buildCourseLibrary(emptyList(), listOf(
+            course("m1", "Math", dayOfWeek = 1), course("p", "Physics", dayOfWeek = 2), course("m2", "Math", dayOfWeek = 3),
+        ))
+        val catalog = prepareCourseCatalog(entries, CourseSortMode.ByWeekday, (1..7).toList())
+        val visible = filterCourseCards(catalog, CourseLibraryFilters(weekdays = setOf(2, 3)), "", emptySet(), false, emptySet())
+        assertEquals(listOf("p", "m2"), visible.map { it.main.course.id })
+    }
+
+    @Test fun `event order follows next date then start time and keeps past events newest first`() {
+        val today = java.time.LocalDate.of(2026, 10, 5)
+        val recurring = event("weekly").copy(repeatWeekly = true, repeatUntil = "2026-10-09")
+        val expired = recurring.copy(id = "ended", repeatUntil = "2026-10-02")
+        val picked = event("picked").copy(weekDates = listOf("2026-09-25", "2026-10-08"))
+        val early = event("early").copy(date = "2026-10-09", startTime = "08:00")
+        val recent = event("recent").copy(date = "2026-10-01")
+        val ordered = chronologicalLibraryEvents(listOf(expired, recurring, recent, picked, early), today)
+        assertEquals(listOf(picked, early, recurring, recent, expired), ordered)
     }
 
     @Test

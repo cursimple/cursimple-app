@@ -9,7 +9,13 @@ import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
+import androidx.compose.foundation.layout.safeDrawingPadding
+import kotlinx.coroutines.CancellationException
 import androidx.compose.ui.platform.testTag
 import com.x500x.cursimple.feature.schedule.TermStats
 import com.x500x.cursimple.feature.schedule.TermStatsContent
@@ -120,14 +126,12 @@ fun TermManagementScreen(
     onMerge: (ids: List<String>, name: String) -> Unit = { _, _ -> },
     onMergeWithAlignment: ((ids: List<String>, name: String, alignment: TermMergeAlignment, anchorTermId: String) -> Unit)? = null,
     onCopy: (sourceId: String, name: String, startDate: LocalDate?, keepReminders: Boolean) -> Unit = { _, _, _, _ -> },
-    loadStats: (termId: String, onResult: (TermStats?) -> Unit) -> Unit = { _, _ -> },
+    loadStats: suspend (termId: String) -> TermStats? = { null },
     onArchive: (id: String, archived: Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     var copyTarget by remember { mutableStateOf<TermProfile?>(null) }
-    var statsTarget by remember { mutableStateOf<TermProfile?>(null) }
-    var statsResult by remember { mutableStateOf<TermStats?>(null) }
-    var statsLoaded by remember { mutableStateOf(false) }
+    var statsId by rememberSaveable { mutableStateOf<String?>(null) }
     val liveTerms = remember(state.terms) { state.terms.filterNot { it.archived } }
     val archivedTerms = remember(state.terms) { state.terms.filter { it.archived } }
     var showCreateSheet by rememberSaveable { mutableStateOf(false) }
@@ -299,7 +303,8 @@ fun TermManagementScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding)
-                    .padding(horizontal = 16.dp),
+                    .padding(horizontal = 16.dp)
+                    .testTag("term-list"),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 12.dp),
             ) {
@@ -334,7 +339,7 @@ fun TermManagementScreen(
                             onDelete = { deleteTarget = term },
                             canDelete = state.terms.size > 1,
                             onCopy = { copyTarget = term },
-                            onStats = { statsTarget = term },
+                            onStats = { statsId = term.id },
                             onArchive = { onArchive(term.id, true) },
                             canArchive = term.id != state.activeTermId,
                         )
@@ -365,7 +370,7 @@ fun TermManagementScreen(
                                 onDelete = { deleteTarget = term },
                                 canDelete = state.terms.size > 1,
                                 archived = true,
-                                onStats = { statsTarget = term },
+                                onStats = { statsId = term.id },
                                 onArchive = { onArchive(term.id, false) },
                             )
                         }
@@ -386,20 +391,12 @@ fun TermManagementScreen(
         )
     }
 
-    statsTarget?.let { term ->
-        LaunchedEffect(term.id) {
-            statsLoaded = false
-            statsResult = null
-            loadStats(term.id) { stats ->
-                statsResult = stats
-                statsLoaded = true
-            }
-        }
+    statsId?.let { id -> state.terms.firstOrNull { it.id == id } }?.let { term ->
         TermStatsDialog(
-            termName = term.name,
-            loaded = statsLoaded,
-            stats = statsResult,
-            onDismiss = { statsTarget = null },
+            term = term,
+            loadStats = loadStats,
+            onPickDate = { pickDateTarget = term },
+            onDismiss = { statsId = null },
         )
     }
 
@@ -599,6 +596,7 @@ private fun TermRow(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .testTag("term-row-${term.id}")
             .pressFeedback(press)
             .clip(RoundedCornerShape(20.dp))
             .clickable(interactionSource = press, indication = LocalIndication.current) {
@@ -1402,19 +1400,40 @@ private fun CopyTermDialog(
 /** Statistics of one term, full screen with a close button. The numbers come from the same scheduling rules as the timetable. */
 @Composable
 private fun TermStatsDialog(
-    termName: String,
-    loaded: Boolean,
-    stats: TermStats?,
+    term: TermProfile,
+    loadStats: suspend (String) -> TermStats?,
+    onPickDate: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
+        // Keep the load and its observer in the dialog's composition, including fast, cached reads.
+        var attempt by remember { mutableStateOf(0) }
+        var result by remember(term, attempt) { mutableStateOf<Result<TermStats?>?>(null) }
+        LaunchedEffect(term, attempt) {
+            result = try {
+                Result.success(loadStats(term.id))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Result.failure(failure)
+            }
+        }
+        val view = LocalView.current
+        val light = MaterialTheme.colorScheme.background.luminance() > 0.5f
+        SideEffect {
+            val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = light
+                isAppearanceLightNavigationBars = light
+            }
+        }
         Surface(modifier = Modifier.fillMaxSize().testTag("term-stats-dialog"), color = MaterialTheme.colorScheme.background) {
-            Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+            Column(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -1422,24 +1441,34 @@ private fun TermStatsDialog(
                         Icon(Icons.Rounded.Close, contentDescription = stringResource(com.x500x.cursimple.feature.schedule.R.string.schedule_action_close))
                     }
                     Text(
-                        text = stringResource(R.string.term_stats_title, termName),
+                        text = stringResource(R.string.term_stats_title, term.name),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
                 }
-                if (!loaded) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        androidx.compose.material3.CircularProgressIndicator()
+                val loaded = result
+                val stats = loaded?.getOrNull()
+                when {
+                    loaded == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
                     }
-                } else {
-                    val fallback = stringResource(com.x500x.cursimple.feature.schedule.R.string.stats_no_term)
-                    if (stats == null) {
-                        Text(fallback, modifier = Modifier.padding(16.dp).testTag("term-stats-empty"))
-                    } else {
-                        TermStatsContent(stats, modifier = Modifier.fillMaxSize())
+                    stats == null -> Column(
+                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp).testTag("term-stats-empty"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+                    ) {
+                        val failed = loaded.isFailure
+                        Icon(Icons.Rounded.CalendarMonth, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary)
+                        Text(stringResource(if (failed) com.x500x.cursimple.feature.schedule.R.string.stats_load_failed
+                            else com.x500x.cursimple.feature.schedule.R.string.stats_no_term))
+                        AppOutlinedButton(onClick = { if (failed) attempt++ else onPickDate() }) {
+                            Text(stringResource(if (failed) R.string.ie_retry else R.string.term_action_date))
+                        }
                     }
+                    else -> TermStatsContent(stats, modifier = Modifier.fillMaxSize())
                 }
             }
         }

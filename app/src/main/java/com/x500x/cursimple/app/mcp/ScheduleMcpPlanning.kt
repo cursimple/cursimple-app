@@ -14,8 +14,7 @@ import com.x500x.cursimple.core.data.widget.SlotDraftInput
 import com.x500x.cursimple.core.data.widget.buildTimingSlots
 import com.x500x.cursimple.core.kernel.model.*
 import com.x500x.cursimple.core.kernel.time.resolveAppTimeZone
-import com.x500x.cursimple.feature.schedule.computeTermStats
-import com.x500x.cursimple.feature.schedule.termLastWeek
+import com.x500x.cursimple.app.readTermStats
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -55,7 +54,8 @@ internal val planningMcpDefinitions = listOf(
             "anchorTermId" to field("string", "Optional anchor from the selected timetables."),
         ), listOf("name", "termIds"), write = true),
     McpToolDefinition("remove_term", "Remove a timetable. At least one timetable must remain.", termField, listOf("termId"), write = true, destructive = true),
-    McpToolDefinition("get_term_stats", "Read teaching-week and attendance statistics for a timetable.", termField),
+    McpToolDefinition("get_term_stats", "Read session, period and attendance counts for a timetable or a single teaching week.",
+        termField + mapOf("week" to field("integer", "Teaching week starting at 1. Omit for the full term."))),
     McpToolDefinition("export_schedule_ics", "Export timetable courses and exams as an iCalendar text file.", termField),
     McpToolDefinition("export_schedule_code", "Export a CurSimple timetable sharing code containing courses and period times.", termField),
     McpToolDefinition("import_schedule_code", "Import a CurSimple share code into a new timetable.",
@@ -219,21 +219,17 @@ internal class ScheduleMcpPlanning(
 
     private suspend fun stats(args: JsonObject): JsonObject {
         val id = app.mcpTermId(args)
-        val snapshot = app.readTermSnapshot(id) ?: fail("Timetable not found.")
-        val settings = prefs.preferencesFlow.first()
-        val stats = computeTermStats(
-            courses = snapshot.courses,
-            termStart = snapshot.termStart,
-            today = LocalDate.now(resolveAppTimeZone(settings.appTimeZoneId)),
-            lastWeek = termLastWeek(snapshot.courses, snapshot.extraWeeks, DEFAULT_TERM_WEEK_COUNT).coerceAtMost(520),
-            overrides = settings.temporaryScheduleOverrides.takeIf { id == terms.activeTermId() }.orEmpty(),
-            holidayCalendar = settings.holidayCalendar,
-            attendance = app.attendanceRepository.attendanceFlow.first(),
-        )
+        val term = app.readTermStats(id)
+        val week = args.integer("week", 1..(term?.perWeek?.size ?: 520))
+        val stats = if (week == null) term else term?.forWeek(week)
         return buildJsonObject {
             put("termId", id)
             put("hasStartDate", stats != null)
             if (stats != null) {
+                if (week != null) put("week", week)
+                put("classDays", stats.classDays)
+                put("totalPeriods", stats.totalPeriods)
+                put("weekendSessions", stats.weekendSessions)
                 put("totalSessions", stats.totalSessions)
                 put("doneSessions", stats.doneSessions)
                 put("perWeek", JsonArray(stats.perWeek.map(::JsonPrimitive)))
@@ -348,7 +344,10 @@ internal class ScheduleMcpPlanning(
                     item.copy(id = "mcp-share-${term.id}-$index")
                 }
                 app.writeTermCopy(term.id, independent, null)
-                termResult(currentTerm(term.id)).also { app.scheduleImports.completed(term.id) }
+                termResult(currentTerm(term.id)).also {
+                    if (independent.isNotEmpty()) app.scheduleImports.completed(term.id)
+                }
+
             } catch (failure: Exception) {
                 runCatching { terms.deleteTerm(term.id) }.onFailure(failure::addSuppressed)
                 newTimingId?.let { id -> runCatching { timing.deleteTimingProfile(id) }.onFailure(failure::addSuppressed) }

@@ -257,6 +257,7 @@ fun AppDialogPrimaryButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     shape: Shape = RoundedCornerShape(21.dp),
+    adaptiveHeight: Boolean = false,
     content: @Composable RowScope.() -> Unit,
 ) {
     DialogButton(
@@ -267,6 +268,7 @@ fun AppDialogPrimaryButton(
         containerColor = MaterialTheme.colorScheme.primary,
         contentColor = MaterialTheme.colorScheme.onPrimary,
         border = null,
+        adaptiveHeight = adaptiveHeight,
         haptic = DialogButtonHaptic.Click,
         content = content,
     )
@@ -288,6 +290,7 @@ fun AppDialogSecondaryButton(
             MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
         },
     ),
+    adaptiveHeight: Boolean = false,
     content: @Composable RowScope.() -> Unit,
 ) {
     DialogButton(
@@ -298,6 +301,7 @@ fun AppDialogSecondaryButton(
         containerColor = Color.Transparent,
         contentColor = contentColor,
         border = border,
+        adaptiveHeight = adaptiveHeight,
         haptic = DialogButtonHaptic.Click,
         content = content,
     )

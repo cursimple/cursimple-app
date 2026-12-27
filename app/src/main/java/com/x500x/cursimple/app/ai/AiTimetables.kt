@@ -37,7 +37,7 @@ internal class AiTimetables(
     val state: TermProfileUiState,
     val load: suspend (String) -> TimetableContent,
     val append: suspend (TimetableContent, List<CourseItem>) -> Int,
-    val create: suspend (String, TimetableContent, List<CourseItem>) -> Unit,
+    val create: suspend (String, TimetableContent, List<CourseItem>) -> String,
     val itemName: suspend (String, String) -> String? = { _, _ -> null },
     val recycledCourse: suspend (String, String) -> CourseItem? = { _, _ -> null },
 )
@@ -50,6 +50,7 @@ internal data class AiChatPreviewRequest(
     val termId: String? = null,
     val newTerm: Boolean = false,
     val comparisonOnly: Boolean = false,
+    val sourceTruncated: Boolean = false,
 )
 
 internal fun AiSchedulePreviewContext.forTimetable(content: TimetableContent) = copy(
@@ -63,11 +64,15 @@ internal fun AiSchedulePreviewContext.forTimetable(content: TimetableContent) = 
     uiSchema = if (content.active) uiSchema else PluginUiSchema(),
 )
 
-@Composable
-internal fun TermProfile.aiDisplayName(state: TermProfileUiState): String {
-    val label = if (state.terms.count { it.name == name } > 1) {
+/** Stable timetable name without transient localized active/archived status badges. */
+internal fun TermProfile.aiStableName(state: TermProfileUiState): String =
+    if (state.terms.count { it.name == name } > 1) {
         listOfNotNull(name, termStartDate, id.takeLast(6)).joinToString("  ")
     } else name
+
+@Composable
+internal fun TermProfile.aiDisplayName(state: TermProfileUiState): String {
+    val label = aiStableName(state)
     return when {
         id == state.activeTermId -> "$label  ${stringResource(R.string.term_badge_current)}"
         archived -> "$label  ${stringResource(R.string.term_archived_title)}"
@@ -176,6 +181,7 @@ internal fun AiTargetPreview(
         AiSchedulePreview(
             courses, request.showingSelection, source.forTimetable(content), request.alreadyAppended, request.existingWeek,
             newTerm = request.newTerm, comparisonOnly = request.comparisonOnly, saving = saving,
+            sourceTruncated = request.sourceTruncated,
             targetName = content.term.aiDisplayName(state),
             targetPicker = picker.takeIf { editable },
             onSwitch = { onChange(request.copy(newTerm = it)) },

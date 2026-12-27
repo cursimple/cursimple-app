@@ -76,13 +76,22 @@ open class CalendarWidgetReceiver : AppWidgetProvider() {
     }
 
     companion object {
-        suspend fun updateWidgets(context: Context, appWidgetIds: IntArray? = null) {
+        suspend fun updateWidgets(context: Context, appWidgetIds: IntArray? = null) =
+            updateBatch(context, appWidgetIds, WidgetScheduleBatch())
+
+        internal suspend fun updateBatch(context: Context, appWidgetIds: IntArray?, batch: WidgetScheduleBatch) {
             val appContext = context.widgetLocaleContext()
             val manager = AppWidgetManager.getInstance(appContext)
             val ids = appWidgetIds ?: catalogWidgetIds(appContext, manager, CATALOG_ID)
+            if (ids.isEmpty()) return
+            val pages = mutableMapOf<Pair<CalendarWidgetMode, Int>, CalendarWidgetData>()
             ids.forEach { appWidgetId ->
                 runCatching {
-                    val data = CalendarWidgetDataSource.load(appContext, appWidgetId)
+                    val mode = CalendarWidgetState.mode(appContext, appWidgetId)
+                    val offset = CalendarWidgetState.offset(appContext, appWidgetId, batch.read(appContext).clock.today.toString())
+                    val data = pages.getOrPut(mode to offset) {
+                        CalendarWidgetDataSource.load(appContext, batch, mode, offset)
+                    }
                     manager.updateAppWidget(appWidgetId, sizedViews(appContext, manager, appWidgetId, data))
                     WidgetBoundaryRefreshScheduler.record(appContext, CATALOG_ID, intArrayOf(appWidgetId), data.refreshAtMillis)
                 }.onFailure { error ->
@@ -109,6 +118,7 @@ open class CalendarWidgetReceiver : AppWidgetProvider() {
             val minH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, DEFAULT_HEIGHT_DP).takeIf { it > 0 } ?: DEFAULT_HEIGHT_DP
             val maxH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, minH).coerceAtLeast(minH)
             val portrait = buildViews(context, id, data, calendarBodySizeDp(minW.toFloat(), maxH.toFloat()))
+            if (minW == maxW && minH == maxH) return portrait
             val landscape = buildViews(context, id, data, calendarBodySizeDp(maxW.toFloat(), minH.toFloat()))
             return RemoteViews(landscape, portrait)
         }

@@ -57,6 +57,7 @@ internal enum class AiSetting(
     Borders("边框|邊框|grid border", SettingsDestination.StyleGrid),
     ColorAdaptation("颜色自适应|顏色自適應|adapt colors", SettingsDestination.StyleColorAdapt),
     Appearance("课表样式|課表樣式|课表外观|課表外觀|schedule style", SettingsDestination.ScheduleAppearance),
+    Sidebar("导航布局|導覽版面|侧边栏|側邊欄|底栏|底欄|底部导航|底部導覽|sidebar|bottom bar|navigation", SettingsDestination.Sidebar),
     Layout("周末|週末|周六|週六|周日|週日|每周起始|每週起始|显示天数|顯示天數|课表布局|課表佈局|weekend|week start|layout", SettingsDestination.DisplayLayout),
     CellInfo("教师姓名|教師姓名|显示教师|顯示教師|显示老师|顯示老師|显示地点|顯示地點|卡片信息|卡片資訊|show teachers|show rooms", SettingsDestination.DisplayCellInfo),
     GridTime("时间线|時間線|时间指示线|時間指示線|节次栏|節次欄|网格虚线|網格虛線|timeline", SettingsDestination.DisplayGridTime),
@@ -70,7 +71,6 @@ internal enum class AiSetting(
     Banners("横幅提醒|橫幅提醒|课表横幅|課表橫幅|节气提示|節氣提示|日常轻提醒|日常輕提醒|banner", label = R.string.reminders_banner_title),
     Alarms("闹钟设置|鬧鐘設定|闹钟提醒|鬧鐘提醒|铃声|鈴聲|alarm settings|ringtone", label = R.string.reminders_tab_alarms),
     Plugins("插件源|外掛來源|插件设置|外掛設定|组件源|元件來源|plugin sources|plugin settings", SettingsDestination.Plugins),
-    Sidebar("侧边栏|側邊欄|底栏|底部导航|底部導覽|sidebar|bottom bar", SettingsDestination.Sidebar),
     WebDav("webdav|云备份|雲端備份", SettingsDestination.WebDav),
     Backup("本地备份|本機備份|备份数据|備份資料|local backup", SettingsDestination.LocalBackup),
     ImportExport("导入导出|匯入匯出|导出课表|匯出課表|分享码|分享碼|export timetable", label = R.string.ie_screen_title),
@@ -117,6 +117,7 @@ internal class AiSettings(
     private val widgets: WidgetThemePreferences,
     private val currentWeek: Int? = null,
     private val timing: TermTimingProfile? = null,
+    private val bottomBarActive: Boolean = prefs.appLayout != null,
     val open: (AiSetting) -> Unit,
 ) {
     fun query(args: JsonObject, resources: Resources, offer: (AiSetting) -> Unit): JsonObject {
@@ -283,11 +284,16 @@ internal class AiSettings(
                     R.string.settings_widget_background_theme else R.string.settings_background_summary_image))
                 value(R.string.settings_background_image_transparency, "${widgets.backgroundImageTransparencyPercent}%")
             }
-            AiSetting.Sidebar -> value(R.string.settings_bottom_bar_size, resources.getString(when (prefs.bottomBarSize) {
-                BottomBarSize.Small -> R.string.settings_bottom_bar_size_small
-                BottomBarSize.Medium -> R.string.settings_bottom_bar_size_medium
-                BottomBarSize.Large -> R.string.settings_bottom_bar_size_large
-            }))
+            AiSetting.Sidebar -> {
+                value(R.string.settings_sidebar_title, resources.getString(
+                    if (bottomBarActive) R.string.settings_bottom_bar_group else R.string.navigation_drawer,
+                ))
+                value(R.string.settings_bottom_bar_size, resources.getString(when (prefs.bottomBarSize) {
+                    BottomBarSize.Small -> R.string.settings_bottom_bar_size_small
+                    BottomBarSize.Medium -> R.string.settings_bottom_bar_size_medium
+                    BottomBarSize.Large -> R.string.settings_bottom_bar_size_large
+                }))
+            }
             AiSetting.Plugins -> {
                 value(R.string.market_sources_plugin_title, prefs.pluginSources.size)
                 value(R.string.market_sources_component_title, prefs.componentSources.size)

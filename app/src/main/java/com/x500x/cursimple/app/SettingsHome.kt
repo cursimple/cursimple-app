@@ -155,32 +155,28 @@ internal fun SettingsQuickTile(
     }
 }
 
-internal enum class SettingsHomeLayout { List, Grid }
+/** Each screen remembers its own device-local layout, outside schedule backups. */
+internal enum class GridPreference(private val key: String) {
+    Settings("home_layout"), Library("library_layout");
 
-/** Home layout is device-local and excluded from backups. */
-internal object SettingsHomeLayoutStore {
-    private const val PREFS = "settings_ui"
-    private const val KEY = "home_layout"
+    fun load(context: Context): Boolean =
+        context.getSharedPreferences("settings_ui", Context.MODE_PRIVATE).getString(key, null) == "Grid"
 
-    fun load(context: Context): SettingsHomeLayout =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
-            ?.let { name -> SettingsHomeLayout.entries.firstOrNull { it.name == name } }
-            ?: SettingsHomeLayout.List
-
-    fun save(context: Context, layout: SettingsHomeLayout) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, layout.name).apply()
+    fun save(context: Context, grid: Boolean) {
+        context.getSharedPreferences("settings_ui", Context.MODE_PRIVATE).edit()
+            .putString(key, if (grid) "Grid" else "List").apply()
     }
 }
 
 @Composable
-internal fun SettingsHomeLayoutToggle(layout: SettingsHomeLayout, onToggle: () -> Unit) {
+internal fun GridLayoutToggle(grid: Boolean, modifier: Modifier = Modifier, onToggle: () -> Unit) {
     val haptics = rememberAppHaptics()
-    val toGrid = layout == SettingsHomeLayout.List
+    val toGrid = !grid
     val motionEnabled = AppMotion.isMotionEnabled(LocalContext.current)
     val press = remember { MutableInteractionSource() }
     val rotation = remember { Animatable(0f) }
     var animationReady by remember { mutableStateOf(false) }
-    LaunchedEffect(layout, motionEnabled) {
+    LaunchedEffect(grid, motionEnabled) {
         if (!animationReady) {
             animationReady = true
             rotation.snapTo(0f)
@@ -200,7 +196,7 @@ internal fun SettingsHomeLayoutToggle(layout: SettingsHomeLayout, onToggle: () -
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
+        modifier = modifier
             .minimumInteractiveComponentSize()
             .size(38.dp)
             .pressFeedback(press, 0.92f),
@@ -219,7 +215,7 @@ internal fun SettingsHomeLayoutToggle(layout: SettingsHomeLayout, onToggle: () -
                         )
                     }
                 },
-                label = "settings_home_layout_icon",
+                label = "grid_layout_icon",
             ) { showGrid ->
                 Icon(
                     imageVector = if (showGrid) Icons.Rounded.GridView else Icons.AutoMirrored.Rounded.ViewList,

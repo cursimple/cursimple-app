@@ -147,25 +147,24 @@ internal fun WeekSelectionGrid(
     }
 }
 
-/** Batch edits affect only selected teaching weeks and keep unrelated overrides intact. */
+/** Null means untouched (including a mixed selection). An explicit blank restores the default. */
 internal fun batchWeekValues(
     overrides: Map<Int, String>,
     available: List<Int>,
     selected: Set<Int>,
-    value: String,
+    value: String?,
     defaultValue: String = "",
-): Map<Int, String> =
-    overrides.toMutableMap().apply {
-        val trimmed = value.trim()
-        val trimmedDefault = defaultValue.trim()
-        selected.filter { it in available }.forEach { week ->
-            if (trimmed.isBlank() || (trimmedDefault.isNotBlank() && trimmed == trimmedDefault)) {
-                remove(week)
-            } else {
-                put(week, trimmed)
-            }
+): Map<Int, String> {
+    if (value == null || selected.isEmpty()) return overrides
+    val trimmed = value.trim()
+    val reset = trimmed.isEmpty() || trimmed == defaultValue.trim()
+    return overrides.toMutableMap().apply {
+        for (week in selected) {
+            if (week !in available) continue
+            if (reset) remove(week) else put(week, trimmed)
         }
     }
+}
 
 /** What a week shows: its own override when it has one, otherwise the course default. */
 internal fun effectiveWeekValue(overrides: Map<Int, String>, week: Int, defaultValue: String = ""): String =

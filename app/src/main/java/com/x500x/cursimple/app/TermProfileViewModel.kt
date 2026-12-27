@@ -5,18 +5,22 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.x500x.cursimple.core.data.UserPreferencesRepository
 import com.x500x.cursimple.core.data.term.TermProfile
-import com.x500x.cursimple.core.data.attendance.AttendanceData
 import com.x500x.cursimple.core.data.term.TermProfileRepository
 import com.x500x.cursimple.core.data.term.planTermCopy
 import com.x500x.cursimple.core.kernel.model.CourseItem
 import com.x500x.cursimple.core.kernel.model.DEFAULT_TERM_WEEK_COUNT
-import com.x500x.cursimple.core.kernel.model.HolidayCalendarSettings
+import com.x500x.cursimple.core.kernel.model.entryOf
+import com.x500x.cursimple.core.kernel.model.resolveWith
+import com.x500x.cursimple.core.kernel.time.BeijingTime
+import com.x500x.cursimple.core.kernel.time.resolveAppTimeZone
 import com.x500x.cursimple.core.kernel.model.TermSchedule
 import com.x500x.cursimple.feature.schedule.TermStats
 import com.x500x.cursimple.feature.schedule.computeTermStats
 import com.x500x.cursimple.feature.schedule.termLastWeek
 import com.x500x.cursimple.core.data.term.termStartDateIsoOf
 import com.x500x.cursimple.core.kernel.model.TermMergeAlignment
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -40,6 +44,29 @@ data class TermSnapshot(
     val manualCourses: List<CourseItem> = emptyList(),
 )
 
+/** Keep the UI and MCP on the same timetable, calendar and local clock. */
+internal suspend fun AppContainer.readTermStats(termId: String): TermStats? = withContext(Dispatchers.Default) {
+    val snapshot = readTermSnapshot(termId) ?: return@withContext null
+    val start = snapshot.termStart ?: return@withContext null
+    val settings = userPreferencesRepository.preferencesFlow.first()
+    val now = settings.debugForcedDateTime ?: BeijingTime.nowDateTimeIn(resolveAppTimeZone(settings.appTimeZoneId))
+    val active = termId == termProfileRepository.activeTermId()
+    val timing = snapshot.timingProfileId?.let { id ->
+        widgetPreferencesRepository.timingProfileLibraryFlow.first().entryOf(id)?.resolveWith(start.toString())
+    } ?: if (active) widgetPreferencesRepository.timingProfileFlow.first() else null
+    computeTermStats(
+        courses = snapshot.courses,
+        termStart = start,
+        today = now.toLocalDate(),
+        lastWeek = termLastWeek(snapshot.courses, snapshot.extraWeeks, DEFAULT_TERM_WEEK_COUNT),
+        overrides = if (active) settings.temporaryScheduleOverrides else emptyList(),
+        holidayCalendar = settings.holidayCalendar,
+        attendance = attendanceRepository.attendanceFlow.first(),
+        timing = timing,
+        time = now.toLocalTime(),
+    )
+}
+
 class TermProfileViewModel(
     private val termRepo: TermProfileRepository,
     private val userPrefs: UserPreferencesRepository,
@@ -48,7 +75,6 @@ class TermProfileViewModel(
     private val readTerm: suspend (termId: String) -> TermSnapshot? = { null },
     /** Writes a term's manual courses and synced timetable structure; the new term is never the active one until chosen. */
     private val writeTerm: suspend (termId: String, manualCourses: List<CourseItem>, schedule: TermSchedule?) -> Unit = { _, _, _ -> },
-    private val attendance: suspend () -> AttendanceData = { AttendanceData() },
 ) : ViewModel() {
 
     /** Copy [sourceId] into a new term. Returns the new term's id, or null if the source is missing. */
@@ -67,26 +93,6 @@ class TermProfileViewModel(
             val plan = planTermCopy(source.courses, source.schedule, keepReminders, created.id)
             writeTerm(created.id, plan.manualCourses, plan.schedule)
             onCopied(name)
-        }
-    }
-
-    /** Statistics for any term, not only the active one. [onResult] gets null when the term has no start date. */
-    fun loadStats(termId: String, onResult: (TermStats?) -> Unit) {
-        viewModelScope.launch {
-            val snapshot = readTerm(termId)
-            val stats = snapshot?.let {
-                val lastWeek = termLastWeek(it.courses, it.extraWeeks, DEFAULT_TERM_WEEK_COUNT)
-                computeTermStats(
-                    courses = it.courses,
-                    termStart = it.termStart,
-                    today = com.x500x.cursimple.core.kernel.time.BeijingTime.nowDateTime().toLocalDate(),
-                    lastWeek = lastWeek,
-                    overrides = emptyList(),
-                    holidayCalendar = HolidayCalendarSettings.NONE,
-                    attendance = attendance(),
-                )
-            }
-            onResult(stats)
         }
     }
 
@@ -175,12 +181,11 @@ class TermProfileViewModelFactory(
     private val merger: (suspend (ids: List<String>, name: String, alignment: TermMergeAlignment, anchorTermId: String?) -> String?)? = null,
     private val readTerm: suspend (termId: String) -> TermSnapshot? = { null },
     private val writeTerm: suspend (termId: String, manualCourses: List<CourseItem>, schedule: TermSchedule?) -> Unit = { _, _, _ -> },
-    private val attendance: suspend () -> AttendanceData = { AttendanceData() },
 ) : ViewModelProvider.Factory {
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         if (modelClass.isAssignableFrom(TermProfileViewModel::class.java)) {
             @Suppress("UNCHECKED_CAST")
-            return TermProfileViewModel(termRepo, userPrefs, onActiveTermChanged, merger, readTerm, writeTerm, attendance) as T
+            return TermProfileViewModel(termRepo, userPrefs, onActiveTermChanged, merger, readTerm, writeTerm) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
     }

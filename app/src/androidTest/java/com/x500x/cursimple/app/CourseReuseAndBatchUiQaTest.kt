@@ -30,7 +30,7 @@ class CourseReuseAndBatchUiQaTest {
     private fun setContent(dark: Boolean = false, onSave: (CourseItem) -> Unit = {}) {
         compose.setContent {
             ClassScheduleTheme(if (dark) ThemeMode.Dark else ThemeMode.Light) {
-                CompositionLocalProvider(LocalCourseReuseCatalog provides history,
+                CompositionLocalProvider(LocalCourseReuseCatalog provides kotlinx.coroutines.flow.flowOf(history),
                     LocalDensity provides Density(LocalDensity.current.density, 1.3f)) {
                     QuickAddCourseDialog(2, 3, 4, maxWeekCount = 30, onDismiss = {}, onConfirm = onSave)
                 }

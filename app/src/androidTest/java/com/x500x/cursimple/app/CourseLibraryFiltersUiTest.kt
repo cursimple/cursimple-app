@@ -40,6 +40,7 @@ class CourseLibraryFiltersUiTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val args get() = InstrumentationRegistry.getArguments()
+    private val edited = MutableStateFlow(emptyList<CourseItem>())
     private val removed = MutableStateFlow(emptySet<String>())
     private val math = CourseItem("manual", "高等数学", time = CourseTimeSlot(1, 1, 2), location = "A101")
     private val ai = math.copy(id = "ai", aiRecognized = true, time = CourseTimeSlot(1, 3, 4), location = "B202")
@@ -61,6 +62,17 @@ class CourseLibraryFiltersUiTest {
         val manual = object : ManualCourseRepository by container.manualCourseRepository {
             override val manualCoursesFlow = flowOf(courses)
             override val deletedCoursesFlow = flowOf(emptyList<DeletedCourse>())
+            override suspend fun saveEdits(courses: List<CourseItem>) {
+                edited.value = courses
+            }
+            override suspend fun saveEditsFor(
+                termId: String,
+                courses: List<CourseItem>,
+                allowedInsertIds: Set<String>,
+            ): List<CourseItem> {
+                edited.value = courses
+                return courses
+            }
             override suspend fun removeFromLibrary(termId: String, selectedIds: Set<String>, syncedCourses: List<CourseItem>) {
                 removed.value = selectedIds
             }
@@ -104,9 +116,25 @@ class CourseLibraryFiltersUiTest {
     }
 
     @Test
+    fun editingBatchAndVariantCardsSavesOnlyTheirOwnSlots() {
+        showLibrary()
+        compose.onNode(hasTestTag("course-library-card") and hasText(math.title) and hasText("B202")).performClick()
+        compose.onNodeWithTag("course-edit-whole").assertDoesNotExist()
+        compose.onNodeWithTag("course-title-field").performTextReplacement("Calculus")
+        compose.onNodeWithTag("add-course-save").performClick()
+        compose.waitUntil(5_000) { edited.value.map { it.id } == listOf("ai", "wed") }
+        compose.waitUntilDoesNotExist(hasTestTag("add-course-page"))
+        card("A101").performClick()
+        compose.onNodeWithTag("course-title-field").performTextReplacement("Geometry")
+        compose.onNodeWithTag("add-course-save").performClick()
+        compose.waitUntil(5_000) { edited.value.singleOrNull()?.id == "manual" }
+    }
+
+    @Test
     fun sourceAndWeekdayLimitBatchDeletionToVisibleArrangements() {
         showLibrary()
-        card("A101").assertTextContains("AI recognition").assertTextContains("Added manually")
+        card("A101").assertTextContains("Variant").assertTextContains("Added manually")
+        compose.onNode(hasTestTag("course-library-card") and hasText(math.title) and hasText("B202")).assertTextContains("AI recognition")
         filter("Source").performClick()
         option("Added manually").assertTextContains("2")
         option("AI recognition").assertTextContains("3").performClick()

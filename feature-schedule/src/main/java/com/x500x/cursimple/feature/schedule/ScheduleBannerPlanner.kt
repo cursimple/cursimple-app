@@ -10,16 +10,12 @@ import com.x500x.cursimple.core.kernel.model.HolidayCalendarSettings
 import com.x500x.cursimple.core.kernel.model.ScheduledCourseOccurrence
 import com.x500x.cursimple.core.kernel.model.TemporaryScheduleOverride
 import com.x500x.cursimple.core.kernel.model.TermTimingProfile
+import com.x500x.cursimple.core.kernel.model.holidayNameResOfName
+import com.x500x.cursimple.core.kernel.model.resolveScheduleDay
 import com.x500x.cursimple.core.kernel.model.scheduledCourseOccurrencesOn
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
-
-internal const val SCHEDULE_BANNER_PRIORITY_UPCOMING = 50
-internal const val SCHEDULE_BANNER_PRIORITY_MAKEUP = 40
-internal const val SCHEDULE_BANNER_PRIORITY_FESTIVAL = 30
-internal const val SCHEDULE_BANNER_PRIORITY_SOLAR_TERM = 20
-internal const val SCHEDULE_BANNER_PRIORITY_DAILY_TIP = 10
 
 internal sealed interface ScheduleBannerContent {
     data class UpcomingClass(
@@ -48,7 +44,6 @@ internal sealed interface ScheduleBannerContent {
 
 internal data class ScheduleBannerTip(
     val id: String,
-    val priority: Int,
     val content: ScheduleBannerContent,
 ) {
     val clickableCourse: Pair<CourseItem, LocalDate>?
@@ -65,14 +60,12 @@ private val LATE_NIGHT_START: LocalTime = LocalTime.of(23, 30)
 private val LATE_NIGHT_END: LocalTime = LocalTime.of(5, 0)
 private val CLASSES_DONE_START: LocalTime = LocalTime.of(12, 0)
 
-/**
- * Resolve the single highest-priority contextual banner tip for the schedule screen.
- * Dismissed IDs and session suppression prevent lower-priority cards from popping immediately
- * after the user taps close, while allowing a fresh upcoming-class reminder later in the day.
- */
+private val QUIET_START = LocalTime.of(7, 0)
+private val QUIET_END = LocalTime.of(18, 0)
+
+/** One general tip per day. A class reminder belongs to its actual occurrence. */
 internal fun resolveScheduleBannerTip(
     now: LocalDateTime,
-    todayOverview: TodayOverviewState,
     courses: List<CourseItem>,
     timingProfile: TermTimingProfile?,
     termStartDate: LocalDate?,
@@ -80,117 +73,58 @@ internal fun resolveScheduleBannerTip(
     holidayCalendar: HolidayCalendarSettings,
     preferences: ScheduleBannerPreferences,
     dismissedIds: Set<String> = emptySet(),
-    suppressedMaxPriority: Int = 0,
     suppressUpcomingClass: Boolean = false,
+    todayCourses: List<ScheduledCourseOccurrence> = scheduledCourseOccurrencesOn(
+        now.toLocalDate(), courses, timingProfile, termStartDate, overrides, holidayCalendar,
+    ),
 ): ScheduleBannerTip? {
     if (!preferences.enabled) return null
     val date = now.toLocalDate()
     val time = now.toLocalTime()
-    val candidates = mutableListOf<ScheduleBannerTip>()
-
-    // 1. Upcoming class within configured lead window.
-    if (preferences.upcomingClassEnabled && !suppressUpcomingClass) {
-        val next = todayOverview.next
-        val minutes = todayOverview.minutesUntilNext
-        if (next != null && minutes != null && minutes in 1L..preferences.upcomingClassMinutes.toLong()) {
-            candidates += ScheduleBannerTip(
-                id = "upcoming:$date:${next.course.id}:${next.course.time.startNode}",
-                priority = SCHEDULE_BANNER_PRIORITY_UPCOMING,
-                content = ScheduleBannerContent.UpcomingClass(next, minutes, date),
-            )
+    if (todayCourses.any { it.hasTime && time >= it.start!! && time < it.end!! }) return null
+    val next = todayCourses.firstOrNull { it.hasTime && it.start!! > time }
+    if (preferences.upcomingClassEnabled && next != null) {
+        val minutes = java.time.Duration.between(time.withSecond(0).withNano(0), next.start).toMinutes()
+        if (minutes in 1L..preferences.upcomingClassMinutes.toLong()) {
+            val id = "upcoming:$date:${next.course.id}:${next.course.time.startNode}"
+            if (suppressUpcomingClass || id in dismissedIds) return null
+            return ScheduleBannerTip(id, ScheduleBannerContent.UpcomingClass(next, minutes, date))
         }
     }
-
-    // 2. Makeup workday following another weekday's timetable.
-    if (preferences.festivalsEnabled && todayOverview.makeUpWeekdayRes != null) {
-        candidates += ScheduleBannerTip(
-            id = "makeup:$date",
-            priority = SCHEDULE_BANNER_PRIORITY_MAKEUP,
-            content = ScheduleBannerContent.MakeupWorkday(todayOverview.makeUpWeekdayRes),
-        )
-    }
-
-    // 3. Traditional/public festival or configured holiday day.
-    val festival = ChineseCalendarSignals.festivalOn(date)
+    if (todayCourses.isNotEmpty() && time >= QUIET_START && time < QUIET_END) return null
+    if (dismissedIds.any { !it.startsWith("upcoming:") }) return null
     if (preferences.festivalsEnabled) {
-        if (festival != null) {
-            candidates += ScheduleBannerTip(
-                id = "festival:$date:${festival.name}",
-                priority = SCHEDULE_BANNER_PRIORITY_FESTIVAL,
-                content = ScheduleBannerContent.Festival(festival),
-            )
-        } else if (todayOverview.holiday) {
-            candidates += ScheduleBannerTip(
-                id = "holiday:$date",
-                priority = SCHEDULE_BANNER_PRIORITY_FESTIVAL,
-                content = ScheduleBannerContent.ConfiguredHoliday(todayOverview.holidayNameRes),
-            )
+        val day = resolveScheduleDay(date, overrides, holidayCalendar)
+        if (!day.isHoliday && day.sourceDate.dayOfWeek != date.dayOfWeek) {
+            return ScheduleBannerTip("makeup:$date", ScheduleBannerContent.MakeupWorkday(scheduleWeekdayFullRes(day.sourceDate.dayOfWeek.value)))
+        }
+        ChineseCalendarSignals.festivalOn(date)?.let { festival ->
+            return ScheduleBannerTip("festival:$date:${festival.name}", ScheduleBannerContent.Festival(festival))
+        }
+        if (day.isHoliday) {
+            val name = day.holidayNameRes ?: day.holidayName?.let(::holidayNameResOfName)
+            return ScheduleBannerTip("holiday:$date", ScheduleBannerContent.ConfiguredHoliday(name))
         }
     }
-
-    // 4. 24 solar terms (skip duplicate Qingming when already surfaced as a festival).
     if (preferences.solarTermsEnabled) {
-        val solarTerm = ChineseCalendarSignals.solarTermOn(date)
-        val duplicatedByFestival = solarTerm == SolarTerm.PureBrightness &&
-            preferences.festivalsEnabled &&
-            festival == CalendarFestival.Qingming
-        if (solarTerm != null && !duplicatedByFestival) {
-            candidates += ScheduleBannerTip(
-                id = "solar:$date:${solarTerm.name}",
-                priority = SCHEDULE_BANNER_PRIORITY_SOLAR_TERM,
-                content = ScheduleBannerContent.SolarTermBanner(solarTerm),
-            )
+        ChineseCalendarSignals.solarTermOn(date)?.let { term ->
+            return ScheduleBannerTip("solar:$date:${term.name}", ScheduleBannerContent.SolarTermBanner(term))
         }
     }
-
-    // 5. Gentle contextual daily tips.
-    if (preferences.dailyTipsEnabled) {
-        when {
-            time >= LATE_NIGHT_START || time < LATE_NIGHT_END -> {
-                candidates += ScheduleBannerTip(
-                    id = "late-night:$date",
-                    priority = SCHEDULE_BANNER_PRIORITY_DAILY_TIP,
-                    content = ScheduleBannerContent.LateNight,
-                )
-            }
-            time >= EVENING_EARLY_CLASS_START && todayOverview.weekKnown -> {
-                val tomorrow = date.plusDays(1)
-                val firstTomorrow = scheduledCourseOccurrencesOn(
-                    date = tomorrow,
-                    courses = courses,
-                    timingProfile = timingProfile,
-                    termStartDate = termStartDate,
-                    overrides = overrides,
-                    holidayCalendar = holidayCalendar,
-                ).filter { it.hasTime }.minByOrNull { it.start!! }
-                if (firstTomorrow != null && !firstTomorrow.start!!.isAfter(EARLY_CLASS_CUTOFF)) {
-                    candidates += ScheduleBannerTip(
-                        id = "early-tomorrow:$date:${firstTomorrow.course.id}",
-                        priority = SCHEDULE_BANNER_PRIORITY_DAILY_TIP,
-                        content = ScheduleBannerContent.EarlyClassTomorrow(firstTomorrow, tomorrow),
-                    )
-                }
-            }
-            time >= CLASSES_DONE_START && todayOverview.weekKnown && todayOverview.total > 0 &&
-                todayOverview.current == null && todayOverview.next == null -> {
-                candidates += ScheduleBannerTip(
-                    id = "done-today:$date",
-                    priority = SCHEDULE_BANNER_PRIORITY_DAILY_TIP,
-                    content = ScheduleBannerContent.ClassesDoneToday(todayOverview.total),
-                )
-            }
-        }
+    if (!preferences.dailyTipsEnabled) return null
+    if (time >= LATE_NIGHT_START || time < LATE_NIGHT_END) {
+        return ScheduleBannerTip("late-night:$date", ScheduleBannerContent.LateNight)
     }
-
-    return candidates
-        .asSequence()
-        .filter { it.id !in dismissedIds && it.priority > suppressedMaxPriority }
-        .maxByOrNull { it.priority }
+    if (termStartDate == null) return null
+    if (time >= EVENING_EARLY_CLASS_START) {
+        val tomorrow = date.plusDays(1)
+        val first = scheduledCourseOccurrencesOn(tomorrow, courses, timingProfile, termStartDate, overrides, holidayCalendar)
+            .firstOrNull { it.hasTime } ?: return null
+        if (first.start!! <= EARLY_CLASS_CUTOFF) {
+            return ScheduleBannerTip("early-tomorrow:$date:${first.course.id}", ScheduleBannerContent.EarlyClassTomorrow(first, tomorrow))
+        }
+    } else if (time >= CLASSES_DONE_START && todayCourses.isNotEmpty() && next == null && todayCourses.all { it.hasTime }) {
+        return ScheduleBannerTip("done-today:$date", ScheduleBannerContent.ClassesDoneToday(todayCourses.size))
+    }
+    return null
 }
-
-/**
- * Cap session-local suppression below upcoming-class priority so dismissing a class banner
- * still permits a later distinct class to appear while keeping lower-priority tips quiet.
- */
-internal fun nextSuppressedPriority(currentFloor: Int, dismissedPriority: Int): Int =
-    maxOf(currentFloor, dismissedPriority.coerceAtMost(SCHEDULE_BANNER_PRIORITY_UPCOMING - 1))

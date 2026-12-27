@@ -14,6 +14,8 @@ import com.x500x.cursimple.core.kernel.model.CourseItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
@@ -28,10 +30,14 @@ internal class AiChatHistoryModel(application: Application) : AndroidViewModel(a
 
 internal data class PendingAiMessage(
     val prompt: String,
-    val attachment: PreparedAiScheduleImage?,
+    val attachmentKeys: List<String>,
     val replacingId: Long?,
     val startedAt: Long,
     val model: String,
+    val fromChoice: Boolean = false,
+    val replyTo: Long? = null,
+    val batch: AiAttachmentPosition? = null,
+    val preserveDraft: Boolean = false,
 )
 
 internal data class FailedAiMessage(val submitted: PendingAiMessage, val upstream: AiUpstreamException?)
@@ -61,9 +67,15 @@ internal class AiChatSession(
     var message: String
         get() = record.draft
         set(value) { record = record.copy(draft = value, updated = System.currentTimeMillis()) }
-    var attachmentKey: String?
-        get() = record.attachment
-        set(value) { record = record.copy(attachment = value, updated = System.currentTimeMillis()) }
+    var attachmentKeys: List<String>
+        get() = record.attachmentKeys
+        set(value) {
+            record = record.copy(attachment = value.firstOrNull(), extraAttachments = value.drop(1),
+                pausedBatch = emptyList(), updated = System.currentTimeMillis())
+        }
+    var replyTo: Long?
+        get() = record.replyTo
+        set(value) { record = record.copy(replyTo = value) }
     var selection: Set<String>
         get() = record.selection
         set(value) { record = record.copy(selection = value) }
@@ -73,13 +85,39 @@ internal class AiChatSession(
     var editingId: Long?
         get() = record.editing
         set(value) { record = record.copy(editing = value) }
-    var draftBeforeEdit: Pair<String, String?>?
-        get() = record.beforeEdit
-        set(value) { record = record.copy(beforeEdit = value) }
+    var draftBeforeEdit: Pair<String, List<String>>?
+        get() = record.beforeEdit?.let { it.first to (listOfNotNull(it.second) + record.beforeEditExtras) }
+        set(value) {
+            record = record.copy(beforeEdit = value?.let { it.first to it.second.firstOrNull() },
+                beforeEditExtras = value?.second?.drop(1).orEmpty())
+        }
     var chosenOptions: Set<String>
         get() = record.answers
         set(value) { record = record.copy(answers = value) }
-    val draftTarget get() = history.lastOrNull(AiScheduleTurn::updatesDraft)?.targetTermId
+    val currentDraft get() = history.lastOrNull { it.updatesDraft && (record.reviewId == null || it.id == record.reviewId) }
+    val draftTarget get() = currentDraft?.targetTermId
+
+    fun keepRemaining(keys: List<String>, positions: List<AiAttachmentPosition>) {
+        record = record.copy(attachment = keys.firstOrNull(), extraAttachments = keys.drop(1), pausedBatch = positions,
+            updated = System.currentTimeMillis())
+    }
+
+    fun selectDraft(turn: AiScheduleTurn?, previous: AiScheduleTurn? = currentDraft) {
+        if (turn?.id == previous?.id && turn != null) return
+        val available = history.filter { it.batch != null && it.updatesDraft }.mapTo(hashSetOf()) { it.id }
+        val selections = record.otherSelections.filterKeys { it in available }.toMutableMap()
+        val newTerms = record.otherNewTerms.filterTo(hashSetOf()) { it in available }
+        if (previous?.batch != null && previous.id in available) {
+            selections[previous.id] = selection
+            if (draftNewTerm) newTerms.add(previous.id) else newTerms.remove(previous.id)
+        }
+        record = record.copy(
+            reviewId = turn?.id,
+            selection = selections.remove(turn?.id) ?: turn?.courses.orEmpty().mapTo(hashSetOf(), CourseItem::id),
+            newTerm = turn != null && newTerms.remove(turn.id),
+            otherSelections = selections, otherNewTerms = newTerms,
+        )
+    }
     var nextId = (initial.turns.lastOrNull()?.id ?: 0L) + 1
     var settingsPrompt by mutableStateOf<AiSetting?>(null)
     var loadingImage by mutableStateOf(false)
@@ -89,7 +127,6 @@ internal class AiChatSession(
     var interruptedReceipt by mutableStateOf<AiReplyReceipt?>(null)
     var reviewing by mutableStateOf(false)
     var preview by mutableStateOf<AiChatPreviewRequest?>(null)
-    var recentlyAdded by mutableStateOf<AiChatPreviewRequest?>(null)
     var failedRequest by mutableStateOf<FailedAiMessage?>(null)
     var stream by mutableStateOf(AiChatStreamUpdate())
     var reviewed by mutableStateOf<ReviewedImport?>(null)
@@ -106,19 +143,33 @@ internal class AiChatSession(
     fun togglePin() { record = record.copy(pinned = !record.pinned) }
     fun select() { record = record.copy(opened = System.currentTimeMillis(), unread = false) }
     fun markUnread() { record = record.copy(unread = true) }
+    fun recordImport(receipt: AiImportReceipt) {
+        record = record.copy(imports = record.imports + receipt, updated = receipt.savedAt)
+    }
 
     fun attach(image: PreparedAiScheduleImage) {
         images[image.key] = image
-        attachmentKey = image.key
+        attachmentKeys = attachmentKeys + image.key
+    }
+
+    suspend fun thumbnail(key: String): PreparedAiScheduleImage = previewLock.withLock {
+        val item = image(key, preview = false)
+        withContext(Dispatchers.Default) {
+            val bitmap = item.preview?.scaleDown(360) ?: item.withPreview(360).preview
+            item.copy(dataUrl = "", preview = bitmap, documentText = null, extraImageUrls = emptyList())
+        }
     }
 
     suspend fun image(key: String, preview: Boolean = true): PreparedAiScheduleImage {
-        images[key]?.let { return it }
-        val disk = checkNotNull(store)
-        if (!preview) return disk.image(id, key, false)
+        val loaded = images[key]
+        if (!preview) return loaded ?: checkNotNull(store).image(id, key, false)
         return previewLock.withLock {
-            lastPreview?.get()?.takeIf { it.key == key }
-                ?: disk.image(id, key, true).also { lastPreview = WeakReference(it) }
+            lastPreview?.get()?.takeIf { it.key == key } ?: run {
+                val result = if (loaded != null) withContext(Dispatchers.Default) { loaded.withPreview() }
+                    else checkNotNull(store).image(id, key, true)
+                lastPreview = WeakReference(result)
+                result
+            }
         }
     }
 

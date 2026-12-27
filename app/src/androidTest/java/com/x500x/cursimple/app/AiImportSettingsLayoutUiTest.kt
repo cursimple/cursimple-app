@@ -20,6 +20,11 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import com.x500x.cursimple.BuildConfig
 import com.x500x.cursimple.R
@@ -66,6 +71,8 @@ class AiImportSettingsLayoutUiTest {
                 restore = {
                     runBlocking {
                         preferences.restoreBackupSnapshot(snapshot)
+                        preferences.setDebugForcedDateTime(saved.debugForcedDateTime)
+                        preferences.setDrawerLayout(saved.drawerLayout)
                         preferences.setAiImportSettings(
                             saved.aiImportApiUrl, saved.aiImportApiKey, saved.aiImportModel, saved.aiImportTimeoutSeconds,
                         )
@@ -81,7 +88,9 @@ class AiImportSettingsLayoutUiTest {
                 preferences.setTermStartDate(LocalDate.of(2026, 9, 7))
                 preferences.setTermStartUserDecided(true)
                 preferences.setAutoUpdateEnabled(false)
+                preferences.setDebugForcedDateTime(java.time.LocalDateTime.of(2026, 9, 15, 10, 0))
                 preferences.setAppLayout(null)
+                preferences.setDrawerLayout(com.x500x.cursimple.core.data.navigation.DrawerLayout.DEFAULT)
                 preferences.setAppLanguage(language)
                 preferences.setThemeMode(if (dark) ThemeMode.Dark else ThemeMode.Light)
                 preferences.setThemeAccent(if (dark) ThemeAccent.Purple else ThemeAccent.Green)
@@ -101,14 +110,114 @@ class AiImportSettingsLayoutUiTest {
 
     @get:Rule val rules: RuleChain = RuleChain.outerRule(setup).around(compose)
 
+    @Test fun actualToolbarKeepsTheFirstTimetableRowClear() {
+        assumeTrue(enabled)
+        val preferences = DataStoreUserPreferencesRepository(context)
+        runBlocking {
+            preferences.setScheduleBannerEnabled(true)
+            preferences.setScheduleBannerSolarTermsEnabled(true)
+            preferences.setDebugForcedDateTime(java.time.LocalDateTime.of(2026, 12, 22, 19, 55))
+        }
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("schedule-hint-banner").fetchSemanticsNodes().isNotEmpty() }
+        val banner = compose.onNodeWithTag("schedule-hint-banner").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val grid = compose.onNodeWithTag("schedule-grid").fetchSemanticsNode().boundsInRoot
+        val menu = compose.onNodeWithContentDescription(text(R.string.main_open_drawer)).fetchSemanticsNode().boundsInRoot
+        val add = compose.onNodeWithContentDescription(text(R.string.main_add_to_schedule)).fetchSemanticsNode().boundsInRoot
+        assertTrue(banner.contains(menu.center) && banner.contains(add.center))
+        assertEquals(grid.left, banner.left, 1f)
+        assertEquals(grid.right, banner.right, 1f)
+        val dismiss = compose.onNodeWithTag("schedule-banner-dismiss").assertIsDisplayed().fetchSemanticsNode()
+        val minTouch = 48f * compose.activity.resources.displayMetrics.density
+        assertTrue(dismiss.touchBoundsInRoot.width >= minTouch - 1f && dismiss.touchBoundsInRoot.height >= minTouch - 1f)
+        capture("toolbar")
+        val firstPeriod = compose.onNode(
+            hasTestTag("schedule-time-column") and hasAnyAncestor(hasTestTag("schedule-current-week")),
+            useUnmergedTree = true,
+        ).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        assertTrue("Banner $banner overlaps first period at $firstPeriod", banner.bottom <= firstPeriod)
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(text(com.x500x.cursimple.core.kernel.R.string.solar_term_tip_winter_solstice), useUnmergedTree = true)
+            .assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val description = layouts.single()
+        assertTrue((0 until description.lineCount).none(description::isLineEllipsized))
+        compose.onNodeWithTag("schedule-banner-dismiss").performClick()
+        compose.onNodeWithTag("schedule-hint-banner").assertDoesNotExist()
+        assertEquals(grid, compose.onNodeWithTag("schedule-grid").fetchSemanticsNode().boundsInRoot)
+        runBlocking { preferences.setDebugForcedDateTime(java.time.LocalDateTime.of(2026, 9, 25, 19, 55)) }
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("schedule-hint-banner").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("schedule-hint-banner").performTouchInput {
+            swipeRight(startX = width * 0.18f, endX = width * 0.88f)
+        }
+        compose.onNodeWithTag("schedule-hint-banner").assertDoesNotExist()
+        compose.onNodeWithContentDescription(text(R.string.main_open_drawer)).performClick()
+        compose.onNodeWithTag("drawer-ai").assertIsDisplayed()
+    }
+
+    @Test fun quickPromptKeepsHeaderVisibleAndComposerAboveKeyboard() {
+        assumeTrue(enabled)
+        compose.onNodeWithContentDescription(text(R.string.main_open_drawer)).performClick()
+        compose.onNodeWithTag("drawer-ai").performScrollTo().performClick()
+        startFreshConversation()
+        val header = compose.onNodeWithTag("ai-chat-history")
+        val originalTop = header.fetchSemanticsNode().boundsInWindow.top
+        compose.onNodeWithTag("ai-chat-quick-2").performScrollTo().performClick()
+        val prompt = compose.onNodeWithTag("ai-schedule-prompt")
+        prompt.assertTextContains(text(R.string.ai_chat_quick_explain))
+        val decor = compose.activity.window.decorView
+        compose.waitUntil(10_000) {
+            var ime = 0
+            instrumentation.runOnMainSync {
+                ime = ViewCompat.getRootWindowInsets(decor)?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
+            }
+            ime > 0
+        }
+        capture("keyboard")
+        val bottom = compose.onNodeWithTag("ai-chat-composer").fetchSemanticsNode().boundsInWindow.bottom
+        header.assertIsDisplayed()
+        assertEquals(originalTop, header.fetchSemanticsNode().boundsInWindow.top, 1f)
+        compose.runOnIdle {
+            val ime = checkNotNull(ViewCompat.getRootWindowInsets(decor)).getInsets(WindowInsetsCompat.Type.ime())
+            val gap = decor.height - ime.bottom - bottom
+            assertTrue("Composer gap above IME is $gap px", gap in -1f..(24f * decor.resources.displayMetrics.density))
+        }
+        compose.onNodeWithTag("ai-schedule-send").assertIsDisplayed().assertIsEnabled()
+        prompt.performTextReplacement("")
+        androidx.test.espresso.Espresso.closeSoftKeyboard()
+    }
+
+    @Test fun drawerAssistantKeepsADraftAcrossNavigationAndBackReturnsToSchedule() {
+        assumeTrue(enabled)
+        compose.onNodeWithContentDescription(text(R.string.main_open_drawer)).performClick()
+        compose.onNodeWithTag("drawer-ai").performScrollTo().assertIsDisplayed()
+        capture("drawer")
+        compose.onNodeWithTag("drawer-ai").performClick()
+        startFreshConversation()
+        capture("assistant")
+        compose.onNodeWithTag("ai-chat-history").performClick()
+        compose.onNodeWithTag("ai-history-search").assertIsDisplayed()
+        compose.onNodeWithTag("ai-history-back").performClick()
+        compose.onNodeWithTag("ai-schedule-prompt").performTextReplacement("Friday classes")
+        compose.onNodeWithContentDescription(text(R.string.main_open_drawer)).performClick()
+        compose.onNodeWithTag("drawer-schedule").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("ai-chat-screen").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithContentDescription(text(R.string.main_open_drawer)).performClick()
+        compose.onNodeWithTag("drawer-ai").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("ai-schedule-prompt").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("ai-schedule-prompt").assertTextContains("Friday classes").performTextReplacement("")
+        androidx.test.espresso.Espresso.closeSoftKeyboard()
+        androidx.test.espresso.Espresso.pressBack()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("schedule-grid").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("schedule-grid").assertIsDisplayed()
+    }
+
     @Test fun realSettingsFillTheViewportAndKeepTheProviderDialogCentered() {
         assumeTrue(enabled)
         compose.onNodeWithContentDescription(text(R.string.main_open_drawer)).performClick()
         compose.onNodeWithText(text(R.string.screen_settings)).performClick()
-        val entry = compose.onAllNodesWithText(text(R.string.settings_quick_ai_import_value))
+        val entry = compose.onAllNodesWithText(text(R.string.settings_ai_import_chat_entry))
         compose.waitUntil(10_000) { entry.fetchSemanticsNodes().isNotEmpty() }
-        entry[0].performScrollTo().assertTextContains(text(R.string.settings_dest_ai_import))
-        capture("quick-settings")
+        entry[0].performScrollTo().assertTextContains(text(R.string.screen_ai_assistant))
+        capture("settings-entry")
         entry[0].performClick()
         startFreshConversation()
         compose.onNodeWithText(text(R.string.ie_go_configure)).performScrollTo().performClick()
@@ -119,7 +228,7 @@ class AiImportSettingsLayoutUiTest {
         val field = url.fetchSemanticsNode().boundsInRoot
         val density = compose.activity.resources.displayMetrics.density
         assertEquals(root.center.x, field.center.x, 2f)
-        assertEquals(52f * density, field.left - root.left, 2f)
+        assertEquals(16f * density, field.left - root.left, 2f)
         compose.onNodeWithText(text(R.string.main_term_start_missing_title)).assertDoesNotExist()
         capture("settings")
 
@@ -147,7 +256,7 @@ class AiImportSettingsLayoutUiTest {
         compose.onNodeWithTag("ai-settings-model").assertTextContains(AiImportPreset.Qwen.model)
         url.performTextReplacement("http://example.org/v1")
         compose.onNodeWithText(text(R.string.settings_ai_address_invalid)).assertIsDisplayed()
-        val save = compose.onNodeWithText(text(R.string.settings_save)).performScrollTo()
+        val save = compose.onNodeWithText(text(R.string.settings_save)).assertIsDisplayed()
         save.assertIsNotEnabled()
         assertTrue(save.fetchSemanticsNode().size.height >= 48f * density - 1f)
     }
@@ -158,12 +267,17 @@ class AiImportSettingsLayoutUiTest {
         compose.onNodeWithTag("ai-chat-screen").assertIsDisplayed()
         compose.onNodeWithTag("ai-schedule-prompt").assertIsDisplayed()
         compose.onNodeWithTag("ai-chat-attach").assertIsNotEnabled()
+        val configure = compose.onNodeWithText(text(R.string.ie_go_configure)).assertIsDisplayed()
+        val composer = compose.onNodeWithTag("ai-chat-composer").fetchSemanticsNode().boundsInRoot
+        assertTrue(configure.fetchSemanticsNode().boundsInRoot.bottom <= composer.top)
         capture("chat")
-        compose.onNodeWithText(text(R.string.ie_go_configure)).performClick()
+        configure.performClick()
         compose.onNodeWithTag("ai-settings-url").assertIsDisplayed()
-        androidx.test.espresso.Espresso.pressBack()
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("ai-settings-url").fetchSemanticsNodes().isEmpty() }
         compose.onNodeWithTag("ai-chat-screen").assertIsDisplayed()
-        androidx.test.espresso.Espresso.pressBack()
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("ai-chat-screen").fetchSemanticsNodes().isEmpty() }
         compose.onNodeWithTag("ai-chat-screen").assertDoesNotExist()
         compose.onNodeWithText(text(R.string.ie_ai_panel_title)).assertIsDisplayed()
     }

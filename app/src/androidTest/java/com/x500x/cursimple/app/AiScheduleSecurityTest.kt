@@ -30,6 +30,7 @@ class AiScheduleSecurityTest {
             }
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
             val result = AiScheduleImportClient().prepareDocument(context, uri)
+            assertTrue(result.documentTruncated)
             assertEquals(2, result.extraImageUrls.size)
             assertEquals(720, result.preview?.width)
             (listOf(result.dataUrl) + result.extraImageUrls).forEach { url ->

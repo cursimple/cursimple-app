@@ -109,7 +109,7 @@ internal fun AiChatReasoning(text: String, thinking: Boolean = false) {
                         .testTag("ai-chat-reasoning-text"),
                 ) {
                     ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
-                        AiChatMarkdown(text, assistantReply = true)
+                        AiChatMarkdown(text, assistantReply = true, streaming = thinking)
                     }
                 }
             }

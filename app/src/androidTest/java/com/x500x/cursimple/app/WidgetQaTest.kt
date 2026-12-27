@@ -135,6 +135,25 @@ class WidgetQaTest {
         activity.finishAndWait()
     }
 
+    @Test fun dayWidgetsKeepDistinctDatesAcrossSharedRefreshes() {
+        val widgets = (context.applicationContext as ClassScheduleApplication).appContainer.widgetPreferencesRepository
+        val (first, firstView) = bind(ScheduleGlanceWidgetReceiver::class.java, 330, 148)
+        val (second, secondView) = bind(ScheduleGlanceWidgetReceiver::class.java, 330, 148)
+        fun title(view: AppWidgetHostView) = view.findViewById<android.widget.TextView>(WidgetR.id.widget_title).text.toString()
+        fun update(secondOffset: Int) = refresh {
+            widgets.setWidgetDayOffset(first, 0, "2026-09-15")
+            widgets.setWidgetDayOffset(second, secondOffset, "2026-09-15")
+            ScheduleGlanceWidgetReceiver.updateWidgets(context, intArrayOf(first, second))
+        }
+        update(1)
+        instrumentation.runOnMainSync {
+            assertTrue(title(firstView).contains("15"))
+            assertTrue(title(secondView).contains("16"))
+        }
+        update(0)
+        instrumentation.runOnMainSync { assertEquals(title(firstView), title(secondView)) }
+    }
+
     @Test fun todayWidgetHeaderPicksDateAndBodyUsesPreferredScheduleView() {
         val repository = (context.applicationContext as ClassScheduleApplication)
             .appContainer.widgetPreferencesRepository
@@ -919,6 +938,9 @@ class WidgetQaTest {
                         }
                         val layout = node.layout
                         val lines = minOf(layout?.lineCount ?: 0, node.maxLines)
+                        if (node.id == WidgetR.id.widget_title && lines > 0 && layout!!.getEllipsisCount(0) > 0) {
+                            issues += "$name: date header truncated (${node.text})"
+                        }
                         if (layout != null && lines > 0 && layout.getLineBottom(lines - 1) > node.height - node.totalPaddingTop - node.totalPaddingBottom + 2) {
                             issues += "$name: clipped text ${node.resources.getResourceEntryName(node.id)} (${node.text.take(24)}) height=${node.height} padding=${node.totalPaddingTop + node.totalPaddingBottom} line=${layout.getLineBottom(lines - 1)}"
                         }

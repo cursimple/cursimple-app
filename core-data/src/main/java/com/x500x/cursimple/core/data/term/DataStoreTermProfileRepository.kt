@@ -64,6 +64,21 @@ class DataStoreTermProfileRepository(
         }
     }
 
+    suspend fun clearStartReview(id: String) {
+        store.edit { prefs ->
+            val reviews = readReviews(prefs)
+            if (id in reviews) prefs[KEY_START_REVIEWS] = json.encodeToString(reviews - id)
+        }
+    }
+
+    suspend fun replaceStartReviews(ids: Collection<String>) {
+        store.edit { prefs ->
+            val validIds = readTerms(prefs).mapTo(hashSetOf()) { it.id }
+            val rebuilt = ids.filter { it in validIds }.associateWith { UUID.randomUUID().toString() }
+            prefs[KEY_START_REVIEWS] = json.encodeToString(rebuilt)
+        }
+    }
+
     private fun readReviews(prefs: Preferences): Map<String, String> =
         prefs[KEY_START_REVIEWS]?.let { json.decodeFromString<Map<String, String>>(it) }.orEmpty()
 

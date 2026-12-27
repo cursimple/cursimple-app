@@ -123,6 +123,8 @@ class CrowdedDayUiQaTest {
         assertTrue("one or two cards stay on the left: $cards", cards in 1..2)
         val chipList = chips()
         assertEquals("one chip carries the rest", 1, chipList.fetchSemanticsNodes().size)
+        compose.onNode(hasText("+${10 - cards}") and hasAnyAncestor(hasTestTag("schedule-course-more")) and
+            hasAnyAncestor(hasTestTag("schedule-current-week")), useUnmergedTree = true).assertIsDisplayed()
         chipList[0].performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         compose.waitForIdle()
         save("ten-expanded")
@@ -237,7 +239,9 @@ class CrowdedDayUiQaTest {
 
     @Test fun wideGridGivesBusyDaysTwoCardLanesAndTheChip() {
         assumeTrue(args.getString("crowdedQa") == "true")
-        show(scale = 0.4f)
+        // Reserve 1200dp including the tablet side pane, independent of the emulator's density.
+        val metrics = context.resources.displayMetrics
+        show(scale = metrics.widthPixels / metrics.density / 1200f)
         save("wide")
         // A roomy grid allows three lanes: two cards side by side and the chip on the third.
         val visible = wednesdayIds.filter { drawn(it) }

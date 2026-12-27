@@ -14,13 +14,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.x500x.cursimple.BuildConfig
 import com.x500x.cursimple.R
-import com.x500x.cursimple.core.data.navigation.AppLayoutSelection
-import com.x500x.cursimple.core.data.navigation.NavDestination
-import com.x500x.cursimple.core.data.navigation.SHELL_BOTTOM_BAR
+import com.x500x.cursimple.core.data.navigation.BUILT_IN_BOTTOM_BAR
 import com.x500x.cursimple.feature.plugin.R as PluginR
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import org.junit.After
-import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -35,8 +32,12 @@ class BackNavigationUiTest {
     private val compose = createAndroidComposeRule<MainActivity>()
 
     private val setup = object : TestWatcher() {
+        private var restoreLayout: suspend () -> Unit = {}
+        override fun finished(description: Description) = runBlocking { restoreLayout() }
         override fun starting(description: Description) {
             runBlocking {
+                val original = prefs.preferencesFlow.first().appLayout
+                restoreLayout = { prefs.setAppLayout(original) }
                 prefs.setDisclaimerAccepted(true)
                 prefs.setFirstRunGuideCompleted(true)
                 prefs.setLastSeenVersionCode(BuildConfig.VERSION_CODE)
@@ -46,14 +47,6 @@ class BackNavigationUiTest {
     }
 
     @get:Rule val rules: RuleChain = RuleChain.outerRule(setup).around(compose)
-
-    @Before fun ensureDrawerMode() {
-        runBlocking { prefs.setAppLayout(null) }
-    }
-
-    @After fun restore() {
-        runBlocking { prefs.setAppLayout(null) }
-    }
 
     private fun pressBack() {
         compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
@@ -181,21 +174,9 @@ class BackNavigationUiTest {
         compose.onNodeWithText(webDavSettings).performScrollTo().assertIsDisplayed()
     }
 
-    @Test fun shortcutFromMeReturnsToMeEvenWhenSettingsIsOnBottomBar() {
-        val customBar = AppLayoutSelection(
-            ownerId = "qa-bar",
-            shell = SHELL_BOTTOM_BAR,
-            items = listOf(NavDestination.Schedule, NavDestination.Memos, NavDestination.Settings),
-        )
-        runBlocking { prefs.setAppLayout(customBar) }
-        // Even if BottomBar isn't active because no component owns the shell, verify gracefully when active.
-        val hasBar = runCatching {
-            compose.waitUntil(3_000) {
-                compose.onAllNodes(hasTestTag("bar-tab-me")).fetchSemanticsNodes().isNotEmpty()
-            }
-            true
-        }.getOrDefault(false)
-        if (!hasBar) return
+    @Test fun builtInBarShortcutReturnsToMe() {
+        runBlocking { prefs.setAppLayout(BUILT_IN_BOTTOM_BAR) }
+        awaitTag("bar-tab-me")
 
         compose.onNodeWithTag("bar-tab-me").performClick()
         awaitTag("me-screen")

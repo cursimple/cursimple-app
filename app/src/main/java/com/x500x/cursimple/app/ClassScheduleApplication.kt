@@ -43,7 +43,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 
-class ClassScheduleApplication : Application() {
+class ClassScheduleApplication : Application(), androidx.work.Configuration.Provider {
+    override val workManagerConfiguration by lazy { androidx.work.Configuration.Builder().build() }
 
     lateinit var appContainer: AppContainer
         private set
@@ -62,9 +63,6 @@ class ClassScheduleApplication : Application() {
     @Synchronized
     fun initializeAfterUnlock() {
         if (::appContainer.isInitialized || getSystemService(android.os.UserManager::class.java)?.isUserUnlocked == false) return
-        if (runCatching { androidx.work.WorkManager.getInstance(this) }.isFailure) {
-            androidx.work.WorkManager.initialize(this, androidx.work.Configuration.Builder().build())
-        }
         // Catch up missed notices only while the class has not started.
         var startedActivities = 0
         registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
@@ -105,7 +103,6 @@ class ClassScheduleApplication : Application() {
             override fun onActivitySaveInstanceState(activity: android.app.Activity, outState: android.os.Bundle) = Unit
             override fun onActivityDestroyed(activity: android.app.Activity) = Unit
         })
-        LogCleanupScheduler.schedule(this)
         val diagnosticsSink = CategoryFilteredSink(this, AppDiagnosticsFileSink(this))
         AppDiagnosticsLogger.setSink(diagnosticsSink)
         ReminderLogger.setSink(diagnosticsSink)
@@ -119,17 +116,47 @@ class ClassScheduleApplication : Application() {
             ),
         )
         appContainer = AppContainer(this)
-        // Read exit history before startup work displaces its limited records.
-        com.x500x.cursimple.app.reminder.ForceStopMonitor.onProcessStart(this)
         com.x500x.cursimple.feature.widget.WidgetDayChangeWatcher.register(this)
-        AlarmSyncScheduler.schedulePeriodicSync(this)
-        AlarmSyncScheduler.scheduleDailyGuard(this)
-        HolidayEveNoticeWorker.schedule(this)
+        appScope.launch(Dispatchers.IO) {
+            val app = this@ClassScheduleApplication
+            AlarmSyncScheduler.schedulePeriodicSync(app)
+            AlarmSyncScheduler.scheduleDailyGuard(app)
+            HolidayEveNoticeWorker.schedule(app)
+            com.x500x.cursimple.app.greeting.FestivalGreetingWorker.schedule(app)
+            com.x500x.cursimple.app.extension.ExtensionSyncWorker.schedule(app)
+            LogCleanupScheduler.schedule(app)
+            removeLegacyKeepAliveChannel()
+        }
         appScope.launch {
             runCatching { com.x500x.cursimple.app.webdav.WebDavAutoBackupWorker.syncFromSettings(this@ClassScheduleApplication) }
         }
-        com.x500x.cursimple.app.greeting.FestivalGreetingWorker.schedule(this)
-        com.x500x.cursimple.app.extension.ExtensionSyncWorker.schedule(this)
+        appScope.launch {
+            appContainer.bootstrapJob.join()
+            var appliedOnce = false
+            appContainer.userPreferencesRepository.preferencesFlow
+                .map { prefs ->
+                    if (!prefs.loaded) null else Triple(
+                        prefs.autoUpdateEnabled && prefs.firstRunGuideCompleted,
+                        prefs.pluginAutoUpdateCheckEnabled,
+                        prefs.pluginUpdateCheckIntervalHours,
+                    )
+                }
+                .distinctUntilChanged()
+                .collect { config ->
+                    val (appAuto, pluginAuto, pluginHours) = config ?: return@collect
+                    val replace = appliedOnce
+                    appliedOnce = true
+                    runCatching {
+                        com.x500x.cursimple.app.update.UpdateHeartbeatWorker.apply(
+                            context = this@ClassScheduleApplication,
+                            appAutoUpdateEnabled = appAuto,
+                            pluginAutoUpdateEnabled = pluginAuto,
+                            pluginIntervalHours = pluginHours,
+                            replace = replace,
+                        )
+                    }.onFailure { ReminderLogger.warn("update.heartbeat.schedule_failed", emptyMap(), it) }
+                }
+        }
         // The notification outlet performs no network work without bound targets.
         appContainer.notificationDeliveryCoordinator
         com.x500x.cursimple.feature.widget.ComponentWidgetHooks.render = appContainer.extensionCoordinator::renderWidget
@@ -146,14 +173,6 @@ class ClassScheduleApplication : Application() {
         appScope.launch {
             AppLocale.syncCacheFrom(this@ClassScheduleApplication, appContainer.userPreferencesRepository)
         }
-
-        appScope.launch {
-            appContainer.bootstrapJob.join()
-            syncHolidayCalendar()
-        }
-
-        // Remove the obsolete foreground guard notification channel.
-        removeLegacyKeepAliveChannel()
 
         appScope.launch {
             appContainer.bootstrapJob.join()
@@ -314,7 +333,6 @@ class ClassScheduleApplication : Application() {
         }
     }
 
-    /** Refresh holiday data when stale; retain cached data on failure. */
     /**
      * Refresh calendar data on foreground entry, with a one-hour cooldown; background launches
      * do not fetch.
@@ -324,12 +342,11 @@ class ClassScheduleApplication : Application() {
         val now = System.currentTimeMillis()
         appContainer.bootstrapJob.join()
         // Until holiday data has been fetched once (first launch, or earlier attempts offline), skip the cooldown.
-        val neverSynced = runCatching {
-            appContainer.userPreferencesRepository.preferencesFlow.first().holidayCalendar.syncedYears.isEmpty()
-        }.getOrDefault(false)
-        if (!neverSynced && now - prefs.getLong(KEY_DATE_DATA_SYNCED_AT, 0L) < DATE_DATA_MIN_INTERVAL_MILLIS) return
+        if (now - prefs.getLong(KEY_DATE_DATA_SYNCED_AT, 0L) in 0 until DATE_DATA_MIN_INTERVAL_MILLIS &&
+            appContainer.userPreferencesRepository.preferencesFlow.first().holidayCalendar.syncedYears.isNotEmpty()
+        ) return
         prefs.edit().putLong(KEY_DATE_DATA_SYNCED_AT, now).apply()
-        syncHolidayCalendar(force = true)
+        syncHolidayCalendar()
         runCatching {
             com.x500x.cursimple.app.greeting.FestivalDataset.sync(this, dateDataDownloader())
         }.onFailure { AppDiagnosticsLogger.warn("date_data.festival_sync.failure", emptyMap(), it) }
@@ -340,13 +357,13 @@ class ClassScheduleApplication : Application() {
         preferenceStore = SharedPrefsMirrorPreferenceStore(this),
     )
 
-    private suspend fun syncHolidayCalendar(force: Boolean = false) {
+    private suspend fun syncHolidayCalendar() {
         runCatching {
             val repository = appContainer.userPreferencesRepository
             val cached = repository.preferencesFlow.first().holidayCalendar.syncedYears
             val syncer = HolidayCalendarSyncer(dateDataDownloader())
             val updated = syncer
-                .sync(years = holidaySyncYears(BeijingTime.today()), cached = cached, force = force)
+                .sync(years = holidaySyncYears(BeijingTime.today()), cached = cached, force = true)
                 .filterIsInstance<HolidaySyncOutcome.Updated>()
                 .map { it.year }
             if (updated.isNotEmpty()) {

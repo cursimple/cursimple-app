@@ -387,10 +387,12 @@ class ScheduleTimelineTest {
     }
 
     @Test
-    fun laneLimits_onlyFoldableDaysLoseALane() {
-        // Day 1 is a pair of courses: it keeps both lanes even though it is the least busy day with a lane to give.
-        assertEquals(listOf(1, 2, 1), chooseLaneLimits(listOf(2f, 2f, 2f), listOf(3, 2, 0), budgetUnits = 4f, foldable = listOf(true, false, true)))
-        assertEquals(listOf(2, 2, 2), chooseLaneLimits(listOf(2f, 2f, 2f), listOf(3, 2, 0), budgetUnits = 4f, foldable = listOf(false, false, false)))
+    fun laneLimits_protectPairsUntilTheyWouldBecomeStrips() {
+        val weights = listOf(2f, 2f, 2f)
+        val counts = listOf(3, 2, 2)
+        assertEquals(listOf(1, 2, 1), chooseLaneLimits(weights, counts, 4f, pairs = listOf(false, true, false)))
+        assertEquals(listOf(2, 1, 1), chooseLaneLimits(weights, counts, 4f, pairs = listOf(true, true, true)))
+        assertEquals(listOf(1, 1, 1), chooseLaneLimits(weights, counts, 3.8f, pairs = listOf(true, true, true)))
     }
 
     @Test

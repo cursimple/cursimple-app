@@ -6,6 +6,9 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -27,12 +30,21 @@ internal fun LibraryCardMenu(
     onSelect: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
+    inGrid: Boolean = false,
     extraActions: @Composable (dismiss: () -> Unit) -> Unit = {},
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box(modifier) {
-        AppCircleIconButton(onClick = { expanded = true }) {
-            Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.memo_more))
+        val colors = MaterialTheme.colorScheme
+        AppCircleIconButton(
+            onClick = { expanded = true },
+            size = if (inGrid) 32.dp else 38.dp,
+            containerColor = if (inGrid) colors.surface.copy(alpha = 0.82f) else colors.surface,
+            borderColor = if (inGrid) Color.Transparent else colors.outlineVariant,
+            contentColor = if (inGrid) colors.onSurface else colors.primary,
+        ) {
+            Icon(if (inGrid) Icons.Rounded.MoreHoriz else Icons.Rounded.MoreVert,
+                contentDescription = stringResource(R.string.memo_more))
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             LibraryMenuAction(stringResource(R.string.schedule_action_edit), Icons.Rounded.Edit) {

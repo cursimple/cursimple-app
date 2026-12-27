@@ -86,7 +86,7 @@ internal object SettingsQuickStore {
     private const val PREFS = "settings_ui"
     private const val KEY = "quick_ids"
 
-    val DEFAULT_IDS = listOf("theme_mode", "theme_accent", "background", "current_week", "ai_import", "widget")
+    val DEFAULT_IDS = listOf("theme_mode", "theme_accent", "background", "current_week", "permissions", "widget")
 
     fun load(context: Context): List<String> =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)

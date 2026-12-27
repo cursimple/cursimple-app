@@ -92,6 +92,7 @@ import com.x500x.cursimple.core.kernel.model.resolveTermWeekNumber
 import com.x500x.cursimple.core.kernel.model.termWeekDates
 import com.x500x.cursimple.feature.plugin.ui.AppFilterChip
 import com.x500x.cursimple.feature.plugin.ui.AppOutlinedButton
+import com.x500x.cursimple.feature.plugin.ui.AppAtomicText
 import com.x500x.cursimple.feature.plugin.ui.AppModalBottomSheet
 import com.x500x.cursimple.feature.schedule.theme.CoursePaletteEntry
 import com.x500x.cursimple.feature.schedule.theme.LocalScheduleAccents
@@ -1108,6 +1109,8 @@ internal fun CourseMoreBlock(
     dots: List<ChipDot> = emptyList(),
     /** True when the chip holds only courses; with events inside it counts "items" instead of "courses". */
     coursesOnly: Boolean = true,
+    /** Only a lane overflow counts additional items. A stack counts the entire group. */
+    folded: Boolean = false,
 ) {
     val radius = cornerRadius.coerceAtMost(height / 2)
     val shape = RoundedCornerShape(radius)
@@ -1115,8 +1118,7 @@ internal fun CourseMoreBlock(
     val fill = MaterialTheme.colorScheme.surfaceContainerLow
     val dashColor = MaterialTheme.colorScheme.outline
     val onChip = MaterialTheme.colorScheme.onSurfaceVariant
-    val ellipsisColor = onChip
-    val description = if (coursesOnly) {
+    val description = if (coursesOnly && !folded) {
         pluralStringResource(R.plurals.schedule_course_more_description, count, count)
     } else {
         stringResource(R.string.schedule_overflow_title, count)
@@ -1135,28 +1137,22 @@ internal fun CourseMoreBlock(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
     ) {
-        // A run of dots: several items share this time, none of them extra lessons on the timetable.
-        val countLabel = pluralStringResource(
-            if (coursesOnly) R.plurals.schedule_course_more_count else R.plurals.schedule_event_group_count,
-            count,
-            count,
-        )
-        if (height < 26.dp) {
-            // A lane chip is only one line tall, so the count rides beside the dots; a bare "···" would
-            // say that something is hidden but not how much. The number stands alone because a lane can
-            // be as narrow as a thumbnail and any word would be cut off.
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (height >= 16.dp) ChipEllipsis(width, ellipsisColor)
+        if (folded) {
+            AppAtomicText("+$count", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = onChip)
+        } else if (height < 26.dp) {
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (height >= 16.dp) ChipEllipsis(width, onChip)
                 if (width >= 26.dp) ChipNumber(count, onChip)
             }
         } else {
-            if (height >= 16.dp) ChipEllipsis(width, ellipsisColor)
-            ChipCount(countLabel, count, onChip)
-            ChipDots(dots, width, height)
+            ChipEllipsis(width, onChip)
+            val label = pluralStringResource(
+                if (coursesOnly) R.plurals.schedule_course_more_count else R.plurals.schedule_event_group_count,
+                count, count,
+            )
+            ChipCount(label, count, onChip)
         }
+        ChipDots(dots, width, height)
     }
 }
 
@@ -1178,9 +1174,13 @@ private fun ChipDots(dots: List<ChipDot>, width: Dp, height: Dp) {
     if (rows == 0 || height < 46.dp) return
     val inactive = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        dots.take(MAX_CHIP_DOTS).take(rows * perRow).chunked(perRow).forEach { row ->
+        val count = minOf(dots.size, MAX_CHIP_DOTS, rows * perRow)
+        for (start in 0 until count step perRow) {
             Row {
-                row.forEach { dot -> ChipDotView(if (dot.active) dot.color else inactive) }
+                for (index in start until minOf(start + perRow, count)) {
+                    val dot = dots[index]
+                    ChipDotView(if (dot.active) dot.color else inactive)
+                }
             }
         }
     }

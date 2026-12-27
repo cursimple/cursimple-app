@@ -6,6 +6,12 @@ import com.x500x.cursimple.core.data.attendance.withMark
 import com.x500x.cursimple.core.kernel.model.CourseItem
 import com.x500x.cursimple.core.kernel.model.CourseTimeSlot
 import com.x500x.cursimple.core.kernel.model.HolidayCalendarSettings
+import com.x500x.cursimple.core.kernel.model.HolidayCalendarEntry
+import com.x500x.cursimple.core.kernel.model.TemporaryScheduleOverride
+import com.x500x.cursimple.core.kernel.model.TemporaryScheduleOverrideType
+import com.x500x.cursimple.core.kernel.model.TermTimingProfile
+import com.x500x.cursimple.core.kernel.model.ClassSlotTime
+import java.time.LocalTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -89,7 +95,7 @@ class TermStatsTest {
         assertEquals(1, s.attended)
         assertEquals(1, s.missed)
         assertEquals(1, s.leave)
-        // Leave is excluded from the rate: one attended out of two counted sessions.
+        // The denominator is all marked sessions, including leave.
         assertEquals(1.0 / 3, s.attendanceRate!!, 0.0001)
     }
 
@@ -111,6 +117,77 @@ class TermStatsTest {
         assertEquals(16, termLastWeek(courses, extraWeeks = 0, minimum = 1))
     }
 
+    @Test fun weekSelectionIsolatesSessionsPeriodsDatesAndAttendance() {
+        val calculus = course("a", "Math", 1, listOf(1, 3))
+        val marks = AttendanceData()
+            .withMark("math", "2026-09-14", AttendanceStatus.Present, 1)
+            .withMark("math", "2026-09-28", AttendanceStatus.Absent, 2)
+            .withMark("math", "2026-09-21", AttendanceStatus.Absent, 3)
+            .withMark("another term", "2026-09-14", AttendanceStatus.Absent, 4)
+        val term = stats(listOf(calculus, calculus.copy(id = "b", time = CourseTimeSlot(1, 3, 5)),
+            course("c", "Art", 7, listOf(3))), termStart.plusDays(22), attendance = marks)
+        val week = term.forWeek(1)
+        assertEquals(2, week.totalSessions)
+        assertEquals(5, week.totalPeriods)
+        assertEquals(1, week.classDays)
+        assertEquals(1, week.attended)
+        assertEquals(0, week.missed)
+        assertEquals(1, term.missed)
+        assertEquals(0, term.forWeek(2).totalSessions)
+        assertNull(term.forWeek(2).peakDay)
+        assertEquals(listOf(2, 0, 0, 0, 0, 0, 1), term.forWeek(3).perDay)
+        assertEquals("Art", term.forWeek(3).filterBy(ClassFilter.Weekend).courses.single().title)
+        assertEquals(2, term.forWeek(3).classDays)
+    }
+
+    @Test fun actualTimeWinsOverPeriodAndProgressWaitsForTheEnd() {
+        val periods = TermTimingProfile(termStart.toString(), listOf(
+            ClassSlotTime(1, 2, "08:50", "09:55"), ClassSlotTime(7, 8, "15:00", "16:30"),
+        ))
+        val classes = listOf(course("a", "Morning", 1, listOf(1)),
+            course("b", "After lunch", 1, listOf(1)).copy(time = CourseTimeSlot(1, 7, 8)),
+            course("c", "Studio", 1, listOf(1)).copy(reminderStartTime = "18:00", reminderEndTime = "20:00"),
+            course("d", "Not early", 1, listOf(1)).copy(reminderStartTime = "09:00", reminderEndTime = "09:56"))
+        val s = computeTermStats(classes, termStart, termStart, 1, emptyList(), HolidayCalendarSettings.NONE,
+            AttendanceData(), periods, LocalTime.of(9, 55))!!
+        assertEquals(1, s.doneSessions)
+        assertEquals("Morning", s.filterBy(ClassFilter.Early).courses.single().title)
+        assertEquals("Studio", s.filterBy(ClassFilter.Evening).courses.single().title)
+        assertEquals(listOf(1), s.filterBy(ClassFilter.Evening).perWeek)
+    }
+
+    @Test fun movedLessonUsesSourceWeekValuesButActualDateForDistribution() {
+        val original = course("a", "Math", 1, listOf(1, 2, 3)).copy(weekTitles = mapOf(1 to "Lab"),
+            weekLocations = mapOf(1 to "A12"), weekTeachers = mapOf(1 to "Lin"))
+        val overrides = listOf(
+            TemporaryScheduleOverride("move", TemporaryScheduleOverrideType.MoveCourse,
+                targetDate = "2026-09-26", sourceDate = "2026-09-14", moveCourseId = "a", moveToStartNode = 7, moveToEndNode = 9),
+            TemporaryScheduleOverride("cancel", TemporaryScheduleOverrideType.CancelCourse,
+                targetDate = "2026-09-28", cancelCourseId = "a", cancelStartNode = 1, cancelEndNode = 2),
+        )
+        val s = computeTermStats(listOf(original, original, original.copy(id = "x", hidden = true),
+            original.copy(id = "y", reminderOnly = true)), termStart, termStart.plusDays(18), 3, overrides,
+            HolidayCalendarSettings(false, listOf(HolidayCalendarEntry("2026-09-21"))),
+            AttendanceData().withMark("math", "2026-09-26", AttendanceStatus.Present, 1))!!
+        assertEquals(listOf(0, 1, 0), s.perWeek)
+        val moved = s.forWeek(2).filterBy(ClassFilter.Evening)
+        assertEquals("Lab", moved.courses.single().title)
+        assertEquals(0, s.earlyMorningSessions)
+        assertEquals(1, moved.weekendSessions)
+        assertEquals(3, moved.totalPeriods)
+        assertEquals(DayOfWeek.SATURDAY, moved.peakDay)
+        assertEquals("Lin", moved.sessions.single().occurrence.teacher)
+        assertEquals("A12", moved.sessions.single().occurrence.location)
+        assertEquals(1, moved.attended)
+    }
+
+    @Test fun explicitShortTermsDoNotGrowWhenARecurringClassHasNoWeekRestriction() {
+        val courses = listOf(course("a", "History", 1, listOf(2, 8)), course("b", "Art", 4, emptyList()))
+        assertEquals(10, termLastWeek(courses, extraWeeks = 2, minimum = 20))
+        assertEquals(20, termLastWeek(courses.drop(1), extraWeeks = 0, minimum = 20))
+        assertEquals(520, termLastWeek(courses, extraWeeks = Int.MAX_VALUE, minimum = 20))
+    }
+
     @Test
     fun extendedStatsCountEarlyMorningEveningDailyLoadAndPeaks() {
         val courses = listOf(
@@ -123,8 +200,8 @@ class TermStatsTest {
         assertEquals(2, result.earlyMorningSessions)
         assertEquals(2, result.eveningSessions)
         assertEquals(listOf(2, 2, 1, 0, 0, 0, 0), result.perDay)
-        assertEquals(listOf("早八"), result.dayCourses.first())
-        assertEquals(listOf("晚课"), result.dayCourses[1])
+        assertEquals(listOf("早八"), result.filterBy(ClassFilter.Early).courses.map { it.title })
+        assertEquals(listOf("晚课"), result.filterBy(ClassFilter.Evening).courses.map { it.title })
         assertEquals(0, result.peakWeekIndex)
         assertEquals(DayOfWeek.MONDAY, result.peakDay)
         assertEquals(listOf("早八", "晚课", "周三课"), result.courses.map { it.title })

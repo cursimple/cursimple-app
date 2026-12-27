@@ -21,14 +21,23 @@ fun CourseLibraryRoute(
     maxWeekCount: Int = DEFAULT_TERM_WEEK_COUNT,
     termStartDate: LocalDate? = null,
     modifier: Modifier = Modifier,
+    customCourseColors: Map<String, Long> = emptyMap(),
+    onSetCustomCourseColor: (String, Long?) -> Unit = { _, _ -> },
+    grid: Boolean = false,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val entries = remember(state.schedule, state.manualCourses) {
+    val originals = remember(state.schedule, state.manualCourses) {
         buildCourseLibrary(
             pluginCourses = state.schedule?.dailySchedules.orEmpty().flatMap { it.courses },
             manualCourses = state.manualCourses,
             importOrigin = state.schedule.toImportOrigin(),
         )
+    }
+    val entries = remember(originals, customCourseColors) {
+        if (customCourseColors.isEmpty()) originals else originals.map { entry ->
+            val course = entry.course.withLegacyColor(customCourseColors)
+            if (course === entry.course) entry else entry.copy(course = course)
+        }
     }
     val hiddenCourses = remember(state.manualCourses) { state.manualCourses.hiddenCourses() }
     var reminderTarget by remember { mutableStateOf<CourseItem?>(null) }
@@ -56,9 +65,17 @@ fun CourseLibraryRoute(
 
     CourseLibraryScreen(
         entries = entries,
+        grid = grid,
         columnDayOfWeeks = columnDayOfWeeks,
         onAddCourses = viewModel::addManualCourses,
-        onUpdateCourse = viewModel::updateManualCourse,
+        onUpdateCourses = { updates, done ->
+            viewModel.updateManualCourses(updates, termId = state.termId) { ok ->
+                if (ok) {
+                    clearEditedLegacyColors(updates, originals.map { it.course }, customCourseColors, onSetCustomCourseColor)
+                }
+                done(ok)
+            }
+        },
         onRemoveCourse = viewModel::removeManualCourse,
         onRemoveCourses = { viewModel.removeLibraryCourses(state.eventLibrary.termId, it) },
         maxNodeCount = maxNodeCount,

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
@@ -28,7 +29,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ViewSidebar
 import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.TouchApp
@@ -65,10 +65,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.x500x.cursimple.R
-import com.x500x.cursimple.app.SettingsCard
 import com.x500x.cursimple.app.SettingsCardGroup
 import com.x500x.cursimple.app.SettingsHintText
 import com.x500x.cursimple.app.SettingsSwitchRow
+import com.x500x.cursimple.core.data.navigation.AppLayoutSelection
+import com.x500x.cursimple.core.data.navigation.BUILT_IN_BOTTOM_BAR
 import com.x500x.cursimple.core.data.navigation.BottomBarSize
 import com.x500x.cursimple.core.data.navigation.DrawerLayout
 import com.x500x.cursimple.core.data.navigation.NavDestination
@@ -80,13 +81,12 @@ import com.x500x.cursimple.feature.plugin.ui.rememberAppHaptics
 @Composable
 fun SidebarSettingsPage(
     layout: DrawerLayout,
-    componentLayoutActive: Boolean,
+    effectiveLayout: AppLayoutSelection?,
     onChange: (DrawerLayout) -> Unit,
-    onRestoreDrawer: () -> Unit,
+    onAppLayoutChange: (AppLayoutSelection?) -> Unit,
+    bottomBarSize: BottomBarSize,
+    onBottomBarSizeChange: (BottomBarSize) -> Unit,
     modifier: Modifier = Modifier,
-    /** Null while the bottom bar is not the active layout. */
-    bottomBarSize: BottomBarSize? = null,
-    onBottomBarSizeChange: (BottomBarSize) -> Unit = {},
 ) {
     val currentLayout by rememberUpdatedState(layout)
     val currentOnChange by rememberUpdatedState(onChange)
@@ -99,29 +99,18 @@ fun SidebarSettingsPage(
     val order = dragOrder ?: layout.order
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        if (componentLayoutActive) {
-            SettingsCard {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.settings_sidebar_component_layout),
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp, lineHeight = 16.5.sp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    AppOutlinedButton(
-                        onClick = onRestoreDrawer,
-                        modifier = Modifier.testTag("sidebar-restore-drawer"),
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.ViewSidebar, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(stringResource(R.string.settings_sidebar_restore_drawer))
-                    }
-                }
-            }
+        NavigationLayoutPicker(layout, effectiveLayout, bottomBarSize, onAppLayoutChange)
+        if (effectiveLayout?.componentOwnerId != null) {
+            AppOutlinedButton(
+                onClick = { onAppLayoutChange(BUILT_IN_BOTTOM_BAR) },
+                modifier = Modifier.testTag("layout-use-built-in"),
+            ) { Text(stringResource(R.string.navigation_use_builtin)) }
         }
-        bottomBarSize?.let { BottomBarSizeGroup(it, onBottomBarSizeChange) }
+        if (effectiveLayout != null) {
+            BottomBarSizeGroup(bottomBarSize, onBottomBarSizeChange)
+            if (effectiveLayout.componentOwnerId == null) SettingsHintText(stringResource(R.string.navigation_component_hint))
+            return@Column
+        }
 
         SettingsHintText(stringResource(R.string.settings_sidebar_hint))
 
@@ -129,7 +118,7 @@ fun SidebarSettingsPage(
             stringResource(R.string.settings_sidebar_items),
             liftable = true,
             // Dividers start where the row titles do, past the drag handle and icon.
-            dividerStart = 90.dp,
+            dividerStart = 98.dp,
         ) {
             order.forEachIndexed { index, destination ->
                 key(destination) {
@@ -209,20 +198,13 @@ private fun BottomBarSizeGroup(size: BottomBarSize, onChange: (BottomBarSize) ->
         animationSpec = if (motionEnabled) spring(dampingRatio = 0.78f, stiffness = 420f) else snap(),
         label = "bottom_bar_size_indicator",
     )
-    SettingsCardGroup(stringResource(R.string.settings_bottom_bar_group)) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.settings_bottom_bar_size),
-                style = MaterialTheme.typography.titleSmall.copy(lineHeight = 18.sp, letterSpacing = 0.sp),
-                fontWeight = FontWeight.Bold,
-            )
+    SettingsCardGroup(stringResource(R.string.settings_bottom_bar_size)) {
+        Box(Modifier.fillMaxWidth().padding(8.dp)) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
+                    .selectableGroup()
                     .drawBehind {
                         val cellWidth = this.size.width / BottomBarSize.entries.size
                         val visualIndex = if (layoutDirection == LayoutDirection.Rtl) {
@@ -340,7 +322,7 @@ private fun SidebarItemRow(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(width = 40.dp, height = 48.dp)
+                    .size(48.dp)
                     .then(dragHandle),
             ) {
                 Icon(

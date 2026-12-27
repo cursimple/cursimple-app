@@ -610,14 +610,16 @@ internal fun android.content.Context.openIslandSettings(channelId: String) {
     openClassNoticeSettings(channelId)
 }
 
-internal fun android.content.Context.openClassNoticeSettings(channelId: String) {
+internal fun android.content.Context.openClassNoticeSettings(channelId: String?) {
     val intents = buildList {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            add(
-                Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-                    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-                    .putExtra(Settings.EXTRA_CHANNEL_ID, channelId),
-            )
+            if (!channelId.isNullOrBlank()) {
+                add(
+                    Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                        .putExtra(Settings.EXTRA_CHANNEL_ID, channelId),
+                )
+            }
             add(
                 Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                     .putExtra(Settings.EXTRA_APP_PACKAGE, packageName),

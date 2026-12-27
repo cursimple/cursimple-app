@@ -55,13 +55,13 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -79,6 +79,8 @@ import androidx.compose.material.icons.rounded.EventBusy
 import androidx.compose.material.icons.automirrored.rounded.ListAlt
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.School
@@ -229,6 +231,8 @@ import com.x500x.cursimple.feature.schedule.AddCourseDialog
 import com.x500x.cursimple.feature.schedule.CourseLibraryRoute
 import com.x500x.cursimple.feature.schedule.MemoRoute
 import com.x500x.cursimple.feature.schedule.ScheduleItemType
+import com.x500x.cursimple.feature.schedule.ScheduleBannerHost
+import com.x500x.cursimple.feature.schedule.ScheduleDetailState
 import com.x500x.cursimple.feature.schedule.ScheduleRoute
 import com.x500x.cursimple.feature.schedule.ScheduleViewMode
 import com.x500x.cursimple.feature.schedule.ScheduleViewModel
@@ -246,7 +250,10 @@ import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.MoreHoriz
 import com.x500x.cursimple.app.navigation.toAppScreen
-import com.x500x.cursimple.app.navigation.declaredLayoutShells
+import com.x500x.cursimple.app.navigation.currentEffectiveLayout
+import com.x500x.cursimple.app.navigation.rememberEffectiveLayout
+import com.x500x.cursimple.core.data.navigation.NavDestination
+import com.x500x.cursimple.feature.plugin.ui.AppCircleIconButton
 import kotlinx.coroutines.withContext
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -285,13 +292,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         val container = (application as ClassScheduleApplication).appContainer
-        container.scheduleMcp.setForeground(true)
         container.extensionCoordinator.syncDueInBackground("app_foreground")
-    }
-
-    override fun onStop() {
-        (application as ClassScheduleApplication).appContainer.scheduleMcp.setForeground(false)
-        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -318,7 +319,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val container = (application as ClassScheduleApplication).appContainer
+        // The process may have started during direct boot, before BOOT_COMPLETED arrived.
+        val app = application as ClassScheduleApplication
+        app.initializeAfterUnlock()
+        val container = app.appContainer
         if (savedInstanceState == null) {
             memoTransferUri(intent)?.let { memoImportRequest.value = it; memoCodeImportRequest.value = null }
             memoTransferCode(intent)?.let { memoCodeImportRequest.value = it; memoImportRequest.value = null }
@@ -373,8 +377,10 @@ class MainActivity : ComponentActivity() {
                     if (prefs.loaded && prefs.disclaimerAccepted) {
                     val appZone = resolveAppTimeZone(prefs.appTimeZoneId)
                     val embeddedPageGestures = remember { com.x500x.cursimple.feature.plugin.ui.EmbeddedPageGestures() }
-                    val reusableCourses by rememberCourseReuseCatalog(container.termProfileRepository)
-                    val timetableRowDefinitions by rememberPluginTimetableRowDefinitions(container.pluginManager)
+                    val reusableCourses = rememberCourseReuseCatalog(container.termProfileRepository)
+                    val registry by container.pluginManager.installedPluginsFlow.collectAsStateWithLifecycle(initialValue = null)
+                    val installedPlugins = registry.orEmpty()
+                    val timetableRowDefinitions by rememberPluginTimetableRowDefinitions(installedPlugins)
                     androidx.compose.runtime.CompositionLocalProvider(
                         LocalAppZone provides appZone,
                         com.x500x.cursimple.feature.schedule.LocalCourseReuseCatalog provides reusableCourses,
@@ -457,6 +463,7 @@ class MainActivity : ComponentActivity() {
                     }
                     val firstRunSession = rememberSaveable { !prefs.firstRunGuideCompleted }
                     var replayFirstRunGuide by rememberSaveable { mutableStateOf(false) }
+                    val libraryGrid by remember { lazy { mutableStateOf(GridPreference.Library.load(applicationContext)) } }
                     var memoSearchOpen by rememberSaveable { mutableStateOf(false) }
                     var memoShareOpen by remember { mutableStateOf(false) }
                     var settingsTopBar by remember { mutableStateOf<SettingsTopBar?>(null) }
@@ -473,8 +480,6 @@ class MainActivity : ComponentActivity() {
                             openExtensionSettingsRequest.value = null
                         }
                     }
-                    val installedPlugins by container.pluginManager.installedPluginsFlow
-                        .collectAsStateWithLifecycle(initialValue = emptyList())
                     val extensionData by container.extensionCoordinator.store.all.collectAsStateWithLifecycle()
                     val extensionTitles = remember { androidx.compose.runtime.mutableStateMapOf<String, String>() }
                     LaunchedEffect(installedPlugins) {
@@ -487,28 +492,20 @@ class MainActivity : ComponentActivity() {
                                 com.x500x.cursimple.app.extension.ExtensionCoordinator.titleOf(manifest, record)
                         }
                     }
-                    // Null until the first registry emission, so a saved layout survives the cold start.
-                    val extensionShells by androidx.compose.runtime.produceState<Pair<List<com.x500x.cursimple.core.plugin.install.InstalledPluginRecord>, Map<String, Set<String>>>?>(null) {
-                        container.pluginManager.installedPluginsFlow.collect { records ->
-                            value = records to container.pluginManager.declaredLayoutShells(records)
-                        }
+                    val activeExtensions = remember(installedPlugins, prefs.enabledPluginIds) {
+                        com.x500x.cursimple.app.extension.activeExtensionRecords(installedPlugins, prefs.enabledPluginIds)
                     }
-                    val effectiveLayout = com.x500x.cursimple.app.navigation.resolveEffectiveLayout(
-                        prefs.appLayout,
-                        extensionShells?.let { (records, shells) -> com.x500x.cursimple.app.navigation.activeLayoutShells(records, shells, prefs.enabledPluginIds) },
+                    val effectiveLayout = container.pluginManager.rememberEffectiveLayout(
+                        prefs.appLayout, activeExtensions.takeIf { registry != null },
                     )
-                    // Null while the host drawer is in charge.
-                    val barItems = effectiveLayout?.takeIf { it.shell == com.x500x.cursimple.core.data.navigation.SHELL_BOTTOM_BAR }?.items
+                    val barItems = effectiveLayout?.items
                     // A component page that switched back to the drawer stays open until the user leaves it.
-                    LaunchedEffect(barItems == null, currentExtension == null) {
+                    LaunchedEffect(barItems == null, currentExtension == null, currentScreen) {
                         if (barItems == null && currentExtension == null &&
                             (currentScreen == AppScreen.Me || currentScreen == AppScreen.ComponentsHub)
                         ) {
                             openScreen(AppScreen.Schedule)
                         }
-                    }
-                    val activeExtensions = remember(installedPlugins, prefs.enabledPluginIds) {
-                        com.x500x.cursimple.app.extension.activeExtensionRecords(installedPlugins, prefs.enabledPluginIds)
                     }
                     val sidebarExtensions by remember(activeExtensions) {
                         androidx.compose.runtime.derivedStateOf(androidx.compose.runtime.structuralEqualityPolicy()) {
@@ -595,25 +592,26 @@ class MainActivity : ComponentActivity() {
                                 }
 
                             override suspend fun applyLayout(record: com.x500x.cursimple.core.plugin.install.InstalledPluginRecord, payload: kotlinx.serialization.json.JsonObject): kotlinx.serialization.json.JsonElement {
+                                val repository = container.userPreferencesRepository
+                                val saved = repository.preferencesFlow.first()
+                                val active = com.x500x.cursimple.app.extension.activeExtensionRecords(
+                                    container.pluginManager.getInstalledPlugins(), saved.enabledPluginIds,
+                                ).firstOrNull { it.pluginId == record.pluginId }
+                                if (active?.installKey != record.installKey) return currentLayout(record)
                                 val declared = container.pluginManager.loadExtensionPackage(record).first
                                     .extension?.layouts.orEmpty().map { it.shell }.toSet()
                                 val selection = com.x500x.cursimple.feature.plugin.extension.applyLayoutRequest(record.pluginId, declared, payload)
-                                val repository = container.userPreferencesRepository
                                 if (selection != null) {
                                     repository.setAppLayout(selection)
-                                } else if (repository.preferencesFlow.first().appLayout?.ownerId == record.pluginId) {
-                                    repository.setAppLayout(null)
+                                } else if (saved.appLayout?.componentOwnerId == record.pluginId && saved.appLayout?.shell in declared) {
+                                    repository.clearComponentLayout(record.pluginId)
                                 }
                                 return currentLayout(record)
                             }
 
                             override suspend fun currentLayout(record: com.x500x.cursimple.core.plugin.install.InstalledPluginRecord): kotlinx.serialization.json.JsonElement {
                                 val saved = container.userPreferencesRepository.preferencesFlow.first()
-                                val records = container.pluginManager.getInstalledPlugins()
-                                val effective = com.x500x.cursimple.app.navigation.resolveEffectiveLayout(
-                                    saved.appLayout,
-                                    com.x500x.cursimple.app.navigation.activeLayoutShells(records, container.pluginManager.declaredLayoutShells(records), saved.enabledPluginIds),
-                                )
+                                val effective = container.pluginManager.currentEffectiveLayout(saved)
                                 return com.x500x.cursimple.feature.plugin.extension.currentLayoutJson(effective, record.pluginId)
                             }
 
@@ -648,7 +646,7 @@ class MainActivity : ComponentActivity() {
                     fun openAiChat() {
                         if (aiPage == AiSetting.ImportExport) subScreen = aiPreviousSubScreen
                         aiPage = null
-                        showAiImportChat = true
+                        showAiImportChat = currentScreen != AppScreen.Assistant || currentExtension != null
                     }
                     var showAiConnectionSettings by rememberSaveable { mutableStateOf(false) }
                     var showScheduleMcp by rememberSaveable { mutableStateOf(false) }
@@ -695,7 +693,6 @@ class MainActivity : ComponentActivity() {
                             merger = { ids, name, alignment, anchorTermId -> container.termMerger.merge(ids, name, alignment, anchorTermId) },
                             readTerm = { id -> container.readTermSnapshot(id) },
                             writeTerm = { id, manual, schedule -> container.writeTermCopy(id, manual, schedule) },
-                            attendance = { container.attendanceRepository.attendanceFlow.first() },
                         ),
                     )
                     val termProfileState by termProfileViewModel.state.collectAsStateWithLifecycle()
@@ -708,24 +705,18 @@ class MainActivity : ComponentActivity() {
                             accountKeyFlow = container.gitHubSessionKeys,
                         ),
                     )
-                    val pluginAvailableUpdateCount by remember(pluginMarketViewModel) {
-                        pluginMarketViewModel.uiState
-                            .map { state -> state.availableUpdateKeys().size }
-                            .distinctUntilChanged()
-                    }.collectAsStateWithLifecycle(initialValue = 0)
-                    val pluginUpdateBadgeVisible by remember(pluginMarketViewModel) {
+                    val pluginUpdates by remember(pluginMarketViewModel) {
                         pluginMarketViewModel.uiState.map { state ->
-                            state.showUpdateBadge && state.availableUpdateKeys().isNotEmpty()
+                            state.availableUpdateKeys().size to state.showUpdateBadge
                         }.distinctUntilChanged()
-                    }.collectAsStateWithLifecycle(initialValue = false)
-                    PluginUpdateAutoCheck(pluginMarketViewModel)
-                    // Refresh plugin and component versions at startup rather than displaying cached releases.
-                    androidx.compose.runtime.LaunchedEffect(prefs.loaded, prefs.pluginSources, prefs.componentSources) {
-                        if (!prefs.loaded) return@LaunchedEffect
+                    }.collectAsStateWithLifecycle(initialValue = 0 to false)
+                    val pluginAvailableUpdateCount = pluginUpdates.first
+                    val pluginUpdateBadgeVisible = pluginUpdates.second && pluginAvailableUpdateCount > 0
+                    // Foreground checks cover installed packages. Load the full market on entry.
+                    LaunchedEffect(prefs.pluginSources, prefs.componentSources) {
                         pluginMarketViewModel.setSources(prefs.pluginSources, prefs.componentSources)
-                        kotlinx.coroutines.delay(PLUGIN_PREFETCH_DELAY_MILLIS)
-                        pluginMarketViewModel.refreshOnEnter()
                     }
+                    PluginUpdateAutoCheck(pluginMarketViewModel)
                     fun setActiveTermStartDate(date: LocalDate?) {
                         prefsViewModel.markTermStartUserDecided()
                         val activeTermId = termProfileState.activeTermId
@@ -791,8 +782,8 @@ class MainActivity : ComponentActivity() {
                     // Turning gestures off mid-drag can cancel the drawer's settle and leave a partial
                     // offset that shifts the whole content pane right with the panel itself hidden.
                     // Settle back to closed only when no drawer animation is already running.
-                    androidx.compose.runtime.LaunchedEffect(drawerGesturesEnabled) {
-                        if (!drawerGesturesEnabled && drawerState.currentValue == DrawerValue.Closed && !drawerState.isAnimationRunning) {
+                    androidx.compose.runtime.LaunchedEffect(drawerGesturesEnabled, barItems == null) {
+                        if (barItems != null || (!drawerGesturesEnabled && drawerState.currentValue == DrawerValue.Closed && !drawerState.isAnimationRunning)) {
                             runCatching { drawerState.close() }
                         }
                     }
@@ -806,8 +797,10 @@ class MainActivity : ComponentActivity() {
                     var announcementVisible by remember { mutableStateOf(false) }
                     // Explain missed alarms after a force-stop.
                     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
-                    var showForceStopPrompt by remember {
-                        mutableStateOf(com.x500x.cursimple.app.reminder.ForceStopMonitor.promptPending(appContext))
+                    var showForceStopPrompt by remember { mutableStateOf(false) }
+                    LaunchedEffect(container) {
+                        container.forceStopCheck.join()
+                        showForceStopPrompt = com.x500x.cursimple.app.reminder.ForceStopMonitor.promptPending(appContext)
                     }
                     if (!firstRunSession && showForceStopPrompt) {
                         AppAlertDialog(
@@ -837,6 +830,12 @@ class MainActivity : ComponentActivity() {
                     var showUpdateCheckDialog by rememberSaveable { mutableStateOf(false) }
                     val automaticOffer by prefsViewModel.automaticUpdateOffer.collectAsStateWithLifecycle()
                     val discoveredUpdate = automaticOffer?.takeIf { it.first == prefs.betaUpdatesEnabled }?.second
+                    // Close the offer on the tap, even while DataStore is still writing the mute.
+                    var deferredOffer by rememberSaveable(prefs.betaUpdatesEnabled) { mutableStateOf<Int?>(null) }
+                    fun deferOffer(versionCode: Int) {
+                        deferredOffer = versionCode
+                        prefsViewModel.setMutedUpdateVersionCode(versionCode)
+                    }
                     LaunchedEffect(prefs.autoUpdateEnabled, prefs.betaUpdatesEnabled, automaticOffer?.first) {
                         val offerChannel = automaticOffer?.first ?: return@LaunchedEffect
                         if (!prefs.autoUpdateEnabled || offerChannel != prefs.betaUpdatesEnabled) {
@@ -883,7 +882,6 @@ class MainActivity : ComponentActivity() {
                     var showWidgetPicker by rememberSaveable { mutableStateOf(false) }
                     var showClearSheet by rememberSaveable { mutableStateOf(false) }
                     val webDavClient = remember { WebDavClient() }
-                    val aiImportClient = remember { AiScheduleImportClient() }
                     val snackbarHostState = remember { androidx.compose.material3.SnackbarHostState() }
                     var weekOffset by rememberSaveable { mutableIntStateOf(0) }
                     var dayOffset by rememberSaveable { mutableIntStateOf(0) }
@@ -1089,6 +1087,131 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
+                    @Composable
+                    fun AssistantPage(standalone: Boolean) {
+                        val aiImportClient = remember { AiScheduleImportClient() }
+                        val source = stringResource(R.string.ai_chat_source)
+                        LaunchedEffect(aiPage, subScreen) {
+                            if (aiPage in listOf(AiSetting.Timetables, AiSetting.ImportExport) && subScreen == null &&
+                                screenReturnTarget == null) {
+                                subScreen = aiPreviousSubScreen
+                                aiPage = null
+                            }
+                        }
+                        if (aiPage == AiSetting.TimeZone) TimeZonePickerDialog(
+                            selected = prefs.appTimeZoneId,
+                            onDismiss = { aiPage = null },
+                            onSelect = { prefsViewModel.setAppTimeZoneId(it); aiPage = null },
+                        )
+                        val localeTags = LocalConfiguration.current.locales.toLanguageTags()
+                        val termContext = remember(prefs.termStartDate, scheduleState.timingProfile, localeTags, today) {
+                            buildString {
+                                append("Active timetable start date: ${prefs.termStartDate ?: "unknown"}. Today: $today. Reply language when unspecified: $localeTags.")
+                                val periods = scheduleState.timingProfile?.slotTimes.orEmpty().take(64).joinToString(", ") {
+                                    "${it.startNode}-${it.endNode} ${it.startTime}-${it.endTime}"
+                                }
+                                if (periods.isNotEmpty()) append(" Period clock times: $periods.")
+                            }
+                        }
+                        AiScheduleConversationScreen(
+                            chats = viewModel<AiChatHistoryModel>().chats,
+                            config = AiImportConfig(prefs.aiImportApiUrl, prefs.aiImportApiKey, prefs.aiImportModel, prefs.aiImportTimeoutSeconds),
+                            client = aiImportClient,
+                            termContext = termContext,
+                            today = today,
+                            visible = aiPage == null,
+                            standalone = standalone,
+                            onOpenDrawer = if (standalone && barItems == null) {
+                                { scope.launch { drawerState.open() } }
+                            } else null,
+                            drawerBadge = updateBadgeVisible || pluginUpdateBadgeVisible,
+                            isBarTab = standalone && barItems?.contains(NavDestination.Assistant) == true,
+                            settings = AiSettings(prefs, widgetPrefs, currentWeekIndex, scheduleState.timingProfile, bottomBarActive = barItems != null) { topic ->
+                                when (topic) {
+                                    AiSetting.ThemeMode -> showThemeSheet = true
+                                    AiSetting.Accent -> showThemeAccentDialog = true
+                                    AiSetting.Language -> showAppLanguageDialog = true
+                                    AiSetting.TermStart -> showDatePicker = true
+                                    AiSetting.CurrentWeek -> showCurrentWeekDialog = true
+                                    AiSetting.TimeZone -> aiPage = topic
+                                    AiSetting.ExternalMcp -> showScheduleMcp = true
+                                    AiSetting.AiConnection -> showAiConnectionSettings = true
+                                    AiSetting.Timetables, AiSetting.ImportExport -> {
+                                        aiPreviousSubScreen = subScreen
+                                        aiPage = topic
+                                        subScreen = if (topic == AiSetting.Timetables) SubScreen.TermManagement else SubScreen.ImportExport
+                                    }
+                                    AiSetting.Alarms, AiSetting.Banners -> {
+                                        aiPage = topic
+                                        screenReturnTarget = ScreenReturnTarget(currentScreen, currentExtension, subScreen)
+                                        subScreen = null
+                                        openScreen(AppScreen.Reminders, clearReturn = false)
+                                    }
+                                    else -> {
+                                        aiPage = topic
+                                        openSettingsShortcut(checkNotNull(topic.page))
+                                    }
+                                }
+                            },
+                            mcpToolExecutor = { toolName, toolArgs ->
+                                container.scheduleMcpTools.call(toolName, toolArgs) { true }
+                            },
+                            previewContext = AiSchedulePreviewContext(
+                                schedule = scheduleState.schedule, manualCourses = scheduleState.manualCourses,
+                                termStart = prefs.termStartDate, timingProfile = scheduleState.timingProfile,
+                                temporaryOverrides = prefs.temporaryScheduleOverrides, holidays = prefs.holidayCalendar,
+                                events = scheduleState.events, textStyle = prefs.scheduleTextStyle, cardStyle = prefs.scheduleCardStyle,
+                                background = prefs.scheduleBackground, display = prefs.scheduleDisplay,
+                                adaptColors = prefs.scheduleCustomColorsAdaptToTheme, uiSchema = scheduleState.uiSchema,
+                                showEvents = showScheduleEvents, extraWeekCount = activeTermExtraWeeks,
+                            ),
+                            timetables = AiTimetables(
+                                termProfileState,
+                                load = container.scheduleMcpTools::timetable,
+                                append = container.scheduleMcpTools::appendReviewedCourses,
+                                create = { name, reference, courses ->
+                                    container.scheduleMcpTools.createReviewedTerm(name, reference, recognizedTerm(courses, source))
+                                },
+                                recycledCourse = { termId, id ->
+                                    container.manualCourseRepository.deletedCoursesFlow.first()
+                                        .firstOrNull { it.termId == termId && it.course.id == id }?.course
+                                },
+                                itemName = { tool, id ->
+                                    when (tool) {
+                                        "get_memo", "update_memo", "remove_memo", "set_memo_checklist_item" ->
+                                            container.memoRepository.notesFlow.first().firstOrNull { it.id == id }?.let {
+                                                it.title.ifBlank { it.body.lineSequence().first().take(80) }
+                                            }
+                                        "remove_course_reminder" -> container.reminderCoordinator.getRules().firstOrNull { it.ruleId == id }?.displayName
+                                        "remove_schedule_adjustment" -> prefs.temporaryScheduleOverrides.firstOrNull { it.id == id }?.let {
+                                            listOf(it.startDate, it.sourceDate, it.targetDate).filter(String::isNotBlank).joinToString(" → ")
+                                        }
+                                        else -> null
+                                    }
+                                },
+                            ),
+                            onOpenSettings = { showAiConnectionSettings = true },
+                            connectionSettings = { connection, useDefault ->
+                                if (showAiConnectionSettings) AiImportSettingsSection(
+                                    apiUrl = connection.apiUrl, apiKey = connection.apiKey,
+                                    model = connection.model, timeoutSeconds = connection.timeoutSeconds,
+                                    client = aiImportClient,
+                                    onSave = prefsViewModel::setAiImportSettings,
+                                    onSaved = { complete ->
+                                        if (complete) useDefault()
+                                        showAiConnectionSettings = false
+                                    },
+                                    onClose = { showAiConnectionSettings = false },
+                                )
+                            },
+                            onDismiss = {
+                                if (standalone) openScreen(if (underMe) AppScreen.Me else AppScreen.Schedule)
+                                else showAiImportChat = false
+                            },
+                        )
+                    }
+
+                    val scheduleDetails = remember(scheduleState.termId, onScheduleScreen) { ScheduleDetailState() }
                     // Let the open drawer consume Back first; other pages return to their caller or timetable.
                     androidx.activity.compose.BackHandler(
                         enabled = subScreen == null &&
@@ -1161,10 +1284,10 @@ class MainActivity : ComponentActivity() {
                                             barItems,
                                             currentScreen.toDestination(),
                                         ),
-                                        meBadge = updateBadgeVisible || pluginUpdateBadgeVisible,
+                                        meBadge = updateBadgeVisible || (pluginUpdateBadgeVisible && NavDestination.Plugins !in barItems),
+                                        pluginBadge = pluginUpdateBadgeVisible,
                                         size = prefs.bottomBarSize,
                                         onSelect = { tab ->
-                                            haptics.click()
                                             openScreen(when (tab) {
                                                 is com.x500x.cursimple.app.navigation.BarTab.Destination -> tab.destination.toAppScreen()
                                                 com.x500x.cursimple.app.navigation.BarTab.Me -> AppScreen.Me
@@ -1173,7 +1296,8 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
                             },
-                            topBar = {
+                            topBar = toolbar@{
+                                if (currentScreen == AppScreen.Assistant && currentExtension == null) return@toolbar
                                 CenterAlignedTopAppBar(
                                     title = {
                                         if (onScheduleScreen) {
@@ -1333,64 +1457,20 @@ class MainActivity : ComponentActivity() {
                                             ?.takeIf { currentExtension == null && currentScreen == AppScreen.Plugins }
                                         val aboutBack = aboutTopBar?.onBack
                                             ?.takeIf { currentExtension == null && currentScreen == AppScreen.About }
-                                        if (settingsBack != null) {
+                                        val nestedBack = settingsBack ?: pluginBack ?: aboutBack
+                                        val hostBack = if (currentExtension != null) barItems != null else underMe || screenReturnTarget != null
+                                        if (nestedBack != null || hostBack) {
                                             AppToolbarIconButton(
                                                 icon = Icons.AutoMirrored.Rounded.ArrowBack,
                                                 contentDescription = stringResource(R.string.settings_back),
-                                                onClick = settingsBack,
-                                            )
-                                        } else if (pluginBack != null) {
-                                            AppToolbarIconButton(
-                                                icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                                                contentDescription = stringResource(R.string.settings_back),
-                                                onClick = pluginBack,
-                                            )
-                                        } else if (aboutBack != null) {
-                                            AppToolbarIconButton(
-                                                icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                                                contentDescription = stringResource(R.string.settings_back),
-                                                onClick = aboutBack,
-                                            )
-                                        } else if (currentExtension == null && screenReturnTarget != null) {
-                                            AppToolbarIconButton(
-                                                icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                                                contentDescription = stringResource(R.string.settings_back),
-                                                onClick = { returnToTarget() },
+                                                onClick = nestedBack ?: { onBackPressedDispatcher.onBackPressed() },
                                                 modifier = if (barItems != null) Modifier.testTag("bar-back") else Modifier,
                                             )
-                                        } else if (barItems != null) {
-                                            if (currentExtension != null || underMe) {
-                                                AppToolbarIconButton(
-                                                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                                                    contentDescription = stringResource(R.string.settings_back),
-                                                    onClick = {
-                                                        if (currentExtension != null) {
-                                                            currentExtension = null
-                                                            componentAboutRequest.value = null
-                                                        } else openScreen(AppScreen.Me)
-                                                    },
-                                                    modifier = Modifier.testTag("bar-back"),
-                                                )
-                                            }
-                                        } else Row(verticalAlignment = Alignment.CenterVertically) {
-                                            IconButton(
+                                        } else if (barItems == null) {
+                                            AppDrawerMenuButton(
+                                                badge = updateBadgeVisible || pluginUpdateBadgeVisible,
                                                 onClick = { scope.launch { drawerState.open() } },
-                                            ) {
-                                                Box {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Menu,
-                                                        contentDescription = stringResource(R.string.main_open_drawer),
-                                                    )
-                                                    if (updateBadgeVisible || pluginUpdateBadgeVisible) {
-                                                        UpdateBadgeDot(
-                                                            modifier = Modifier
-                                                                .align(Alignment.TopEnd)
-                                                                .offset(x = 2.dp, y = (-2).dp)
-                                                                .testTag("menu-update-dot"),
-                                                        )
-                                                    }
-                                                }
-                                            }
+                                            )
                                         }
                                     },
                                     actions = {
@@ -1438,6 +1518,13 @@ class MainActivity : ComponentActivity() {
                                                         )
                                                     }
                                                 }
+                                            }
+                                        }
+                                        if (currentExtension == null && currentScreen == AppScreen.Courses) {
+                                            var grid by libraryGrid
+                                            GridLayoutToggle(grid, Modifier.padding(end = 12.dp).testTag("library-layout-toggle")) {
+                                                grid = !grid
+                                                GridPreference.Library.save(applicationContext, grid)
                                             }
                                         }
                                         if (currentExtension == null && currentScreen == AppScreen.Memos) {
@@ -1620,8 +1707,8 @@ class MainActivity : ComponentActivity() {
                                         when {
                                             sourceExtension == null && destinationExtension != null -> true
                                             sourceExtension != null && destinationExtension == null -> false
-                                            barItems != null && source == AppScreen.Me -> true
-                                            barItems != null && destination == AppScreen.Me && source.toDestination() !in barItems -> false
+                                            barItems != null && source == AppScreen.Me -> destination.toDestination() !in barItems
+                                            barItems != null && destination == AppScreen.Me -> source.toDestination() in barItems
                                             else -> navigationPosition(destination) >= navigationPosition(source)
                                         }
                                     },
@@ -1653,6 +1740,10 @@ class MainActivity : ComponentActivity() {
                                         modifier = Modifier.fillMaxSize(),
                                     )
                                 } else when (targetScreen) {
+                                    AppScreen.Assistant -> Box(Modifier.fillMaxSize().consumeWindowInsets(innerPadding)) {
+                                        AssistantPage(standalone = true)
+                                    }
+
                                     AppScreen.Me -> com.x500x.cursimple.app.navigation.MeScreen(
                                         overflow = com.x500x.cursimple.core.data.navigation.bottomBarOverflow(barItems.orEmpty()),
                                         weekLabel = LocalContext.current.termWeekText(
@@ -1722,10 +1813,7 @@ class MainActivity : ComponentActivity() {
                                         scheduleBackground = prefs.scheduleBackground,
                                         scheduleDisplay = prefs.scheduleDisplay,
                                         scheduleEventReminder = prefs.scheduleEventReminder,
-                                        scheduleBanner = prefs.scheduleBanner,
-                                        dismissedScheduleBannerIds = prefs.dismissedScheduleBanners.dismissedFor(today),
-                                        onDismissScheduleBanner = prefsViewModel::dismissScheduleBanner,
-                                        forcedNow = prefs.debugForcedDateTime,
+                                        detailState = scheduleDetails,
                                         customColorsAdaptToTheme = prefs.scheduleCustomColorsAdaptToTheme,
                                         temporaryScheduleOverrides = prefs.temporaryScheduleOverrides,
                                         holidayCalendar = prefs.holidayCalendar,
@@ -1776,6 +1864,9 @@ class MainActivity : ComponentActivity() {
 
                                     AppScreen.Courses -> CourseLibraryRoute(
                                         viewModel = scheduleViewModel,
+                                        grid = libraryGrid.value,
+                                        customCourseColors = prefs.scheduleCardStyle.customCourseColors,
+                                        onSetCustomCourseColor = prefsViewModel::setCustomCourseColor,
                                         scheduleDisplay = prefs.scheduleDisplay,
                                         maxWeekCount = resolveWeekPickerTotalWeeks(
                                             schedule = scheduleState.schedule,
@@ -2012,10 +2103,10 @@ class MainActivity : ComponentActivity() {
                                         onPluginSourcesChange = prefsViewModel::setPluginSources,
                                         onComponentSourcesChange = prefsViewModel::setComponentSources,
                                         drawerLayout = prefs.drawerLayout,
-                                        componentLayoutActive = effectiveLayout != null,
+                                        effectiveLayout = effectiveLayout,
                                         onDrawerLayoutChange = prefsViewModel::setDrawerLayout,
-                                        onRestoreDrawer = prefsViewModel::clearAppLayout,
-                                        bottomBarSize = prefs.bottomBarSize.takeIf { barItems != null },
+                                        onAppLayoutChange = prefsViewModel::setAppLayout,
+                                        bottomBarSize = prefs.bottomBarSize,
                                         onBottomBarSizeChange = prefsViewModel::setBottomBarSize,
                                         onPrivateFilesProviderEnabledChange =
                                             prefsViewModel::setPrivateFilesProviderEnabled,
@@ -2117,7 +2208,7 @@ class MainActivity : ComponentActivity() {
                                         onBetaUpdatesEnabledChange = prefsViewModel::setBetaUpdatesEnabled,
                                         onAnnouncementAutoPlayEnabledChange = prefsViewModel::setAnnouncementAutoPlayEnabled,
                                         onIgnoreUpdateVersion = prefsViewModel::setIgnoredUpdateVersionCode,
-                                        onDeferUpdateVersion = prefsViewModel::setMutedUpdateVersionCode,
+                                        onDeferUpdateVersion = ::deferOffer,
                                         onCheckForUpdates = { showUpdateCheckDialog = true },
                                         modifier = Modifier.fillMaxSize(),
                                         onTopBarChange = { aboutTopBar = it },
@@ -2126,6 +2217,21 @@ class MainActivity : ComponentActivity() {
                                 }
                                 }
                             }
+                        }
+
+                        // Overlay the toolbar without constraining the banner to its height or moving the grid.
+                        if (onScheduleScreen && subScreen == null && !showAiImportChat && !announcementVisible &&
+                            prefs.firstRunGuideCompleted && !showWeekMenu && !showAddMenu &&
+                            (if (scheduleViewMode == ScheduleViewMode.Week) weekOffset == 0 else dayOffset == 0)
+                        ) {
+                            ScheduleBannerHost(
+                                state = scheduleState,
+                                prefs = prefs,
+                                details = scheduleDetails,
+                                onShown = prefsViewModel::dismissScheduleBanner,
+                                suppressUpcomingClass = scheduleViewMode == ScheduleViewMode.Day && prefs.scheduleDisplay.todayOverviewEnabled,
+                                modifier = Modifier.fillMaxWidth().windowInsetsPadding(TopAppBarDefaults.windowInsets),
+                            )
                         }
                     }
 
@@ -2163,7 +2269,7 @@ class MainActivity : ComponentActivity() {
                                         ).show()
                                     }
                                 },
-                                loadStats = { id, onResult -> termProfileViewModel.loadStats(id, onResult) },
+                                loadStats = container::readTermStats,
                                 onArchive = { id, archived -> termProfileViewModel.setArchived(id, archived) },
                                 onMerge = { ids, name ->
                                     termProfileViewModel.merge(ids, name) { mergedName ->
@@ -2424,129 +2530,7 @@ class MainActivity : ComponentActivity() {
                             },
                         )
                     }
-                    if (showAiImportChat) {
-                        val source = stringResource(R.string.ai_chat_source)
-                        LaunchedEffect(aiPage, subScreen) {
-                            if (aiPage in listOf(AiSetting.Timetables, AiSetting.ImportExport) && subScreen == null &&
-                                screenReturnTarget == null) {
-                                subScreen = aiPreviousSubScreen
-                                aiPage = null
-                            }
-                        }
-                        if (aiPage == AiSetting.TimeZone) TimeZonePickerDialog(
-                            selected = prefs.appTimeZoneId,
-                            onDismiss = { aiPage = null },
-                            onSelect = { prefsViewModel.setAppTimeZoneId(it); aiPage = null },
-                        )
-                        val localeTags = LocalConfiguration.current.locales.toLanguageTags()
-                        val termContext = remember(prefs.termStartDate, scheduleState.timingProfile, localeTags, today) {
-                            buildString {
-                                append("Active timetable start date: ${prefs.termStartDate ?: "unknown"}. Today: $today. Reply language when unspecified: $localeTags.")
-                                val periods = scheduleState.timingProfile?.slotTimes.orEmpty().take(64).joinToString(", ") {
-                                    "${it.startNode}-${it.endNode} ${it.startTime}-${it.endTime}"
-                                }
-                                if (periods.isNotEmpty()) append(" Period clock times: $periods.")
-                            }
-                        }
-                        AiScheduleConversationScreen(
-                            chats = viewModel<AiChatHistoryModel>().chats,
-                            config = AiImportConfig(prefs.aiImportApiUrl, prefs.aiImportApiKey, prefs.aiImportModel, prefs.aiImportTimeoutSeconds),
-                            client = aiImportClient,
-                            termContext = termContext,
-                            today = today,
-                            visible = aiPage == null,
-                            settings = AiSettings(prefs, widgetPrefs, currentWeekIndex, scheduleState.timingProfile) { topic ->
-                                when (topic) {
-                                    AiSetting.ThemeMode -> showThemeSheet = true
-                                    AiSetting.Accent -> showThemeAccentDialog = true
-                                    AiSetting.Language -> showAppLanguageDialog = true
-                                    AiSetting.TermStart -> showDatePicker = true
-                                    AiSetting.CurrentWeek -> showCurrentWeekDialog = true
-                                    AiSetting.TimeZone -> aiPage = topic
-                                    AiSetting.ExternalMcp -> showScheduleMcp = true
-                                    AiSetting.AiConnection -> showAiConnectionSettings = true
-                                    AiSetting.Timetables, AiSetting.ImportExport -> {
-                                        aiPreviousSubScreen = subScreen
-                                        aiPage = topic
-                                        subScreen = if (topic == AiSetting.Timetables) SubScreen.TermManagement else SubScreen.ImportExport
-                                    }
-                                    AiSetting.Alarms, AiSetting.Banners -> {
-                                        aiPage = topic
-                                        screenReturnTarget = ScreenReturnTarget(currentScreen, currentExtension, subScreen)
-                                        subScreen = null
-                                        openScreen(AppScreen.Reminders, clearReturn = false)
-                                    }
-                                    else -> {
-                                        aiPage = topic
-                                        openSettingsShortcut(checkNotNull(topic.page))
-                                    }
-                                }
-                            },
-                            mcpToolExecutor = { toolName, toolArgs ->
-                                container.scheduleMcpTools.call(toolName, toolArgs) { true }
-                            },
-                            previewContext = AiSchedulePreviewContext(
-                                schedule = scheduleState.schedule, manualCourses = scheduleState.manualCourses,
-                                termStart = prefs.termStartDate, timingProfile = scheduleState.timingProfile,
-                                temporaryOverrides = prefs.temporaryScheduleOverrides, holidays = prefs.holidayCalendar,
-                                events = scheduleState.events, textStyle = prefs.scheduleTextStyle, cardStyle = prefs.scheduleCardStyle,
-                                background = prefs.scheduleBackground, display = prefs.scheduleDisplay,
-                                adaptColors = prefs.scheduleCustomColorsAdaptToTheme, uiSchema = scheduleState.uiSchema,
-                                showEvents = showScheduleEvents, extraWeekCount = activeTermExtraWeeks,
-                            ),
-                            timetables = AiTimetables(
-                                termProfileState,
-                                load = container.scheduleMcpTools::timetable,
-                                append = container.scheduleMcpTools::appendReviewedCourses,
-                                create = { name, reference, courses ->
-                                    container.scheduleMcpTools.createReviewedTerm(name, reference, recognizedTerm(courses, source))
-                                },
-                                recycledCourse = { termId, id ->
-                                    container.manualCourseRepository.deletedCoursesFlow.first()
-                                        .firstOrNull { it.termId == termId && it.course.id == id }?.course
-                                },
-                                itemName = { tool, id ->
-                                    when (tool) {
-                                        "get_memo", "update_memo", "remove_memo", "set_memo_checklist_item" ->
-                                            container.memoRepository.notesFlow.first().firstOrNull { it.id == id }?.let {
-                                                it.title.ifBlank { it.body.lineSequence().first().take(80) }
-                                            }
-                                        "remove_course_reminder" -> container.reminderCoordinator.getRules().firstOrNull { it.ruleId == id }?.displayName
-                                        "remove_schedule_adjustment" -> prefs.temporaryScheduleOverrides.firstOrNull { it.id == id }?.let {
-                                            listOf(it.startDate, it.sourceDate, it.targetDate).filter(String::isNotBlank).joinToString(" → ")
-                                        }
-                                        else -> null
-                                    }
-                                },
-                            ),
-                            onOpenSettings = { showAiConnectionSettings = true },
-                            onDismiss = { showAiImportChat = false },
-                        )
-                        if (showAiConnectionSettings) {
-                            AppAlertDialog(
-                                onDismissRequest = { showAiConnectionSettings = false },
-                                modifier = Modifier.safeDrawingPadding(),
-                                properties = androidx.compose.ui.window.DialogProperties(decorFitsSystemWindows = false),
-                                title = { Text(stringResource(R.string.settings_ai_import_panel_title)) },
-                                text = {
-                                    Column(Modifier.verticalScroll(rememberScrollState())) {
-                                        AiImportSettingsSection(
-                                            apiUrl = prefs.aiImportApiUrl, apiKey = prefs.aiImportApiKey,
-                                            model = prefs.aiImportModel, timeoutSeconds = prefs.aiImportTimeoutSeconds,
-                                            onSave = prefsViewModel::setAiImportSettings,
-                                            onSaved = { if (it) showAiConnectionSettings = false },
-                                            showPanelTitle = false,
-                                        )
-                                    }
-                                },
-                                confirmButton = {
-                                    AppDialogSecondaryButton(onClick = { showAiConnectionSettings = false }) {
-                                        Text(stringResource(R.string.settings_close))
-                                    }
-                                },
-                            )
-                        }
-                    }
+                    if (showAiImportChat) AssistantPage(standalone = false)
                     if (showScheduleMcp) ScheduleMcpDialog(container.scheduleMcp) { showScheduleMcp = false }
 
                     if (showThemeAccentDialog) {
@@ -2776,6 +2760,7 @@ class MainActivity : ComponentActivity() {
                             FirstRunGuideDialog(
                                 preferences = prefs,
                                 actions = GuidePreferenceActions(
+                                    appLayout = prefsViewModel::setAppLayout,
                                     themeMode = prefsViewModel::setThemeMode,
                                     themeAccent = prefsViewModel::setThemeAccent,
                                     customAccent = prefsViewModel::setThemeCustomColor,
@@ -2797,6 +2782,7 @@ class MainActivity : ComponentActivity() {
                                     classNotice = prefsViewModel::setClassNoticeEnabled,
                                     eventReminder = prefsViewModel::setScheduleEventReminderEnabled,
                                 ),
+                                effectiveLayout = effectiveLayout,
                                 onFinish = ::closeGuide,
                             )
                         }
@@ -2852,7 +2838,7 @@ class MainActivity : ComponentActivity() {
                         currentScreen != AppScreen.About && prefs.autoUpdateEnabled &&
                         prefs.lastSeenVersionCode >= BuildConfig.VERSION_CODE
                     discoveredUpdate?.takeIf {
-                        updateCanInterrupt && shouldShowAutomaticUpdateDialog(
+                        updateCanInterrupt && it.versionCode != deferredOffer && shouldShowAutomaticUpdateDialog(
                             updateNotice.copy(versionCode = it.versionCode, versionName = it.versionName),
                             BuildConfig.VERSION_CODE,
                             prefs.mutedUpdateVersionCode,
@@ -2865,9 +2851,7 @@ class MainActivity : ComponentActivity() {
                                 prefsViewModel.setAutomaticUpdateOffer(prefs.betaUpdatesEnabled, null)
                                 prefsViewModel.setIgnoredUpdateVersionCode(info.versionCode)
                             },
-                            onDismiss = {
-                                prefsViewModel.setMutedUpdateVersionCode(info.versionCode)
-                            },
+                            onDismiss = { deferOffer(info.versionCode) },
                         )
                     }
                     }
@@ -2899,6 +2883,7 @@ class MainActivity : ComponentActivity() {
         Schedule(R.string.screen_schedule, Icons.AutoMirrored.Rounded.MenuBook, Icons.AutoMirrored.Outlined.MenuBook),
         Courses(R.string.screen_courses, Icons.AutoMirrored.Rounded.ListAlt, Icons.AutoMirrored.Outlined.ListAlt),
         Memos(R.string.screen_memos, Icons.Rounded.EditNote, Icons.Outlined.EditNote),
+        Assistant(R.string.screen_ai_assistant, Icons.Rounded.AutoAwesome, Icons.Outlined.AutoAwesome),
         Plugins(R.string.screen_plugins, Icons.Rounded.Extension, Icons.Outlined.Extension),
         Reminders(R.string.screen_reminders, Icons.Rounded.Notifications, Icons.Outlined.Notifications),
         Settings(R.string.screen_settings, Icons.Rounded.Settings, Icons.Outlined.Settings),
@@ -2914,11 +2899,12 @@ class MainActivity : ComponentActivity() {
             Schedule -> 0
             Courses -> 1
             Memos -> 2
-            Plugins, ComponentsHub -> 3
-            Reminders -> 4
-            Settings -> 5
-            About -> 6
-            Me -> 7
+            Assistant -> 3
+            Plugins, ComponentsHub -> 4
+            Reminders -> 5
+            Settings -> 6
+            About -> 7
+            Me -> 8
         }
     }
 
@@ -2938,6 +2924,18 @@ private fun Intent.pickedRingtoneUri(): Uri? =
         @Suppress("DEPRECATION")
         getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
     }
+
+@Composable
+internal fun AppDrawerMenuButton(badge: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+    AppCircleIconButton(onClick = onClick, enabled = enabled, size = 48.dp,
+        contentColor = MaterialTheme.colorScheme.onSurface, containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Box {
+            Icon(Icons.Rounded.Menu, contentDescription = stringResource(R.string.main_open_drawer))
+            if (badge) UpdateBadgeDot(Modifier.align(Alignment.TopEnd).offset(x = 2.dp, y = (-2).dp).testTag("menu-update-dot"))
+        }
+    }
+}
 
 @Composable
 private fun AppDrawer(
@@ -3047,8 +3045,8 @@ private fun AppDrawer(
                     } else null,
                     selected = selected,
                     onClick = { onSelectScreen(screen) },
-                    modifier = Modifier.height(44.dp),
-                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("drawer-${screen.toDestination()?.id}"),
+                    shape = RoundedCornerShape(24.dp),
                     colors = NavigationDrawerItemDefaults.colors(
                         selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                         unselectedContainerColor = Color.Transparent,
@@ -3632,7 +3630,6 @@ internal fun resolveDayOffsetForSelectedWeek(
     return ChronoUnit.DAYS.between(today, targetDate).toInt()
 }
 
-private const val PLUGIN_PREFETCH_DELAY_MILLIS = 3_000L
 
 /** Which appearance shortcut opened the chooser: theme (colour or schedule style) or background. */
 internal enum class DrawerAppearance { Theme, Background }

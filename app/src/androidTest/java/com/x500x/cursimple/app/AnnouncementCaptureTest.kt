@@ -124,12 +124,14 @@ class AnnouncementCaptureTest {
         show { fixtureContext ->
             CompositionLocalProvider(*chinese(fixtureContext)) {
                 Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)) {
-                    Text("侧边栏", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = 12.dp))
+                    Text(text(com.x500x.cursimple.R.string.settings_sidebar_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = 12.dp))
                     SidebarSettingsPage(
                         layout = layout.value,
-                        componentLayoutActive = false,
+                        effectiveLayout = null,
                         onChange = { layout.value = it },
-                        onRestoreDrawer = {},
+                        onAppLayoutChange = {},
+                        bottomBarSize = com.x500x.cursimple.core.data.navigation.BottomBarSize.Medium,
+                        onBottomBarSizeChange = {},
                     )
                 }
             }
@@ -251,6 +253,7 @@ class AnnouncementCaptureTest {
         compose.waitForIdle()
         compose.onAllNodes(hasClickAction() and hasText(text(ScheduleR.string.schedule_action_edit)))
             .onFirst().performClick()
+        compose.onNodeWithTag("course-edit-whole").performClick()
         compose.waitForIdle()
         hideIme()
         capture("course-detail-edit")
@@ -294,6 +297,7 @@ class AnnouncementCaptureTest {
         compose.waitForIdle()
         compose.onAllNodes(hasClickAction() and hasText(text(ScheduleR.string.schedule_action_edit)))
             .onFirst().performClick()
+        compose.onNodeWithTag("course-edit-whole").performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("course-title-weeks").performScrollTo().performClick()
         compose.waitForIdle()
@@ -318,6 +322,7 @@ class AnnouncementCaptureTest {
         compose.waitForIdle()
         compose.onAllNodes(hasClickAction() and hasText(text(ScheduleR.string.schedule_action_edit)))
             .onFirst().performClick()
+        compose.onNodeWithTag("course-edit-whole").performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("course-title-field").performScrollTo().performTextReplacement("高等数学 (周改动)")
         compose.waitForIdle()

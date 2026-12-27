@@ -117,13 +117,6 @@ fun QuickAddCourseDialog(
     val clockNodes = if (byClock && clockValid) nodesForClock(slotTimes, clockStart, clockEnd) else null
     val nodes = clockNodes ?: (selectedStartNode to selectedEndNode)
     val defaultCourseTime = CourseTimeSlot(dayOfWeek, nodes.first, nodes.second)
-    val dateSplits = if (byDate) splitCourseDates(
-        dates = pickedDates,
-        dateTimes = dateTimeOverrides,
-        defaultTime = defaultCourseTime,
-        termStart = termStartDate,
-        maxWeekCount = maxWeekCount,
-    ) else emptyList()
 
     val titleTrimmed = title.trim()
     val weekTitlesMap = remember(weekTitlesRaw) { decodeWeekLocations(weekTitlesRaw) }
@@ -137,13 +130,13 @@ fun QuickAddCourseDialog(
     } else {
         manualCourseWeeksOrNull(startWeek, endWeek, parity, maxWeekCount)
     }
-    val weeksByDay = if (byDate) courseWeeksByDate(termStartDate, pickedDates, maxWeekCount)
-        else recurringWeeks?.let { selectedDays.sorted().associateWith { _ -> it } }.orEmpty()
-    val weeks = if (byDate) weeksByDay.values.flatten().distinct().sorted().takeIf { it.isNotEmpty() } else recurringWeeks
-    val canSave = titleTrimmed.isNotBlank() && weeksByDay.isNotEmpty() && (!byClock || clockValid)
-    val courseTimings = if (byDate) dateSplits else weeksByDay.map { (day, dayWeeks) ->
-        CourseDateSplit(day, defaultCourseTime.copy(dayOfWeek = day), dayWeeks)
+    val courseTimings = if (byDate) {
+        splitCourseDates(pickedDates, dateTimeOverrides, defaultCourseTime, termStartDate, maxWeekCount)
+    } else {
+        recurringCourseTimings(selectedDays, defaultCourseTime, recurringWeeks)
     }
+    val weeks = if (byDate) courseTimings.dateWeeks() else recurringWeeks
+    val canSave = titleTrimmed.isNotBlank() && courseTimings.isNotEmpty() && (!byClock || clockValid)
     val conflictWarning = remember(existingCourses, courseTimings, category, maxWeekCount) {
         addCourseConflictWarning(
             courseTimings.flatMap { timing ->

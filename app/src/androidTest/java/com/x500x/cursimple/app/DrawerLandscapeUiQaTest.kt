@@ -12,6 +12,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.x500x.cursimple.BuildConfig
 import com.x500x.cursimple.R
 import com.x500x.cursimple.core.data.DataStoreUserPreferencesRepository
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertTrue
@@ -30,10 +31,16 @@ class DrawerLandscapeUiQaTest {
     private fun enabled() = InstrumentationRegistry.getArguments().getString("drawerLandscapeQa") == "true"
 
     private val setup = object : ExternalResource() {
+        private var restoreLayout: suspend () -> Unit = {}
+        override fun after() = runBlocking { restoreLayout() }
+
         override fun before() {
             if (!enabled()) return
             runBlocking {
                 DataStoreUserPreferencesRepository(context).apply {
+                    val original = preferencesFlow.first().appLayout
+                    restoreLayout = { setAppLayout(original) }
+                    setAppLayout(null)
                     setDisclaimerAccepted(true)
                     setFirstRunGuideCompleted(true)
                     setLastSeenVersionCode(BuildConfig.VERSION_CODE)

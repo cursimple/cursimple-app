@@ -20,12 +20,13 @@ class SidebarSettingsLogicTest {
     }
 
     @Test fun `moving reorders without losing items`() {
-        val moved = DrawerLayout.DEFAULT.moved(from = 6, to = 0)
+        val last = DrawerLayout.DEFAULT.order.lastIndex
+        val moved = DrawerLayout.DEFAULT.moved(from = last, to = 0)
         assertEquals(
-            listOf("about", "schedule", "courses", "memos", "plugins", "reminders", "settings"),
+            listOf("about", "schedule", "courses", "memos", "ai", "plugins", "reminders", "settings"),
             moved.order.map { it.id },
         )
-        assertEquals(moved, moved.moved(from = 3, to = 99).moved(from = 6, to = 3))
+        assertEquals(moved, moved.moved(from = 3, to = 99).moved(from = last, to = 3))
         assertEquals(moved, moved.moved(from = -1, to = 2))
     }
 }

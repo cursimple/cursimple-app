@@ -346,7 +346,8 @@ Both commands require a declared `layouts` section; `layout.apply` also requires
 | `schedule` | Timetable (always first on the bar) |
 | `courses` | Courses |
 | `memos` | Notes |
-| `components` | Components hub: enabled components shown in navigation, plus the component market (bottom bar only) |
+| `ai` | AI Assistant, when listed in the host capabilities |
+| `components` | Components hub with enabled components shown in navigation and the component market (bottom bar only) |
 | `plugins` | Plugins and market |
 | `reminders` | Reminders |
 | `settings` | Settings |
@@ -354,4 +355,6 @@ Both commands require a declared `layouts` section; `layout.apply` also requires
 
 Quick actions use `action.theme`, `action.background`, `action.overrides` and `action.update`; the host shows them at the bottom of the sidebar and as a row on the "me" page.
 
-The applied layout is stored with the owner's id and included in in-app backups. It is used only while the owner is installed, enabled, compatible and still declares that shell; otherwise the app shows the sidebar. Disabling and re-enabling the owner restores its layout, and removing it clears the record. The last component to call `layout.apply` owns the layout. Settings → Sidebar always offers a way back to the sidebar. API 3–11 packages remain compatible.
+The app includes a sidebar and a built-in bottom bar with Timetable, Courses, AI Assistant, Notes and Me. Both are available in the first-run guide and under Settings → Navigation layout. When `layout.current` reports a bottom bar with `ownedByCaller: false`, show the current order and ask the user before applying a custom layout.
+
+The applied layout is stored with the owner's id and included in in-app backups. A component layout requires an installed, enabled and compatible owner that declares the shell. Disabling the owner temporarily restores the sidebar. Re-enabling it restores its layout unless the user has chosen another one. Removing the owner clears only its own selection. API 3–11 packages remain compatible.

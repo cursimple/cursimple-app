@@ -19,8 +19,9 @@ import com.x500x.cursimple.core.data.ThemeMode
 import com.x500x.cursimple.core.data.term.TermProfile
 import com.x500x.cursimple.core.kernel.model.CourseItem
 import com.x500x.cursimple.core.kernel.model.CourseTimeSlot
-import com.x500x.cursimple.feature.schedule.CourseTermStat
-import com.x500x.cursimple.feature.schedule.TermStats
+import com.x500x.cursimple.feature.schedule.computeTermStats
+import com.x500x.cursimple.core.data.attendance.AttendanceData
+import com.x500x.cursimple.core.kernel.model.HolidayCalendarSettings
 import com.x500x.cursimple.feature.schedule.TermStatsContent
 import org.junit.Rule
 import org.junit.Test
@@ -70,29 +71,12 @@ class PolishedUiSweepQaTest {
             TermProfile(id = "t2", name = "2025-2026 第一学期", termStartDate = "2025-09-01"),
             TermProfile(id = "t3", name = "2024-2025 第二学期", termStartDate = "2025-02-24", archived = true),
         )
-        val sampleStats = TermStats(
-            totalSessions = 128,
-            doneSessions = 74,
-            perWeek = listOf(8, 10, 10, 12, 10, 8, 9, 11, 10, 8, 8, 8, 6, 4, 4, 2),
-            weekCourses = List(16) { listOf("高等数学", "数据结构与算法") },
-            courses = listOf(
-                CourseTermStat("高等数学", 32, 20),
-                CourseTermStat("数据结构与算法", 28, 18),
-                CourseTermStat("计算机网络", 24, 14),
-                CourseTermStat("大学英语", 20, 12),
-            ),
-            perDay = listOf(24, 22, 28, 26, 20, 4, 4),
-            dayCourses = List(7) { listOf("高等数学", "计算机网络") },
-            earlyMorningSessions = 22,
-            eveningSessions = 14,
-            attended = 68,
-            missed = 2,
-            leave = 4,
-        )
         val sampleCourses = listOf(
             CourseItem("c1", "高等数学", "李老师", "教一-201", time = CourseTimeSlot(1, 1, 2), weeks = (1..16).toList()),
             CourseItem("c2", "数据结构", "王老师", "信息楼-305", time = CourseTimeSlot(2, 3, 4), weeks = (1..16).toList()),
         )
+        val sampleStats = checkNotNull(computeTermStats(sampleCourses, LocalDate.of(2026, 2, 23),
+            LocalDate.of(2026, 4, 9), 16, emptyList(), HolidayCalendarSettings.NONE, AttendanceData()))
 
         compose.setContent {
             ZhTheme(dark = dark.value, accent = if (dark.value) ThemeAccent.Purple else ThemeAccent.Green) {

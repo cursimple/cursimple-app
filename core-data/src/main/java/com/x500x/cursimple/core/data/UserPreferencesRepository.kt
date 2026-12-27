@@ -200,10 +200,7 @@ const val WEBDAV_PASSWORD_PREFERENCE_KEY = "webdav_password"
 const val AI_IMPORT_API_KEY_PREFERENCE_KEY = "ai_import_api_key"
 
 /** Exclude credential keys from exported backups and preserve local values during restore. */
-val USER_PREFERENCES_CREDENTIAL_KEYS: Set<String> = setOf(
-    WEBDAV_PASSWORD_PREFERENCE_KEY,
-    AI_IMPORT_API_KEY_PREFERENCE_KEY,
-)
+val USER_PREFERENCES_CREDENTIAL_KEYS: Set<String> = deviceSecrets.flatMapTo(mutableSetOf()) { it.keys }
 
 const val DEFAULT_AI_IMPORT_TIMEOUT_SECONDS = 120
 const val MIN_AI_IMPORT_TIMEOUT_SECONDS = 10
@@ -539,7 +536,7 @@ data class UserPreferences(
     val pluginSources: List<String> = listOf(DEFAULT_PLUGIN_REGISTRY_REPO),
     val componentSources: List<String> = listOf(DEFAULT_COMPONENT_REGISTRY_REPO),
     val drawerLayout: DrawerLayout = DrawerLayout.DEFAULT,
-    /** Layout applied by a component; only used while that component can still provide it. */
+    /** Null selects the sidebar. A component layout stays saved while its owner is disabled. */
     val appLayout: AppLayoutSelection? = null,
     val bottomBarSize: BottomBarSize = BottomBarSize.Medium,
     val pluginMarketCacheJson: String = "",
@@ -556,7 +553,9 @@ data class UserPreferences(
     val aiImportTimeoutSeconds: Int = DEFAULT_AI_IMPORT_TIMEOUT_SECONDS,
     /** True once the persisted prefs have been read at least once. False = still loading. */
     val loaded: Boolean = false,
-)
+) {
+    override fun toString() = "UserPreferences(loaded=$loaded, language=$appLanguage, theme=$themeMode)"
+}
 
 interface UserPreferencesRepository {
     val preferencesFlow: Flow<UserPreferences>
@@ -725,8 +724,15 @@ interface UserPreferencesRepository {
     suspend fun setComponentSources(sources: List<String>)
     suspend fun setDrawerLayout(layout: DrawerLayout)
     suspend fun setAppLayout(selection: AppLayoutSelection?)
+    suspend fun clearComponentLayout(ownerId: String)
     suspend fun setBottomBarSize(size: BottomBarSize)
     suspend fun setPluginMarketCache(json: String, atMillis: Long, registry: String)
+    /** Atomically transform the persisted market cache JSON while optionally updating metadata. */
+    suspend fun updatePluginMarketCache(
+        atMillis: Long? = null,
+        registry: String? = null,
+        transform: (String) -> String,
+    )
     suspend fun setComponentMarketIndexUrl(url: String)
     suspend fun setPrivateFilesProviderEnabled(enabled: Boolean)
     suspend fun setWebDavSettings(url: String, username: String, password: String)
@@ -854,8 +860,14 @@ fun mergeRestoredBackupEntries(
     preservedKeyNames: Set<String>,
 ): List<PreferencesBackupEntry> {
     if (preservedKeyNames.isEmpty()) return snapshotEntries
-    val preserved = localEntries.filter { it.name in preservedKeyNames }
-    return excludeBackupEntries(snapshotEntries, preservedKeyNames) + preserved
+    // A restored host or username must never receive credentials already on this device.
+    val protected = preservedKeyNames.toMutableSet()
+    for (secret in deviceSecrets) {
+        if (localEntries.any { it.name in preservedKeyNames && it.name in secret.keys && !it.stringValue.isNullOrEmpty() }) {
+            protected.addAll(secret.binding)
+        }
+    }
+    return excludeBackupEntries(snapshotEntries, protected) + localEntries.filter { it.name in protected }
 }
 
 suspend fun DataStore<Preferences>.exportSnapshot(

@@ -229,8 +229,10 @@ private fun <T : Any> CourseFilterPicker(
     val choices = remember(options, selection) { (options() + selection).distinct() }
     var draft by rememberSaveable { mutableStateOf(ArrayList(selection)) }
     var query by rememberSaveable { mutableStateOf("") }
-    val selectedKeys = draft.toSet()
-    val resultCount = available.count(withSelection(selectedKeys)::matches)
+    val selectedKeys = remember(draft) { draft.toSet() }
+    val resultCount = remember(available, selectedKeys) {
+        if (selectedKeys.isEmpty()) available.size else available.count(withSelection(selectedKeys)::matches)
+    }
     val visible = remember(choices, query) {
         if (query.isBlank()) choices else choices.filter { label(it).contains(query.trim(), ignoreCase = true) }
     }

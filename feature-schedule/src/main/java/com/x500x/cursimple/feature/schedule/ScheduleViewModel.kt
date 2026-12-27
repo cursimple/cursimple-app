@@ -604,28 +604,51 @@ class ScheduleViewModel(
      * Save edited plugin courses as same-ID manual overrides and rebuild period-bound reminder
      * rules.
      */
-    fun updateManualCourse(course: CourseItem) {
+    fun updateManualCourse(course: CourseItem) = updateManualCourses(listOf(course))
+
+    fun updateManualCourses(
+        courses: List<CourseItem>,
+        termId: String? = null,
+        onComplete: (Boolean) -> Unit = {},
+    ) {
+        if (courses.isEmpty()) {
+            onComplete(false)
+            return
+        }
+        val snapshot = _uiState.value
+        val originTermId = termId?.takeIf { it.isNotBlank() } ?: snapshot.termId
+        val pluginIds = snapshot.schedule?.dailySchedules.orEmpty()
+            .flatMap { it.courses }
+            .mapTo(hashSetOf()) { it.id }
+        val edits = courses.distinctBy { it.id }
+        val alreadyManualIds = snapshot.manualCourses.mapTo(hashSetOf()) { it.id }
         viewModelScope.launch {
-            val alreadyManual = manualCourseRepository.manualCoursesFlow.first().any { it.id == course.id }
-            if (alreadyManual) {
-                manualCourseRepository.updateCourse(course)
-            } else {
-                manualCourseRepository.addCourse(course)
+            val persisted = try {
+                manualCourseRepository.saveEditsFor(originTermId, edits, pluginIds)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                _uiState.update { it.copy(statusMessage = text(R.string.schedule_status_course_save_failed)) }
+                onComplete(false)
+                return@launch
             }
-            rebuildCourseScopedRules(course)
+            if (persisted.isEmpty()) {
+                _uiState.update { it.copy(statusMessage = text(R.string.schedule_status_course_save_failed)) }
+                onComplete(false)
+                return@launch
+            }
+            val first = persisted.first()
+            val successMessage = when {
+                persisted.size > 1 -> quantityText(R.plurals.schedule_status_courses_updated, persisted.size, persisted.size)
+                first.id in alreadyManualIds -> text(R.string.schedule_status_course_updated, first.title)
+                else -> text(R.string.schedule_status_course_overridden, first.title)
+            }
+            persisted.forEach { rebuildCourseScopedRules(it) }
             val dispatchSummary = reconcileTodaySystemClockAlarms(ReminderSyncReason.ScheduleChanged)
             _uiState.update {
-                it.copy(
-                    statusMessage = systemAlarmSyncMessage(
-                        successMessage = if (alreadyManual) {
-                            text(R.string.schedule_status_course_updated, course.title)
-                        } else {
-                            text(R.string.schedule_status_course_overridden, course.title)
-                        },
-                        summary = dispatchSummary,
-                    ),
-                )
+                it.copy(statusMessage = systemAlarmSyncMessage(successMessage, dispatchSummary))
             }
+            onComplete(true)
         }
     }
 
@@ -794,6 +817,9 @@ class ScheduleViewModel(
     fun restoreHiddenCourse(courseId: String) {
         viewModelScope.launch {
             manualCourseRepository.removeCourse(courseId)
+            _uiState.value.schedule.allCoursesWith(emptyList()).firstOrNull { it.id == courseId }?.let {
+                rebuildCourseScopedRules(it)
+            }
             val dispatchSummary = reconcileTodaySystemClockAlarms(ReminderSyncReason.ScheduleChanged)
             _uiState.update {
                 it.copy(

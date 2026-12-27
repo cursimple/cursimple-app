@@ -18,6 +18,7 @@ import com.x500x.cursimple.R
 import com.x500x.cursimple.core.data.DataStoreUserPreferencesRepository
 import com.x500x.cursimple.core.data.navigation.DrawerLayout
 import com.x500x.cursimple.core.data.navigation.NavDestination
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assume.assumeTrue
@@ -26,18 +27,24 @@ import org.junit.Test
 import org.junit.rules.ExternalResource
 import org.junit.rules.RuleChain
 
-/** Sidebar customization on a dedicated emulator; restores the default sidebar afterward. */
+/** Sidebar customization on a dedicated emulator. */
 class SidebarCustomizationUiTest {
     private val compose = createAndroidComposeRule<MainActivity>()
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private fun enabled() = InstrumentationRegistry.getArguments().getString("layoutQa") == "true"
     private val repository get() = DataStoreUserPreferencesRepository(context)
+    private var restorePreferences: suspend () -> Unit = {}
 
     private val setup = object : ExternalResource() {
         override fun before() {
             if (!enabled()) return
             runBlocking {
                 repository.apply {
+                    val before = exportBackupSnapshot()
+                    val termStart = preferencesFlow.first().termStartDate
+                    restorePreferences = { restoreBackupSnapshot(before) }
+                    if (termStart == null) setTermStartDate(java.time.LocalDate.of(2026, 9, 7))
+                    setTermStartUserDecided(true)
                     setDisclaimerAccepted(true)
                     setFirstRunGuideCompleted(true)
                     setLastSeenVersionCode(BuildConfig.VERSION_CODE)
@@ -56,19 +63,21 @@ class SidebarCustomizationUiTest {
 
     @After fun restore() {
         if (!enabled()) return
-        runBlocking { repository.setDrawerLayout(DrawerLayout.DEFAULT) }
+        runBlocking { restorePreferences() }
     }
 
     @Test fun hiddenItemsStayReachableThroughMore() {
         assumeTrue(enabled())
         val activity = compose.activity
         compose.onNodeWithContentDescription(activity.getString(R.string.main_open_drawer)).performClick()
-        compose.onNodeWithText(activity.getString(R.string.main_drawer_more, 5)).assertIsDisplayed()
+        val hiddenCount = DrawerLayout.DEFAULT.order.count { !it.locked }
+        compose.onNodeWithText(activity.getString(R.string.main_drawer_more, hiddenCount)).assertIsDisplayed()
         compose.onNode(hasText(activity.getString(R.string.screen_courses))).assertDoesNotExist()
         compose.onNodeWithText(activity.getString(R.string.screen_settings)).assertIsDisplayed()
 
         compose.onNodeWithTag("drawer-more").performClick()
         compose.onNodeWithTag("drawer-more-sheet").assertIsDisplayed()
+        compose.onNodeWithText(activity.getString(R.string.screen_ai_assistant)).assertIsDisplayed()
         compose.onNodeWithText(activity.getString(R.string.screen_about)).performClick()
         compose.waitUntil(5_000) {
             compose.onAllNodes(hasText(activity.getString(R.string.about_tagline))).fetchSemanticsNodes().isNotEmpty()

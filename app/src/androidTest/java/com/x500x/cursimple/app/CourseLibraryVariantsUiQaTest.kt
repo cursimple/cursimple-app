@@ -31,7 +31,7 @@ import org.junit.rules.RuleChain
 import java.io.File
 import java.time.LocalDate
 
-/** Opt-in captures of course-library cards that fold per-week changes into variants. */
+/** Opt-in captures of course-library time slots and separately editable weekly variants. */
 class CourseLibraryVariantsUiQaTest {
     private val compose = createAndroidComposeRule<MainActivity>()
     private val seedRule = object : ExternalResource() {
@@ -121,7 +121,7 @@ class CourseLibraryVariantsUiQaTest {
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("course-library-variants-toggle").fetchSemanticsNodes().isNotEmpty() }
         capture("collapsed")
         compose.onAllNodesWithTag("course-library-variants-toggle")[0].performClick()
-        compose.waitUntil(5_000) { compose.onAllNodesWithTag("course-library-variant").fetchSemanticsNodes().size >= 4 }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("course-library-variant").fetchSemanticsNodes().size >= 2 }
         capture("expanded")
         compose.onAllNodesWithTag("course-library-variant").onLast().performScrollTo()
         capture("expanded-end")

@@ -7,6 +7,8 @@ data class WebDavConfig(
 ) {
     val isComplete: Boolean
         get() = url.isNotBlank() && username.isNotBlank() && password.isNotBlank()
+
+    override fun toString() = "WebDavConfig(isComplete=$isComplete)"
 }
 
 data class WebDavBackupFile(

@@ -157,8 +157,7 @@ internal fun decodeWeekLocations(raw: String): Map<Int, String> {
 }
 
 /**
- * Shared field editor emits [onDraftChange] with null for invalid input; callers place save
- * controls.
+ * Shared field editor emits an empty list through [onDraftChange] for invalid input.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -178,12 +177,13 @@ internal fun CourseEditFormFields(
     onCategoryChange: ((CourseCategory) -> Unit)? = null,
     onSelectEvent: (() -> Unit)? = null,
     showCategorySelector: Boolean = true,
-    /** Fill picked in the course detail before colors lived on the course; shown here until the editor saves. */
-    legacyColorArgb: Long? = null,
     termStartDate: LocalDate? = null,
     defaultDate: LocalDate? = null,
+    editMode: CourseEditMode = CourseEditMode.Slot,
+    editHint: String? = null,
 ) {
     val source = copyFrom ?: initial
+    val editSchedule = editMode == CourseEditMode.Slot
     val reuse = rememberCourseReuseValues(existingCourses, initial)
     var title by rememberSaveable(initial, copyFrom, sourceWeekNumber) {
         mutableStateOf(sourceWeekNumber?.let { source?.titleForWeek(it) } ?: source?.title.orEmpty())
@@ -240,7 +240,7 @@ internal fun CourseEditFormFields(
             category = initialCategory
         }
     }
-    var fillArgb by rememberSaveable(initial, copyFrom) { mutableStateOf(source?.colorArgb ?: legacyColorArgb) }
+    var fillArgb by rememberSaveable(initial, copyFrom) { mutableStateOf(source?.colorArgb) }
     var fillEndArgb by rememberSaveable(initial, copyFrom) { mutableStateOf(source?.colorEndArgb) }
     var borderArgb by rememberSaveable(initial, copyFrom) { mutableStateOf(source?.borderArgb) }
     // A new course named like an existing one starts with that course's look, until the user picks their own.
@@ -282,14 +282,15 @@ internal fun CourseEditFormFields(
     val customWeeks = remember(customWeeksRaw, weekLimit) {
         decodeCustomWeeks(customWeeksRaw, weekLimit)
     }
-    val recurringWeeks = if (parity == WeekParity.Custom) {
+    val recurringWeeks = if (initial?.weeks?.isEmpty() == true && startWeekInput == null &&
+        endWeekInput == null && parity == WeekParity.All
+    ) {
+        emptyList()
+    } else if (parity == WeekParity.Custom) {
         customWeeks.takeIf { it.isNotEmpty() }
     } else {
         manualCourseWeeksOrNull(startWeek, endWeek, parity, maxWeekCount)
     }
-    val weeksByDay = if (byDate) courseWeeksByDate(termStartDate, pickedDates, maxWeekCount)
-        else recurringWeeks?.let { selectedDays.sorted().associateWith { _ -> it } }.orEmpty()
-    val weeks = if (byDate) weeksByDay.values.flatten().distinct().sorted().takeIf { it.isNotEmpty() } else recurringWeeks
     val nodesValid = if (byClock) {
         clockValid && endNode >= startNode
     } else {
@@ -304,21 +305,25 @@ internal fun CourseEditFormFields(
         startNode = startNode,
         endNode = endNode,
     )
-    val dateSplits = if (byDate) {
-        splitCourseDates(
-            dates = pickedDates,
-            dateTimes = dateTimeOverrides,
-            defaultTime = defaultCourseTime,
-            termStart = termStartDate,
-            maxWeekCount = maxWeekCount,
-        )
+    val courseTimings = if (byDate) {
+        splitCourseDates(pickedDates, dateTimeOverrides, defaultCourseTime, termStartDate, maxWeekCount)
     } else {
+        recurringCourseTimings(selectedDays, defaultCourseTime, recurringWeeks)
+    }
+    val weeks = if (byDate) courseTimings.dateWeeks() else recurringWeeks
+    val drafts = if (titleTrimmed.isBlank()) {
         emptyList()
-    }
-    val courseTimings = if (byDate) dateSplits else weeksByDay.map { (day, dayWeeks) ->
-        CourseDateSplit(day, defaultCourseTime.copy(dayOfWeek = day), dayWeeks)
-    }
-    val drafts = if (titleTrimmed.isNotBlank() && nodesValid) {
+    } else if (!editSchedule && initial != null) {
+        listOf(initial.copy(
+            title = titleTrimmed,
+            teacher = teacher.trim(),
+            location = location.trim(),
+            category = category,
+            colorArgb = fillArgb,
+            colorEndArgb = fillEndArgb,
+            borderArgb = borderArgb,
+        ))
+    } else if (nodesValid) {
         courseTimings.map { (day, time, dayWeeks) ->
             val useClock = byClock && time.copy(dayOfWeek = defaultCourseTime.dayOfWeek) == defaultCourseTime
             buildCourse(
@@ -366,6 +371,9 @@ internal fun CourseEditFormFields(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(spacing),
     ) {
+        if (editHint != null) {
+            Text(editHint, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         CourseTitleField(
             value = title,
             onChange = { title = it },
@@ -376,10 +384,10 @@ internal fun CourseEditFormFields(
                 location = course.location.trim()
             },
             weekTitles = weekTitlesMap,
-            onPickWeekTitles = { pickingWeekTitles = true },
+            onPickWeekTitles = if (editSchedule) ({ pickingWeekTitles = true }) else null,
         )
 
-        if (showCategorySelector) {
+        if (showCategorySelector && editMode != CourseEditMode.Weeks) {
             FlowChipRow {
                 AppFilterChip(
                     selected = category == CourseCategory.Course,
@@ -425,7 +433,7 @@ internal fun CourseEditFormFields(
                 onSetSelectedDates = { selectedDatesForTime = it },
             )
         }
-        if (!byDate) CourseWeeksSection(
+        if (editSchedule && !byDate) CourseWeeksSection(
             parity = parity,
             onParityChange = { p ->
                 parity = p
@@ -448,7 +456,7 @@ internal fun CourseEditFormFields(
             maxWeekCount = maxWeekCount,
         )
 
-        if (!byDate && rangeValid && parity != WeekParity.Custom && weeks == null) {
+        if (editSchedule && !byDate && rangeValid && parity != WeekParity.Custom && weeks == null) {
             Text(
                 text = stringResource(
                     R.string.schedule_add_course_parity_empty,
@@ -459,7 +467,7 @@ internal fun CourseEditFormFields(
             )
         }
 
-        CourseFormSection(title = stringResource(R.string.schedule_add_course_time_label)) {
+        if (editSchedule) CourseFormSection(title = stringResource(R.string.schedule_add_course_time_label)) {
             if (!byDate) {
                 WeekdaySelector(
                     selectedDays = selectedDays,
@@ -515,7 +523,7 @@ internal fun CourseEditFormFields(
                 location = location,
                 onLocationChange = { location = it },
                 weekLocations = weekLocationsMap,
-                onPickWeekLocations = { pickingWeekLocations = true },
+                onPickWeekLocations = if (editSchedule) ({ pickingWeekLocations = true }) else null,
                 suggestions = reuse.locations,
             )
 
@@ -523,12 +531,12 @@ internal fun CourseEditFormFields(
                 teacher = teacher,
                 onTeacherChange = { teacher = it },
                 weekTeachers = weekTeachersMap,
-                onPickWeekTeachers = { pickingWeekTeachers = true },
+                onPickWeekTeachers = if (editSchedule) ({ pickingWeekTeachers = true }) else null,
                 suggestions = reuse.teachers,
             )
         }
 
-        ItemAppearanceSection(
+        if (editMode != CourseEditMode.Weeks) ItemAppearanceSection(
             appearance = ItemAppearance(fillArgb, fillEndArgb, borderArgb),
             onChange = { appearanceTouched = true; fillArgb = it.fill; fillEndArgb = it.fillEnd; borderArgb = it.border },
             autoColor = courseColor(title.ifBlank { initial?.title.orEmpty() }, LocalScheduleAccents.current.coursePalette).container,
@@ -592,7 +600,7 @@ internal fun CourseEditFormFields(
             )
         }
 
-        conflictWarning?.let { CourseConflictWarning(warning = it) }
+        if (editSchedule) conflictWarning?.let { CourseConflictWarning(warning = it) }
     }
 }
 
@@ -717,7 +725,7 @@ internal fun CourseLocationField(
     location: String,
     onLocationChange: (String) -> Unit,
     weekLocations: Map<Int, String>,
-    onPickWeekLocations: () -> Unit,
+    onPickWeekLocations: (() -> Unit)?,
     modifier: Modifier = Modifier,
     suggestions: List<String> = emptyList(),
 ) {
@@ -731,7 +739,7 @@ internal fun CourseTeacherField(
     teacher: String,
     onTeacherChange: (String) -> Unit,
     weekTeachers: Map<Int, String>,
-    onPickWeekTeachers: () -> Unit,
+    onPickWeekTeachers: (() -> Unit)?,
     modifier: Modifier = Modifier,
     suggestions: List<String> = emptyList(),
 ) {
@@ -745,7 +753,7 @@ private fun CourseWeeklyField(
     value: String,
     onChange: (String) -> Unit,
     overrides: Map<Int, String>,
-    onPickWeeks: () -> Unit,
+    onPickWeeks: (() -> Unit)?,
     @StringRes labelRes: Int,
     @StringRes titleRes: Int,
     @StringRes summaryRes: Int,
@@ -755,12 +763,12 @@ private fun CourseWeeklyField(
 ) {
     val options = remember(suggestions) { suggestions.map { CourseReuseOption(it) } }
     CourseReuseTextField(value, onChange, stringResource(labelRes), options, modifier = modifier, tag = tag,
-        extraAction = {
-            AppCircleIconButton(onClick = onPickWeeks, modifier = Modifier.testTag("$tag-weeks"), size = FieldActionSize) {
+        extraAction = onPickWeeks?.let { pick -> {
+            AppCircleIconButton(onClick = pick, modifier = Modifier.testTag("$tag-weeks"), size = FieldActionSize) {
                 Icon(Icons.Rounded.EditCalendar, stringResource(titleRes), Modifier.size(FieldActionIconSize),
                     tint = if (overrides.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             }
-        },
+        } },
         supportingText = overrides.size.takeIf { it > 0 }?.let { count -> {
             Text(stringResource(summaryRes, count), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
         } },
@@ -816,7 +824,8 @@ private fun WeekCourseValueDialog(
     val defaultTrimmed = defaultValue.trim()
     var selectedRaw by rememberSaveable { mutableStateOf(listOf<Int>()) }
     val selected = selectedRaw.toSet()
-    var value by rememberSaveable { mutableStateOf("") }
+    var editedValue by rememberSaveable { mutableStateOf<String?>(null) }
+    val sharedValue = commonWeekValue(draft, selected, defaultTrimmed)
     var filter by rememberSaveable { mutableStateOf(WeekValueFilter.All) }
     val visible = sorted.filter { filter.shows(it, draft) }
     val defaultLabel = stringResource(R.string.schedule_week_values_default)
@@ -827,13 +836,14 @@ private fun WeekCourseValueDialog(
     // Selecting loads what those weeks show now, so the field always describes the selection.
     fun select(next: Set<Int>) {
         selectedRaw = sorted.filter { it in next }
-        value = commonWeekValue(draft, next, defaultTrimmed).orEmpty()
+        editedValue = null
     }
     fun commit(next: Map<Int, String>) {
         draftRaw = encodeWeekLocations(next)
         select(emptySet())
     }
-    val applied = batchWeekValues(draft, sorted, selected, value, defaultTrimmed)
+    // Save includes the current edit even when the user skips Apply on the final selection.
+    val applied = batchWeekValues(draft, sorted, selected, editedValue, defaultTrimmed)
     val odd = visible.filter { it % 2 == 1 }.toSet()
     val even = visible.filter { it % 2 == 0 }.toSet()
     AppAlertDialog(
@@ -844,6 +854,7 @@ private fun WeekCourseValueDialog(
         icon = { Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(22.dp)) },
         title = { Text(stringResource(titleRes)) },
         text = {
+            KeepDialogAboveKeyboard()
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
@@ -937,14 +948,13 @@ private fun WeekCourseValueDialog(
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.primary,
                             )
-                            val mixed = commonWeekValue(draft, selected, defaultTrimmed) == null
                             CourseReuseTextField(
-                                value = value,
-                                onChange = { value = it },
+                                value = editedValue ?: sharedValue.orEmpty(),
+                                onChange = { editedValue = it },
                                 label = stringResource(valueLabelRes),
                                 options = options,
                                 tag = "week-batch-value",
-                                placeholder = if (mixed) stringResource(R.string.schedule_week_values_mixed) else null,
+                                placeholder = if (sharedValue == null) stringResource(R.string.schedule_week_values_mixed) else null,
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), modifier = Modifier.fillMaxWidth()) {
                                 AppOutlinedButton(
@@ -1011,7 +1021,7 @@ private fun WeekCourseValueDialog(
             }
         },
         confirmButton = {
-            AppDialogPrimaryButton(onClick = { onConfirm(draft) }, modifier = Modifier.testTag("week-batch-save")) {
+            AppDialogPrimaryButton(onClick = { onConfirm(applied) }, modifier = Modifier.testTag("week-batch-save")) {
                 Text(stringResource(R.string.schedule_action_save))
             }
         },
@@ -1054,7 +1064,7 @@ private fun FlowChipRow(content: @Composable () -> Unit) {
 }
 
 internal fun Map<Int, String>.selectedWeekValues(weeks: List<Int>): Map<Int, String> =
-    filterKeys { it in weeks }.mapValues { it.value.trim() }.filterValues { it.isNotBlank() }
+    filterKeys { weeks.isEmpty() || it in weeks }.mapValues { it.value.trim() }.filterValues { it.isNotBlank() }
 
 private fun buildCourse(
     id: String,

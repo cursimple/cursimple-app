@@ -8,7 +8,7 @@ import org.junit.Test
 class AppNavigationTest {
     @Test fun `default drawer lists every drawer destination in order`() {
         assertEquals(
-            listOf("schedule", "courses", "memos", "plugins", "reminders", "settings", "about"),
+            listOf("schedule", "courses", "memos", "ai", "plugins", "reminders", "settings", "about"),
             DrawerLayout.DEFAULT.visible.map { it.id },
         )
         assertTrue(DrawerLayout.DEFAULT.overflow.isEmpty())
@@ -21,7 +21,7 @@ class AppNavigationTest {
         )
 
         assertEquals(
-            listOf("about", "schedule", "courses", "memos", "plugins", "reminders", "settings"),
+            listOf("about", "schedule", "courses", "memos", "ai", "plugins", "reminders", "settings"),
             layout.order.map { it.id },
         )
         assertEquals(setOf(NavDestination.Memos), layout.hidden)
@@ -66,7 +66,7 @@ class AppNavigationTest {
 
     @Test fun `overflow keeps fixed order`() {
         assertEquals(
-            listOf("courses", "plugins", "reminders", "settings", "about"),
+            listOf("courses", "ai", "plugins", "reminders", "settings", "about"),
             bottomBarOverflow(listOf(NavDestination.Schedule, NavDestination.Memos, NavDestination.Components)).map { it.id },
         )
     }
@@ -83,6 +83,16 @@ class AppNavigationTest {
         assertNull(decodeAppLayout(null))
         assertNull(decodeAppLayout("nope"))
         assertNull(decodeAppLayout("""{"ownerId":"owner","shell":"bottomBar","items":["schedule","nope"]}"""))
+        assertNull(decodeAppLayout("""{"ownerId":"owner","shell":"bottomBar","items":[]}"""))
+        assertNull(decodeAppLayout("""{"ownerId":"owner","shell":"bottomBar","items":["memos","ai"]}"""))
+    }
+
+    @Test fun `built-in bar keeps its host identity and destinations across restarts`() {
+        val saved = decodeAppLayout(encodeAppLayout(BUILT_IN_BOTTOM_BAR))!!
+        assertEquals(listOf("schedule", "courses", "ai", "memos"), saved.items.map { it.id })
+        assertNull(saved.componentOwnerId)
+        assertTrue(!Regex("[A-Za-z0-9._-]+").matches(saved.ownerId))
+        assertEquals(BUILT_IN_BOTTOM_BAR, decodeAppLayout(encodeAppLayout(saved.copy(items = emptyList()))))
     }
 
     @Test fun `bottom bar size defaults to medium and reads saved ids`() {

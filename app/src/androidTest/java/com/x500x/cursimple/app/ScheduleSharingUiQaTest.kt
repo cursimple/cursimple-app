@@ -21,9 +21,12 @@ import com.x500x.cursimple.app.theme.ClassScheduleTheme
 import com.x500x.cursimple.app.util.*
 import com.x500x.cursimple.app.webdav.*
 import com.x500x.cursimple.core.data.*
+import com.x500x.cursimple.core.data.widget.DataStoreWidgetPreferencesRepository
 import com.x500x.cursimple.core.kernel.model.*
 import com.x500x.cursimple.core.kernel.time.BeijingTime
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.*
 import org.junit.rules.ExternalResource
 import org.junit.rules.RuleChain
@@ -52,13 +55,14 @@ class ScheduleSharingUiQaTest {
         CourseItem("sharing-physics", "大学物理实验", teacher = "陈老师", location = "实验楼 108", weeks = listOf(1, 2, 3), time = CourseTimeSlot(5, 3, 4)),
         CourseItem("sharing-english", "大学英语", teacher = "刘老师", location = "教学楼 305", weeks = listOf(1, 2, 3), time = CourseTimeSlot(3, 5, 6)),
     )
-    private val payload get() = ScheduleSharePayload(termName = "2026 秋季", termStartDate = start.toString(), manualCourses = courses)
     private val timing = TermTimingProfile(start.toString(), listOf(
         ClassSlotTime(1, 2, "08:00", "09:40", "第1节"), ClassSlotTime(3, 4, "10:10", "11:50", "第2节"),
         ClassSlotTime(5, 6, "14:00", "15:40", "第3节"), ClassSlotTime(7, 8, "16:00", "17:40", "第4节"),
     ))
+    private val payload = ScheduleSharePayload(
+        termName = "2026 秋季", termStartDate = start.toString(), manualCourses = courses, timingSlots = timing.slotTimes,
+    )
     private var applied: ScheduleSharePayload? = null
-    private var appliedStart: LocalDate? = null
     private val setup = object : ExternalResource() {
         override fun before() {
             if (!enabled()) return
@@ -85,8 +89,8 @@ class ScheduleSharingUiQaTest {
                         timingProfile = timingProfile, temporaryScheduleOverrides = emptyList(),
                         webDavConfig = WebDavConfig("", "", ""), webDavClient = WebDavClient(),
                         onApplyImport = { schedule, manual, term, startDate, callback ->
-                            applied = ScheduleSharePayload(termName = term, schedule = schedule, manualCourses = manual)
-                            appliedStart = startDate
+                            applied = ScheduleSharePayload(termName = term, termStartDate = startDate?.toString(),
+                                schedule = schedule, manualCourses = manual)
                             callback(Result.success(0 to manual.size))
                         },
                         onCreateAppBackup = { error("Not used") }, onRestoreAppBackup = {},
@@ -140,19 +144,35 @@ class ScheduleSharingUiQaTest {
         row(R.string.ie_text_import_title)
         compose.onNodeWithTag("schedule-text-input").performTextReplacement("CSV1:bad")
         compose.onNodeWithTag("schedule-text-import").performClick()
-        waitTag("schedule-text-error")
+        waitTag("schedule-text-error", useUnmergedTree = true)
         Assert.assertNull(applied)
         capture("import-code-invalid")
         compose.onNodeWithTag("schedule-text-paste").performScrollTo().performClick()
-        compose.onNodeWithTag("schedule-text-import").performClick()
-        compose.onNodeWithText(text(R.string.ie_import_confirm_title)).assertIsDisplayed()
-        Assert.assertNull(applied)
-        capture("import-code-confirm")
-        compose.onNode(hasText(text(R.string.ie_import_confirm_action)) and hasClickAction()).performClick()
-        compose.runOnIdle {
-            Assert.assertEquals(courses, applied?.manualCourses)
-            Assert.assertEquals(payload.termName, applied?.termName)
-            Assert.assertEquals(start, appliedStart)
+        compose.onNodeWithTag("schedule-text-input").assertTextContains(copied)
+        // The receiving timetable has different hours. Only confirmation may replace them.
+        val preferences = DataStoreWidgetPreferencesRepository(context)
+        val snapshot = runBlocking { preferences.exportBackupSnapshot() }
+        try {
+            val previousSlots = timing.slotTimes.take(1)
+            runBlocking { preferences.createTimingProfile("接收方作息", previousSlots) }
+            compose.onNodeWithTag("schedule-text-import").performClick()
+            val confirmation = compose.onNodeWithText(text(R.string.ie_import_confirm_title), useUnmergedTree = true)
+            compose.waitUntil(10_000) { confirmation.isDisplayed() }
+            confirmation.assertIsDisplayed()
+            compose.onNodeWithText(text(R.string.ie_import_use_shared_timing), useUnmergedTree = true).assertIsDisplayed()
+            Assert.assertNull(applied)
+            Assert.assertEquals(previousSlots, runBlocking { preferences.timingProfileFlow.first()?.slotTimes })
+            capture("import-code-confirm")
+            compose.onNode(hasText(text(R.string.ie_import_confirm_action)) and hasClickAction()).performClick()
+            val imported = compose.runOnIdle { checkNotNull(applied) }
+            // ImportExportScreen saves the selected timing separately from the course callback.
+            val savedTiming = runBlocking {
+                withTimeout(5_000) { preferences.timingProfileFlow.first { it?.slotTimes != previousSlots } }
+            }
+            Assert.assertEquals(timing, savedTiming)
+            Assert.assertEquals(payload, imported.copy(timingSlots = checkNotNull(savedTiming).slotTimes))
+        } finally {
+            runBlocking { preferences.restoreBackupSnapshot(snapshot) }
         }
     }
 
@@ -160,7 +180,8 @@ class ScheduleSharingUiQaTest {
         Assume.assumeTrue(enabled())
         show()
         row(R.string.ie_qr_export_title)
-        waitTag("schedule-qr-image")
+        waitTag("schedule-qr-image", useUnmergedTree = true)
+        compose.onNodeWithTag("schedule-qr-image", useUnmergedTree = true).assertIsDisplayed()
         capture("share-qr")
         singleLine(R.string.ie_save_image)
         val collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI

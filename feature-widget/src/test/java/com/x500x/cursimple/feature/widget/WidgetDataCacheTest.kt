@@ -55,6 +55,24 @@ class WidgetDataCacheTest {
         assertNull(cache.get(WIDGET_SHARED_CACHE_KEY, nowNanos = 1_000L + ttlNanos))
     }
 
+    @Test
+    fun `independent day adapters keep their own header until refreshed or invalidated`() {
+        val cache = WidgetDataCache<ScheduleWidgetDayData>(ttlNanos, capacity = 2)
+        val today = dayData(0)
+        val tomorrow = dayData(1)
+        cache.put(7, 1000L, today)
+        cache.put(8, 1100L, tomorrow)
+        assertSame(today, cache.get(7, 1200L))
+        assertSame(tomorrow, cache.get(8, 1200L))
+        cache.put(7, 1300L, tomorrow)
+        cache.put(9, 1400L, today)
+        assertNull(cache.get(8, 1500L))
+        assertSame(tomorrow, cache.get(7, 1500L))
+        cache.clear()
+        assertNull(cache.get(7, 1600L))
+        assertNull(cache.get(9, 1600L))
+    }
+
     private fun dayData(offset: Int): ScheduleWidgetDayData {
         val date = LocalDate.of(2026, 9, 21).plusDays(offset.toLong())
         return ScheduleWidgetDayData(

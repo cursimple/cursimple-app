@@ -34,7 +34,7 @@
     <string name="guide_courses_title">Manage classes and events</string>
     <string name="guide_courses_body">Search by course, teacher, or location in the management list. Long-press an entry to select and manage several at once.</string>
     <string name="guide_reminders_title">Set up class reminders</string>
-    <string name="guide_reminders_body">Open Reminders from the sidebar to see upcoming alarms and class notifications.</string>
+    <string name="guide_reminders_body">Open Reminders to see upcoming alarms and class notifications.</string>
     <string name="guide_skip">Skip</string>
     <string name="guide_previous">Previous</string>
     <string name="guide_next">Next</string>

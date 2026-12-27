@@ -15,6 +15,8 @@ data class AiImportConfig(
 ) {
     val isComplete: Boolean
         get() = apiKey.isNotBlank() && aiEndpointOrNull(apiUrl) != null
+
+    override fun toString() = "AiImportConfig(timeoutSeconds=$timeoutSeconds)"
 }
 
 @Serializable

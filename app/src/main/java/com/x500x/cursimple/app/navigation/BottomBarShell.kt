@@ -6,6 +6,8 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -40,18 +43,15 @@ import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.Widgets
-import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -85,6 +85,7 @@ import com.x500x.cursimple.app.UpdateBadgeDot
 import com.x500x.cursimple.app.extensionEntryItems
 import com.x500x.cursimple.core.data.navigation.BottomBarSize
 import com.x500x.cursimple.core.data.navigation.NavDestination
+import com.x500x.cursimple.feature.plugin.ui.AppAtomicText
 import com.x500x.cursimple.feature.plugin.ui.AppCircleIconButton
 import com.x500x.cursimple.feature.plugin.ui.AppOutlinedButton
 import com.x500x.cursimple.feature.plugin.ui.AppMotion
@@ -121,6 +122,34 @@ fun AppBottomBar(
     onSelect: (BarTab) -> Unit,
     modifier: Modifier = Modifier,
     size: BottomBarSize = BottomBarSize.Medium,
+    pluginBadge: Boolean = false,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 3.dp,
+        modifier = modifier.testTag("bottom-bar"),
+    ) {
+        Box(Modifier.fillMaxWidth().windowInsetsPadding(NavigationBarDefaults.windowInsets), contentAlignment = Alignment.Center) {
+            BottomBarContent(items, selected, meBadge, pluginBadge, size, onSelect)
+        }
+    }
+}
+
+@Composable
+internal fun BottomBarPreview(items: List<NavDestination>, size: BottomBarSize) {
+    Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer)) {
+        BottomBarContent(items, BarTab.Destination(NavDestination.Schedule), false, false, size, onSelect = null)
+    }
+}
+
+@Composable
+private fun BottomBarContent(
+    items: List<NavDestination>,
+    selected: BarTab,
+    meBadge: Boolean,
+    pluginBadge: Boolean,
+    size: BottomBarSize,
+    onSelect: ((BarTab) -> Unit)?,
 ) {
     val metrics = size.metrics()
     val selectedIndex = when (selected) {
@@ -136,76 +165,67 @@ fun AppBottomBar(
         label = "bottom_bar_indicator_position",
     )
     val indicatorColor = MaterialTheme.colorScheme.primaryContainer
-    // Stock NavigationBar has a fixed 80dp height, so the bar is drawn here to honour the size setting.
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 3.dp,
-        modifier = modifier.testTag("bottom-bar"),
-    ) {
-        BoxWithConstraints(Modifier.fillMaxWidth().windowInsetsPadding(NavigationBarDefaults.windowInsets)) {
-            val density = LocalDensity.current
-            val compactLabels = (maxWidth / (items.size + 1)).value < 78f * density.fontScale
-            val labelSize = if (compactLabels) minOf(metrics.label.value, 10f).sp else metrics.label
-            val labelHeight = with(density) { (labelSize * 1.4f).toDp() }
-            val labelLines = if (density.fontScale > 1.15f && !compactLabels) 2 else 1
-            val labelSpace = labelHeight * labelLines
-            val barHeight = maxOf(metrics.height, metrics.indicatorHeight + labelSpace + 10.dp)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(barHeight)
-                    .drawBehind {
-                        val cellWidth = this.size.width / (items.size + 1)
-                        if (cellWidth <= 8.dp.toPx()) return@drawBehind
-                        val index = if (layoutDirection == LayoutDirection.Rtl) items.size - position else position
-                        val width = minOf(metrics.indicatorWidth.toPx(), cellWidth - 8.dp.toPx())
-                        val height = metrics.indicatorHeight.toPx()
-                        val top = (this.size.height - height - labelSpace.toPx() - 2.dp.toPx()) / 2f
-                        drawRoundRect(
-                            color = indicatorColor,
-                            topLeft = Offset((index + 0.5f) * cellWidth - width / 2, top),
-                            size = Size(width, height),
-                            cornerRadius = CornerRadius(height / 2),
-                        )
-                    }
-                    .selectableGroup(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                items.forEach { destination ->
-                    val tab = BarTab.Destination(destination)
-                    BarItem(
-                        selected = selected == tab,
-                        label = stringResource(destination.labelRes),
-                        shortLabel = if (compactLabels) when (destination) {
-                            NavDestination.Schedule -> stringResource(R.string.nav_tab_schedule_short)
-                            NavDestination.Courses -> stringResource(R.string.nav_tab_courses_short)
-                            NavDestination.Reminders -> stringResource(R.string.nav_tab_reminders_short)
-                            NavDestination.Components -> stringResource(R.string.nav_tab_components_short)
-                            else -> null
-                        } else null,
-                        metrics = metrics,
-                        labelSize = labelSize,
-                        labelLines = labelLines,
-                        labelSpace = labelSpace,
-                        onClick = { onSelect(tab) },
-                        modifier = Modifier.weight(1f).testTag("bar-tab-${destination.id}"),
-                    ) { Icon(destination.icon, contentDescription = null, modifier = Modifier.size(metrics.icon)) }
-                }
+    BoxWithConstraints(Modifier.widthIn(max = 600.dp).fillMaxWidth()) {
+        val density = LocalDensity.current
+        val count = items.size + 1
+        val minWidth = 48.dp * count
+        val cell = maxWidth / count
+        val compactLabels = cell.value < 78f * density.fontScale
+        val tight = cell.value < 60f * density.fontScale
+        val labelSize = if (tight) 10.sp else metrics.label
+        val labelSpace = with(density) { (labelSize * 1.4f).toDp() }
+        val barHeight = maxOf(metrics.height, metrics.indicatorHeight + labelSpace + 10.dp)
+        val rowWidth = if (maxWidth < minWidth && onSelect != null) {
+            Modifier.horizontalScroll(rememberScrollState()).width(minWidth)
+        } else Modifier.fillMaxWidth()
+        Row(
+            modifier = rowWidth.height(barHeight).drawBehind {
+                val cellWidth = this.size.width / count
+                if (cellWidth <= 8.dp.toPx()) return@drawBehind
+                val index = if (layoutDirection == LayoutDirection.Rtl) items.size - position else position
+                val width = minOf(metrics.indicatorWidth.toPx(), cellWidth - 8.dp.toPx())
+                val height = metrics.indicatorHeight.toPx()
+                val top = (this.size.height - height - labelSpace.toPx() - 2.dp.toPx()) / 2f
+                drawRoundRect(
+                    color = indicatorColor,
+                    topLeft = Offset((index + 0.5f) * cellWidth - width / 2, top),
+                    size = Size(width, height),
+                    cornerRadius = CornerRadius(height / 2),
+                )
+            }.selectableGroup(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            repeat(count) { index ->
+                val destination = items.getOrNull(index)
+                val tab = if (destination != null) BarTab.Destination(destination) else BarTab.Me
+                val label = stringResource(destination?.labelRes ?: R.string.nav_me)
+                val shortLabel = if (compactLabels && (tight || label.length > 5)) when (destination) {
+                    NavDestination.Schedule -> stringResource(R.string.nav_tab_schedule_short)
+                    NavDestination.Courses -> stringResource(R.string.nav_tab_courses_short)
+                    NavDestination.Assistant -> "AI"
+                    NavDestination.Reminders -> stringResource(R.string.nav_tab_reminders_short)
+                    NavDestination.Components -> stringResource(R.string.nav_tab_components_short)
+                    else -> null
+                } else null
                 BarItem(
-                    selected = selected == BarTab.Me,
-                    label = stringResource(R.string.nav_me),
-                    shortLabel = null,
+                    selected = selected == tab,
+                    label = label,
+                    shortLabel = shortLabel,
                     metrics = metrics,
                     labelSize = labelSize,
-                    labelLines = labelLines,
                     labelSpace = labelSpace,
-                    onClick = { onSelect(BarTab.Me) },
-                    modifier = Modifier.weight(1f).testTag("bar-tab-me"),
-                ) {
-                    BadgedBox(badge = { if (meBadge) Badge(modifier = Modifier.testTag("me-update-dot")) }) {
-                        Icon(Icons.Rounded.AccountCircle, contentDescription = null, modifier = Modifier.size(metrics.icon))
-                    }
-                }
+                    tab = tab,
+                    onSelect = onSelect,
+                    modifier = Modifier.weight(1f).then(
+                        if (onSelect != null) Modifier.testTag("bar-tab-${destination?.id ?: "me"}") else Modifier,
+                    ),
+                    icon = destination?.icon ?: Icons.Rounded.AccountCircle,
+                    badgeTag = when {
+                        destination == NavDestination.Plugins && pluginBadge -> "plugins-update-dot"
+                        destination == null && meBadge -> "me-update-dot"
+                        else -> null
+                    },
+                )
             }
         }
     }
@@ -218,11 +238,12 @@ private fun BarItem(
     shortLabel: String?,
     metrics: BarMetrics,
     labelSize: TextUnit,
-    labelLines: Int,
     labelSpace: Dp,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    icon: @Composable () -> Unit,
+    tab: BarTab,
+    onSelect: ((BarTab) -> Unit)?,
+    modifier: Modifier,
+    icon: ImageVector,
+    badgeTag: String?,
 ) {
     val colors = MaterialTheme.colorScheme
     val haptics = rememberAppHaptics()
@@ -256,13 +277,15 @@ private fun BarItem(
         verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
         modifier = modifier
             .fillMaxHeight()
-            .padding(horizontal = 4.dp, vertical = 4.dp)
             .clip(RoundedCornerShape(16.dp))
-            .selectable(selected = selected, role = Role.Tab) {
-                haptics.click()
-                onClick()
-            }
-            .semantics { if (shortLabel != null && label != shortLabel) contentDescription = label },
+            .then(
+                if (onSelect == null) Modifier else Modifier.selectable(selected = selected, role = Role.Tab) {
+                    haptics.click()
+                    onSelect(tab)
+                },
+            )
+            .semantics { if (shortLabel != null && label != shortLabel) contentDescription = label }
+            .padding(horizontal = 2.dp, vertical = 4.dp),
     ) {
         Box(
             contentAlignment = Alignment.Center,
@@ -277,19 +300,20 @@ private fun BarItem(
                     translationY = iconLift.dp.toPx()
                 },
             ) {
-                CompositionLocalProvider(LocalContentColor provides content, content = icon)
+                BadgedBox(badge = { if (badgeTag != null) UpdateBadgeDot(Modifier.testTag(badgeTag)) }) {
+                    Icon(icon, contentDescription = null, tint = content, modifier = Modifier.size(metrics.icon))
+                }
             }
         }
-        Text(
+        AppAtomicText(
             text = shortLabel ?: label,
-            style = MaterialTheme.typography.labelMedium,
-            fontSize = labelSize,
-            lineHeight = labelSize * 1.4f,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = labelSize,
+                lineHeight = labelSize * 1.4f,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                textAlign = TextAlign.Center,
+            ),
             color = labelColor,
-            textAlign = TextAlign.Center,
-            maxLines = labelLines,
-            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.heightIn(min = labelSpace),
         )
     }

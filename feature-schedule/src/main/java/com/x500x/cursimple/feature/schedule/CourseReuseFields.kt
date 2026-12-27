@@ -34,8 +34,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.x500x.cursimple.core.kernel.model.CourseItem
 import com.x500x.cursimple.feature.plugin.ui.AppCircleIconButton
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 
-val LocalCourseReuseCatalog = staticCompositionLocalOf<List<CourseItem>> { emptyList() }
+val LocalCourseReuseCatalog = staticCompositionLocalOf<Flow<List<CourseItem>>> { emptyFlow() }
 
 internal data class CourseReuseValues(val courses: List<CourseItem>, val teachers: List<String>, val locations: List<String>)
 
@@ -53,7 +56,7 @@ internal fun courseReuseValues(courses: List<CourseItem>): CourseReuseValues {
 
 @Composable
 internal fun rememberCourseReuseValues(existing: List<CourseItem>, initial: CourseItem? = null): CourseReuseValues {
-    val history = LocalCourseReuseCatalog.current
+    val history by LocalCourseReuseCatalog.current.collectAsStateWithLifecycle(initialValue = emptyList())
     return remember(existing, initial, history) { courseReuseValues(listOfNotNull(initial) + existing + history) }
 }
 

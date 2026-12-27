@@ -25,6 +25,14 @@ class WeekBatchSelectionTest {
         assertEquals(mapOf(1 to "A", 2 to "B", 30 to "Later"), original)
     }
 
+    @Test fun untouchedMixedSelectionPreservesBothValuesButExplicitResetClearsThem() {
+        val draft = mapOf(2 to "Teacher B", 3 to "Teacher C", 4 to "Teacher D")
+        val selected = setOf(3, 2)
+        val weeks = listOf(2, 3, 4)
+        assertEquals(draft, batchWeekValues(draft, weeks, selected, null, "Teacher A"))
+        assertEquals(mapOf(4 to "Teacher D"), batchWeekValues(draft, weeks, selected, "", "Teacher A"))
+    }
+
     @Test fun usingDefaultClearsOnlySelectedOverrides() {
         assertEquals(mapOf(1 to "A"), batchWeekValues(mapOf(1 to "A", 2 to "B", 3 to "C"), listOf(1, 2, 3), setOf(2, 3), " "))
         assertEquals(mapOf(1 to "A"), batchWeekValues(mapOf(1 to "A"), listOf(1, 2), emptySet(), "B"))

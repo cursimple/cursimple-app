@@ -12,28 +12,27 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckBox
+import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -45,7 +44,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -55,10 +58,13 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.x500x.cursimple.R
 import com.x500x.cursimple.feature.plugin.ui.AppMotion
 import com.x500x.cursimple.feature.plugin.ui.pressFeedback
@@ -103,23 +109,42 @@ internal fun AiChatMarkdown(
     modifier: Modifier = Modifier,
     wrapWideContent: Boolean = false,
     assistantReply: Boolean = false,
+    streaming: Boolean = false,
 ) {
-    val document = remember(text, assistantReply) {
-        parseChatMarkdown(if (assistantReply) text.withoutAiDividers() else text, assistantReply)
+    val document = remember(text, assistantReply, streaming) {
+        parseChatMarkdown(if (assistantReply) text.withoutAiDividers() else text, assistantReply, streaming)
     }
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) { MarkdownBlocks(document, wrapWideContent, assistantReply) }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(if (assistantReply) 12.dp else 8.dp)) {
+        MarkdownBlocks(document, wrapWideContent, assistantReply)
+    }
 }
 
-private fun parseChatMarkdown(text: String, assistantReply: Boolean): Node {
+private val taskPrefix = Regex("""^\[([ xX])]\s+""")
+private val unfinishedBold = Regex("""(?<!\*)\*\*[^*\s][^*\n]*\*?$""")
+private val unfinishedCode = Regex("""(?<!`)`[^`\n]+$""")
+
+private fun parseChatMarkdown(text: String, assistantReply: Boolean, streaming: Boolean = false): Node {
     val cleaned = if (assistantReply && decorativeBullet.containsMatchIn(text) &&
         text.lineSequence().drop(1).none(decorativeBullet::containsMatchIn)
     ) decorativeBullet.replaceFirst(text, "") else text
     val document = chatMarkdownParser.parse(cleaned)
+    // Only complete an unfinished inline in the last text node. Code blocks and saved replies stay literal.
+    if (streaming) {
+        val last = generateSequence<Node>(document) { it.lastChild }.last() as? org.commonmark.node.Text
+        if (last != null && cleaned.endsWith(last.literal) && '\\' !in last.literal) {
+            val suffix = when {
+                unfinishedCode.containsMatchIn(last.literal) -> "`"
+                unfinishedBold.containsMatchIn(last.literal) -> if (cleaned.endsWith('*')) "*" else "**"
+                else -> ""
+            }
+            if (suffix.isNotEmpty()) return parseChatMarkdown(cleaned + suffix, assistantReply)
+        }
+    }
     val onlyBlock = document.firstChild as? BulletList
     val onlyItem = onlyBlock?.firstChild
     val paragraph = onlyItem?.firstChild as? Paragraph
     if (assistantReply && onlyBlock != null && onlyBlock.next == null && onlyItem != null &&
-        onlyItem.next == null && paragraph != null && paragraph.next == null
+        onlyItem.next == null && paragraph != null && paragraph.next == null && paragraph.taskMarker() == null
     ) return onlyItem
     return document
 }
@@ -130,64 +155,101 @@ private fun MarkdownBlocks(parent: Node, wrapWideContent: Boolean, assistant: Bo
         when (node) {
             is Heading -> Text(
                 markdownInline(node),
-                style = if (node.level <= 2) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(top = if (node.previous == null) 0.dp else 4.dp),
+                style = when (node.level) {
+                    1 -> MaterialTheme.typography.titleLarge
+                    2 -> MaterialTheme.typography.titleMedium.copy(fontSize = 19.sp, lineHeight = 27.sp)
+                    else -> MaterialTheme.typography.titleMedium
+                },
+                fontWeight = FontWeight.Bold,
             )
             is Paragraph -> Text(markdownInline(node))
             is ThematicBreak -> HorizontalDivider()
             is FencedCodeBlock -> MarkdownCode(node.literal, node.info, wrapWideContent)
             is IndentedCodeBlock -> MarkdownCode(node.literal, null, wrapWideContent)
-            is BlockQuote -> Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.42f),
-            ) {
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-                    Box(Modifier.width(4.dp).fillMaxHeight().background(MaterialTheme.colorScheme.primary))
-                    Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                        MarkdownBlocks(node, wrapWideContent, assistant)
-                    }
+            is BlockQuote -> {
+                val rail = MaterialTheme.colorScheme.primary
+                Column(Modifier.fillMaxWidth().drawBehind {
+                    val stroke = 4.dp.toPx()
+                    drawLine(rail, Offset(stroke / 2f, 0f), Offset(stroke / 2f, size.height), strokeWidth = stroke)
+                }.padding(start = 14.dp, top = 4.dp, bottom = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MarkdownBlocks(node, wrapWideContent, assistant)
                 }
             }
-            is BulletList, is OrderedList -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            is BulletList, is OrderedList -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val start = (node as? OrderedList)?.markerStartNumber ?: 1
                 node.children().forEachIndexed { index, item ->
+                    val task = item.firstChild?.taskMarker()
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(when {
-                            node is OrderedList -> if (assistant) "${start + index})" else "${start + index}."
-                            assistant -> "–"
-                            else -> "•"
-                        })
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (task != null) {
+                            val checked = task.groupValues[1] != " "
+                            Icon(if (checked) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
+                                stringResource(if (checked) R.string.ai_chat_task_done else R.string.ai_chat_task_pending),
+                                Modifier.padding(top = 2.dp).size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                        } else {
+                            val marker = when {
+                                node is OrderedList -> if (assistant) "${start + index})" else "${start + index}."
+                                assistant -> "–"
+                                else -> "•"
+                            }
+                            Text(marker, fontWeight = FontWeight.Medium)
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             MarkdownBlocks(item, wrapWideContent, assistant)
                         }
                     }
                 }
             }
-            is TableBlock -> Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            ) {
-                Column(if (wrapWideContent) Modifier.fillMaxWidth() else Modifier.horizontalScroll(rememberScrollState())) {
-                    node.children().flatMap { it.children() }.forEach { row ->
-                        Row {
-                            row.children().filterIsInstance<TableCell>().forEach { cell ->
-                                val cellModifier = if (wrapWideContent) Modifier.weight(1f) else Modifier.width(132.dp)
-                                Box(
-                                    cellModifier.background(
-                                        if (cell.isHeader) MaterialTheme.colorScheme.secondaryContainer
-                                        else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    ).padding(horizontal = 8.dp, vertical = 10.dp),
-                                ) {
-                                    Text(markdownInline(cell), fontWeight = if (cell.isHeader) FontWeight.SemiBold else FontWeight.Normal)
-                                }
-                            }
+            is TableBlock -> MarkdownTable(node, wrapWideContent)
+            is HtmlBlock -> Text(node.literal.trimEnd())
+            else -> Text(markdownInline(node))
+        }
+    }
+}
+
+private fun Node.taskMarker(): MatchResult? {
+    if (this !is Paragraph || parent !is ListItem || previous != null) return null
+    return (firstChild as? org.commonmark.node.Text)?.literal?.let(taskPrefix::find)
+}
+
+@Composable
+private fun MarkdownTable(table: TableBlock, wrapWideContent: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    val rows = remember(table) {
+        table.children().flatMap { it.children() }.map { it.children().filterIsInstance<TableCell>().toList() }.toList()
+    }
+    val columns = rows.firstOrNull()?.size ?: return
+    if (columns == 0) return
+    Surface(Modifier.fillMaxWidth().testTag("ai-chat-table"), shape = MaterialTheme.shapes.large,
+        color = colors.surface, border = BorderStroke(1.dp, colors.outlineVariant)) {
+        BoxWithConstraints {
+            val minCell = 72.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+            val width = if (wrapWideContent) maxWidth else maxOf(maxWidth, minCell * columns)
+            val scroll = if (width > maxWidth) Modifier.horizontalScroll(rememberScrollState()) else Modifier
+            Column(scroll) {
+                rows.forEachIndexed { index, row ->
+                    if (index > 0) HorizontalDivider(Modifier.width(width), color = colors.outlineVariant)
+                    val tint = when {
+                        index == 0 -> colors.secondaryContainer
+                        index % 2 == 0 -> colors.surfaceContainerLow
+                        else -> colors.surface
+                    }
+                    Row(Modifier.width(width).background(tint).padding(vertical = 10.dp)) {
+                        row.forEach { cell ->
+                            Text(markdownInline(cell), Modifier.weight(1f).padding(horizontal = 8.dp),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (cell.isHeader) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (cell.isHeader) colors.onSecondaryContainer else colors.onSurface,
+                                textAlign = when (cell.alignment) {
+                                    TableCell.Alignment.CENTER -> TextAlign.Center
+                                    TableCell.Alignment.RIGHT -> TextAlign.End
+                                    else -> TextAlign.Start
+                                })
                         }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     }
                 }
             }
-            is HtmlBlock -> Text(node.literal.trimEnd())
-            else -> Text(markdownInline(node))
         }
     }
 }
@@ -209,15 +271,18 @@ private fun MarkdownCode(text: String, language: String?, wrapWideContent: Boole
         }
     }
     Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
         Column {
             Row(
-                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                    .padding(start = 12.dp, end = 4.dp),
+                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer)
+                    .padding(start = 12.dp, end = if (wrapWideContent) 12.dp else 4.dp,
+                        top = if (wrapWideContent) 8.dp else 0.dp, bottom = if (wrapWideContent) 8.dp else 0.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(languageLabel, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+
                 if (!wrapWideContent) {
                     val source = remember { MutableInteractionSource() }
                     IconButton(
@@ -247,27 +312,35 @@ private fun MarkdownCode(text: String, language: String?, wrapWideContent: Boole
                 }
             }
             val scrolling = if (wrapWideContent) Modifier else Modifier.horizontalScroll(rememberScrollState())
-            Text(text.trimEnd('\n'), scrolling.padding(12.dp), fontFamily = FontFamily.Monospace)
+            Text(text.trimEnd('\n'), scrolling.padding(16.dp), fontFamily = FontFamily.Monospace,
+                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp))
         }
     }
 }
 
 @Composable
 private fun markdownInline(node: Node): AnnotatedString {
-    val linkStyle = TextLinkStyles(SpanStyle(color = LocalContentColor.current, textDecoration = TextDecoration.Underline))
-    val codeStyle = SpanStyle(fontFamily = FontFamily.Monospace, background = MaterialTheme.colorScheme.surfaceContainerHigh)
+    val linkStyle = TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline))
+    val codeStyle = SpanStyle(fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSecondaryContainer,
+        background = MaterialTheme.colorScheme.secondaryContainer)
     return remember(node, linkStyle, codeStyle) {
         buildAnnotatedString {
             fun appendChildren(parent: Node) {
                 parent.children().forEach { child ->
                     when (child) {
-                        is org.commonmark.node.Text -> append(child.literal)
+                        is org.commonmark.node.Text -> {
+                            val marker = if (child.previous == null) parent.taskMarker() else null
+                            append(if (marker == null) child.literal else child.literal.drop(marker.value.length))
+                        }
                         is Code -> withStyle(codeStyle) { append(child.literal) }
                         is Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { appendChildren(child) }
                         is StrongEmphasis -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { appendChildren(child) }
                         is Strikethrough -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { appendChildren(child) }
                         is SoftLineBreak, is HardLineBreak -> append('\n')
-                        is HtmlInline -> append(child.literal)
+                        is HtmlInline -> when (child.literal.lowercase()) {
+                            "<br>", "<br/>", "<br />" -> append('\n')
+                            else -> append(child.literal)
+                        }
                         is Link -> {
                             val url = safeMarkdownLink(child.destination)
                             if (url == null) appendChildren(child)

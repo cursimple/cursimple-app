@@ -49,7 +49,7 @@ class ScheduleBannerPlannerTest {
 
         val tip = resolveScheduleBannerTip(
             now = now,
-            todayOverview = overview,
+            todayCourses = overview.courses,
             courses = courses,
             timingProfile = timing,
             termStartDate = termStart,
@@ -64,10 +64,9 @@ class ScheduleBannerPlannerTest {
         assertEquals(15L, upcoming.minutesUntil)
 
         // Dismissing the first upcoming class suppresses lower-priority banners (solar term) right away.
-        val floor = nextSuppressedPriority(0, tip.priority)
         val afterDismiss = resolveScheduleBannerTip(
             now = now,
-            todayOverview = overview,
+            todayCourses = overview.courses,
             courses = courses,
             timingProfile = timing,
             termStartDate = termStart,
@@ -75,7 +74,6 @@ class ScheduleBannerPlannerTest {
             holidayCalendar = HolidayCalendarSettings.NONE,
             preferences = ScheduleBannerPreferences(),
             dismissedIds = setOf(tip.id),
-            suppressedMaxPriority = floor,
         )
         assertNull(afterDismiss)
 
@@ -84,7 +82,7 @@ class ScheduleBannerPlannerTest {
         val laterOverview = buildTodayOverview(later, courses, timing, termStart, emptyList(), HolidayCalendarSettings.NONE)
         val secondTip = resolveScheduleBannerTip(
             now = later,
-            todayOverview = laterOverview,
+            todayCourses = laterOverview.courses,
             courses = courses,
             timingProfile = timing,
             termStartDate = termStart,
@@ -92,10 +90,34 @@ class ScheduleBannerPlannerTest {
             holidayCalendar = HolidayCalendarSettings.NONE,
             preferences = ScheduleBannerPreferences(),
             dismissedIds = setOf(tip.id),
-            suppressedMaxPriority = floor,
         )
         assertNotNull(secondTip)
         assertEquals("线性代数", (secondTip!!.content as ScheduleBannerContent.UpcomingClass).occurrence.course.title)
+    }
+
+    @Test fun classTimeIsQuietEvenWhenTheNextClassIsInsideTheLeadWindow() {
+        val courses = listOf(course("a", "Math", 4, 1, 2), course("b", "English", 4, 3, 4))
+        fun at(hour: Int, minute: Int) = resolveScheduleBannerTip(
+            LocalDateTime.of(2026, 3, 5, hour, minute), courses, timing, termStart,
+            emptyList(), HolidayCalendarSettings.NONE, ScheduleBannerPreferences(upcomingClassMinutes = 60),
+        )
+        assertNull(at(8, 0))
+        assertNull(at(9, 39))
+        assertTrue(at(9, 40)?.content is ScheduleBannerContent.UpcomingClass)
+        assertNull(at(12, 0))
+        assertNull(at(17, 59))
+        assertTrue(at(18, 0)?.content is ScheduleBannerContent.SolarTermBanner)
+    }
+
+    @Test fun aSeenGeneralTipDoesNotCascadeOnReentryButClassesCanStillRemind() {
+        val date = LocalDate.of(2026, 3, 5)
+        val seen = setOf("solar:$date:AwakeningOfInsects")
+        fun at(time: String, courses: List<CourseItem>) = resolveScheduleBannerTip(
+            date.atTime(java.time.LocalTime.parse(time)), courses, timing, termStart,
+            emptyList(), HolidayCalendarSettings.NONE, ScheduleBannerPreferences(), dismissedIds = seen,
+        )
+        assertNull(at("23:45", emptyList()))
+        assertTrue(at("07:45", listOf(course("a", "Math", 4, 1, 2)))?.content is ScheduleBannerContent.UpcomingClass)
     }
 
     @Test fun solarTermShowsWhenNoClassIsStartingSoonAndRespectsToggle() {
@@ -105,7 +127,7 @@ class ScheduleBannerPlannerTest {
 
         val enabled = resolveScheduleBannerTip(
             now = now,
-            todayOverview = overview,
+            todayCourses = overview.courses,
             courses = emptyList(),
             timingProfile = timing,
             termStartDate = termStart,
@@ -118,7 +140,7 @@ class ScheduleBannerPlannerTest {
 
         val disabled = resolveScheduleBannerTip(
             now = now,
-            todayOverview = overview,
+            todayCourses = overview.courses,
             courses = emptyList(),
             timingProfile = timing,
             termStartDate = termStart,
@@ -136,7 +158,7 @@ class ScheduleBannerPlannerTest {
 
         val tip = resolveScheduleBannerTip(
             now = now,
-            todayOverview = overview,
+            todayCourses = overview.courses,
             courses = emptyList(),
             timingProfile = timing,
             termStartDate = termStart,
@@ -149,7 +171,7 @@ class ScheduleBannerPlannerTest {
 
         val masterOff = resolveScheduleBannerTip(
             now = now,
-            todayOverview = overview,
+            todayCourses = overview.courses,
             courses = emptyList(),
             timingProfile = timing,
             termStartDate = termStart,
@@ -169,7 +191,7 @@ class ScheduleBannerPlannerTest {
 
         val tip = resolveScheduleBannerTip(
             now = now,
-            todayOverview = overview,
+            todayCourses = overview.courses,
             courses = courses,
             timingProfile = timing,
             termStartDate = termStart,
@@ -184,7 +206,7 @@ class ScheduleBannerPlannerTest {
 
         val dailyTipsOff = resolveScheduleBannerTip(
             now = now,
-            todayOverview = overview,
+            todayCourses = overview.courses,
             courses = courses,
             timingProfile = timing,
             termStartDate = termStart,

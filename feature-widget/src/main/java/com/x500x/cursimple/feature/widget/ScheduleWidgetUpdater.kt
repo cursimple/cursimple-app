@@ -35,8 +35,9 @@ object ScheduleWidgetUpdater {
         val app = context.applicationContext
         refreshLock.withLock {
             ScheduleWidgetDataSource.invalidate()
-            ScheduleGlanceWidgetReceiver.updateWidgets(app)
-            CalendarWidgetReceiver.updateWidgets(app)
+            val batch = WidgetScheduleBatch()
+            ScheduleGlanceWidgetReceiver.updateBatch(app, null, batch)
+            CalendarWidgetReceiver.updateBatch(app, null, batch)
         }
     }
 
@@ -52,25 +53,26 @@ object ScheduleWidgetUpdater {
     }
 
     private suspend fun refresh(app: Context, due: Map<String, IntArray>?) {
+        val batch = WidgetScheduleBatch()
         if (due == null || "next" in due || CourseCapsuleWidgetReceiver.CATALOG_ID in due) {
             NextCourseDataSource.invalidate()
             val data = if (due == null || "next" in due) {
-                NextCourseGlanceWidgetReceiver.updateWidgetsAndGetData(app, due?.get("next"))
+                NextCourseGlanceWidgetReceiver.updateWidgetsAndGetData(app, due?.get("next"), batch)
             } else null
             if (due == null || CourseCapsuleWidgetReceiver.CATALOG_ID in due) {
-                CourseCapsuleWidgetReceiver.updateWidgets(app, due?.get(CourseCapsuleWidgetReceiver.CATALOG_ID), data)
+                CourseCapsuleWidgetReceiver.updateWidgets(app, due?.get(CourseCapsuleWidgetReceiver.CATALOG_ID), data, batch)
             }
         }
         if (due == null || "today" in due) {
             ScheduleWidgetDataSource.invalidate()
-            ScheduleGlanceWidgetReceiver.updateWidgets(app, due?.get("today"))
+            ScheduleGlanceWidgetReceiver.updateBatch(app, due?.get("today"), batch)
         }
         if (due == null || "reminder" in due) {
             ReminderDataSource.invalidate()
             ReminderGlanceWidgetReceiver.updateWidgets(app, due?.get("reminder"))
         }
         if (due == null || CalendarWidgetReceiver.CATALOG_ID in due) {
-            CalendarWidgetReceiver.updateWidgets(app, due?.get(CalendarWidgetReceiver.CATALOG_ID))
+            CalendarWidgetReceiver.updateBatch(app, due?.get(CalendarWidgetReceiver.CATALOG_ID), batch)
         }
     }
 }

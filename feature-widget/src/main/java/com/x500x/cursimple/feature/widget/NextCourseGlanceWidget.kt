@@ -73,12 +73,12 @@ open class NextCourseGlanceWidgetReceiver : AppWidgetProvider() {
         }
 
         @Suppress("DEPRECATION")
-        internal suspend fun updateWidgetsAndGetData(context: Context, appWidgetIds: IntArray? = null): NextCourseWidgetData? {
+        internal suspend fun updateWidgetsAndGetData(context: Context, appWidgetIds: IntArray? = null, batch: WidgetScheduleBatch = WidgetScheduleBatch()): NextCourseWidgetData? {
             val appContext = context.widgetLocaleContext()
             val manager = AppWidgetManager.getInstance(appContext)
             val ids = appWidgetIds ?: catalogWidgetIds(appContext, manager, "next")
             if (ids.isEmpty()) return null
-            val data = NextCourseDataSource.load(appContext)
+            val data = NextCourseDataSource.load(appContext, batch = batch)
             ids.forEach { appWidgetId ->
                 manager.updateAppWidget(appWidgetId, buildViews(appContext, appWidgetId, data))
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
