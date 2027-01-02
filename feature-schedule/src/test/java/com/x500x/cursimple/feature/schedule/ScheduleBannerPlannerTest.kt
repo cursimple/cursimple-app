@@ -1,5 +1,7 @@
 package com.x500x.cursimple.feature.schedule
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import com.x500x.cursimple.core.data.ScheduleBannerPreferences
 import com.x500x.cursimple.core.kernel.calendar.CalendarFestival
 import com.x500x.cursimple.core.kernel.calendar.SolarTerm
@@ -36,6 +38,48 @@ class ScheduleBannerPlannerTest {
         time = CourseTimeSlot(dayOfWeek = dayOfWeek, startNode = startNode, endNode = endNode),
         weeks = (1..20).toList(),
     )
+
+    @Test fun seasonalSilhouettesAndFineDetailsStayLegibleOnLightAndDarkCards() {
+        fun contrast(a: Color, b: Color): Float {
+            val x = a.luminance() + 0.05f
+            val y = b.luminance() + 0.05f
+            return maxOf(x, y) / minOf(x, y)
+        }
+        for (dark in listOf(false, true)) {
+            val surface = if (dark) Color(0xFF202124) else Color(0xFFFAFAFA)
+            for (day in CalendarFestival.entries) {
+                val palette = day.art().palette(dark)
+                val silhouette = if (day == CalendarFestival.MidAutumn) palette.accent else palette.ink
+                assertTrue("$day dark=$dark", contrast(silhouette, surface) >= 3f)
+            }
+            for (term in SolarTerm.entries) {
+                assertTrue("$term dark=$dark", contrast(term.art().palette(dark).ink, surface) >= 3f)
+            }
+            for (art in listOf(CalendarFestival.NewYear.art(), CalendarFestival.Laba.art(), CalendarFestival.MidAutumn.art(),
+                CalendarFestival.LanternFestival.art(), CalendarFestival.DragonBoat.art(), SolarTerm.WinterSolstice.art())) {
+                val palette = art.palette(dark)
+                assertTrue(contrast(palette.detail, palette.paper) >= 4.5f)
+            }
+        }
+    }
+
+    @Test fun seasonalBorderMatchesTheCalendarAndReminderSettings() {
+        val settings = ScheduleBannerPreferences()
+        val winter = LocalDate.of(2026, 12, 22)
+        val newYear = LocalDate.of(2027, 1, 1)
+        assertEquals(SeasonalMark.Dumpling, (seasonalArtOn(winter, settings) as SeasonalArt.Term).mark)
+        assertEquals(SeasonalMark.Snow, (seasonalArtOn(LocalDate.of(2026, 12, 7), settings) as SeasonalArt.Term).mark)
+        assertEquals(CalendarFestival.NewYear, (seasonalArtOn(newYear, settings) as SeasonalArt.Festival).day)
+        val qingming = LocalDate.of(2026, 4, 5)
+        assertEquals(CalendarFestival.Qingming, (seasonalArtOn(qingming, settings) as SeasonalArt.Festival).day)
+        val termOnly = seasonalArtOn(qingming, settings.copy(festivalsEnabled = false)) as SeasonalArt.Term
+        assertEquals(SeasonalMark.Leaf, termOnly.mark)
+        assertNull(seasonalArtOn(winter.plusDays(1), settings))
+        assertNull(seasonalArtOn(winter, settings.copy(solarTermsEnabled = false)))
+        assertNull(seasonalArtOn(newYear, settings.copy(festivalsEnabled = false)))
+        assertNull(seasonalArtOn(winter, settings.copy(enabled = false)))
+        assertTrue(SolarTerm.MajorSnow.art().count > SolarTerm.MinorSnow.art().count)
+    }
 
     @Test fun upcomingClassTakesPriorityOverSolarTermAndDismissDoesNotPopLowerPriority() {
         // 2026-03-05 is Thursday and Awakening of Insects (惊蛰).

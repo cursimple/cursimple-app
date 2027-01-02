@@ -559,6 +559,9 @@ class ReminderCoordinator(
             ruleCount = rules.size,
             expiredRecordClearedCount = expiredRecordClearedCount,
             expiredAppDismissal = expiredAppDismissal,
+            holidayCalendar = holidayCalendar,
+            temporaryScheduleOverrides = temporaryScheduleOverrides,
+            dayPolicy = dayPolicy,
         )
     }
 
@@ -612,6 +615,9 @@ class ReminderCoordinator(
             ruleCount = rules.size,
             expiredRecordClearedCount = expiredRecordClearedCount,
             expiredAppDismissal = DismissStats(),
+            holidayCalendar = holidayCalendar,
+            temporaryScheduleOverrides = temporaryScheduleOverrides,
+            dayPolicy = dayPolicy,
             staleRecordRuleId = ruleId,
         )
     }
@@ -650,6 +656,9 @@ class ReminderCoordinator(
         ruleCount: Int,
         expiredRecordClearedCount: Int,
         expiredAppDismissal: DismissStats,
+        holidayCalendar: HolidayCalendarSettings,
+        temporaryScheduleOverrides: List<TemporaryScheduleOverride>,
+        dayPolicy: ReminderDayPolicy,
         staleRecordRuleId: String? = null,
     ): SystemAlarmSyncSummary {
         val systemClockZone = BeijingTime.zone
@@ -668,15 +677,23 @@ class ReminderCoordinator(
             plannedKeys = plannedKeys,
             window = window,
             backend = settings.backend,
+            calendar = holidayCalendar,
+            overrides = temporaryScheduleOverrides,
+            policy = dayPolicy,
             ruleId = staleRecordRuleId,
         )
         val existingKeys = runCatching {
-            repository.getSystemAlarmRecords()
-                .filter { it.backend == settings.backend }
-                .filter { it.enabled }
-                .filter { settings.backend != ReminderAlarmBackend.AppAlarmClock || it.operationMode == CURRENT_APP_ALARM_OPERATION_MODE }
-                .filter { it.hasActiveAlarmRegistration() }
-                .mapTo(mutableSetOf()) { it.alarmKey }
+            mutableSetOf<String>().also { keys ->
+                for (record in repository.getSystemAlarmRecords()) {
+                    if (record.backend == settings.backend &&
+                        record.enabled &&
+                        (settings.backend != ReminderAlarmBackend.AppAlarmClock || record.operationMode == CURRENT_APP_ALARM_OPERATION_MODE) &&
+                        record.hasActiveAlarmRegistration()
+                    ) {
+                        keys.add(record.alarmKey)
+                    }
+                }
+            }
         }.getOrElse { error ->
             ReminderLogger.warn(
                 "reminder.system_clock.registry.read.failure",
@@ -731,8 +748,10 @@ class ReminderCoordinator(
             results += result
             if (result.succeeded) {
                 runCatching {
-                    val label = plan.systemAlarmLabel()
-                    repository.saveSystemAlarmRecord(
+                    val record = if (settings.backend == ReminderAlarmBackend.AppAlarmClock) {
+                        plan.toAppAlarmRecord(operationMode = CURRENT_APP_ALARM_OPERATION_MODE)
+                    } else {
+                        val label = plan.systemAlarmLabel()
                         SystemAlarmRecord(
                             alarmKey = key,
                             ruleId = plan.ruleId,
@@ -743,39 +762,14 @@ class ReminderCoordinator(
                             message = label,
                             alarmLabel = label,
                             backend = settings.backend,
-                            requestCode = if (settings.backend == ReminderAlarmBackend.AppAlarmClock) {
-                                plan.appAlarmRequestCode()
-                            } else {
-                                null
-                            },
-                            operationMode = if (settings.backend == ReminderAlarmBackend.AppAlarmClock) {
-                                CURRENT_APP_ALARM_OPERATION_MODE
-                            } else {
-                                AppAlarmOperationMode.LegacyBroadcast
-                            },
                             displayTitle = plan.title,
                             displayMessage = plan.message,
                             titleContent = plan.titleContent,
                             messageContent = plan.messageContent,
-                            enabled = true,
-                            ringDurationSeconds = plan.ringDurationSeconds.takeIf {
-                                settings.backend == ReminderAlarmBackend.AppAlarmClock
-                            },
-                            repeatIntervalSeconds = plan.repeatIntervalSeconds.takeIf {
-                                settings.backend == ReminderAlarmBackend.AppAlarmClock
-                            },
-                            repeatCount = plan.repeatCount.takeIf {
-                                settings.backend == ReminderAlarmBackend.AppAlarmClock
-                            },
-                            ringtoneUriOverride = plan.ringtoneUri.takeIf {
-                                settings.backend == ReminderAlarmBackend.AppAlarmClock
-                            },
-                            alertModeOverride = plan.alertMode.takeIf {
-                                settings.backend == ReminderAlarmBackend.AppAlarmClock
-                            },
                             createdAtMillis = System.currentTimeMillis(),
-                        ),
-                    )
+                        )
+                    }
+                    repository.saveSystemAlarmRecord(record)
                 }.onSuccess {
                     existingKeys += key
                 }.onFailure { error ->
@@ -891,9 +885,12 @@ class ReminderCoordinator(
     }
 
     private suspend fun clearExpiredRecordsBefore(cutoffMillis: Long): Int {
-        val records = runCatching {
-            repository.getSystemAlarmRecords()
-                .filter { it.triggerAtMillis < cutoffMillis }
+        val clearedCount = runCatching {
+            val keys = HashSet<String>()
+            for (record in repository.getSystemAlarmRecords()) {
+                if (record.triggerAtMillis < cutoffMillis) keys.add(record.alarmKey)
+            }
+            keys.size
         }.getOrElse { error ->
             ReminderLogger.warn(
                 "reminder.system_clock.registry.read_for_cleanup.failure",
@@ -902,7 +899,6 @@ class ReminderCoordinator(
             )
             return 0
         }
-        val clearedCount = records.distinctBy { it.alarmKey }.size
         if (clearedCount == 0) return 0
         return runCatching {
             repository.clearSystemAlarmRecordsBefore(cutoffMillis)
@@ -926,11 +922,11 @@ class ReminderCoordinator(
         plannedKeys: Set<String>,
         window: ReminderSyncWindow,
         backend: ReminderAlarmBackend,
+        calendar: HolidayCalendarSettings,
+        overrides: List<TemporaryScheduleOverride>,
+        policy: ReminderDayPolicy,
         ruleId: String? = null,
     ): DismissStats {
-        val calendar = holidayCalendarProvider()
-        val overrides = temporaryScheduleOverridesProvider()
-        val policy = dayPolicyProvider()
         val records = runCatching {
             repository.getSystemAlarmRecords()
                 .filter { record ->

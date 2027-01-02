@@ -183,7 +183,7 @@ private fun rememberMemoImageRunner(ref: MemoImageRef): (MemoImageAction) -> Uni
 }
 
 @Composable
-private fun MemoImageMenu(expanded: Boolean, onDismiss: () -> Unit, run: (MemoImageAction) -> Unit, onRemove: (() -> Unit)? = null) {
+private fun MemoImageMenu(expanded: Boolean, onDismiss: () -> Unit, run: (MemoImageAction) -> Unit) {
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss, modifier = Modifier.testTag("memo-image-menu")) {
         DropdownMenuItem(
             text = { Text(stringResource(R.string.memo_image_share)) },
@@ -202,11 +202,6 @@ private fun MemoImageMenu(expanded: Boolean, onDismiss: () -> Unit, run: (MemoIm
             leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
             onClick = { onDismiss(); run(MemoImageAction.Copy) },
             modifier = Modifier.testTag("memo-image-copy"),
-        )
-        if (onRemove != null) DropdownMenuItem(
-            text = { Text(stringResource(R.string.memo_image_remove_title), color = MaterialTheme.colorScheme.error) },
-            leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null, tint = MaterialTheme.colorScheme.error) },
-            onClick = { onDismiss(); onRemove() },
         )
     }
 }

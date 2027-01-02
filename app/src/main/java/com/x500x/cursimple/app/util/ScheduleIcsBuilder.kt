@@ -95,19 +95,14 @@ object ScheduleIcsBuilder {
         var eventCount = 0
         var occurrenceCount = 0
         val body = buildString {
-            append(calendarHeaderLines(termName, zone, labels).joinToString("\r\n") { fold(it) })
-            append("\r\n")
+            appendHeader(termName, zone, labels)
             if (plan.courses.isNotEmpty()) {
                 val tzWindowStart = plan.courses.minOf { it.occurrences.first().date }
                 val tzWindowEnd = plan.courses.maxOf { it.occurrences.last().date }
-                append(buildVTimeZone(zone, tzWindowStart, tzWindowEnd).joinToString("\r\n") { fold(it) })
-                append("\r\n")
+                appendVTimeZone(zone, tzWindowStart, tzWindowEnd)
             }
             for (group in plan.courses) {
-                occurrenceCount += group.writeEvents(zone, stamp, labels) { event ->
-                    append(event).append("\r\n")
-                    eventCount++
-                }
+                occurrenceCount += group.writeEvents(this, zone, stamp, labels) { eventCount++ }
             }
             append("END:VCALENDAR\r\n")
         }
@@ -121,9 +116,16 @@ object ScheduleIcsBuilder {
         )
     }
 
-    private inline fun PlannedCourse.writeEvents(zone: ZoneId, stamp: String, labels: IcsTextLabels, emit: (String) -> Unit): Int {
+    private inline fun PlannedCourse.writeEvents(
+        out: StringBuilder,
+        zone: ZoneId,
+        stamp: String,
+        labels: IcsTextLabels,
+        onEvent: () -> Unit,
+    ): Int {
         var count = 0
         val baseUid = uidBase(course)
+        val description = buildDescription(labels)
 
         val mainstream = occurrences.filterNot { it.displaced }
         if (mainstream.isNotEmpty()) {
@@ -153,20 +155,23 @@ object ScheduleIcsBuilder {
                     exdates = missing
                 }
             }
-            emit(buildVEvent(zone, baseUid, first.start, first.end, stamp, rrule, exdates, labels))
+            appendVEvent(out, zone, baseUid, first.start, first.end, stamp, rrule, exdates, description)
+            onEvent()
             count += present.size
         }
 
         for (occ in occurrences) {
             if (!occ.displaced) continue
             val uid = "$baseUid-mk-${BASIC_LOCAL.format(occ.start).substringBefore('T')}"
-            emit(buildVEvent(zone, uid, occ.start, occ.end, stamp, rrule = null, exdates = emptyList(), labels = labels))
+            appendVEvent(out, zone, uid, occ.start, occ.end, stamp, rrule = null, exdates = emptyList(), description = description)
+            onEvent()
             count += 1
         }
         return count
     }
 
-    private fun PlannedCourse.buildVEvent(
+    private fun PlannedCourse.appendVEvent(
+        out: StringBuilder,
         zone: ZoneId,
         uid: String,
         start: LocalDateTime,
@@ -174,26 +179,23 @@ object ScheduleIcsBuilder {
         stamp: String,
         rrule: String?,
         exdates: List<LocalDateTime>,
-        labels: IcsTextLabels,
-    ): String {
+        description: String,
+    ) {
         val tzid = zone.id
-        val lines = mutableListOf<String>()
-        lines.add("BEGIN:VEVENT")
-        lines.add("UID:$uid@$UID_DOMAIN")
-        lines.add("DTSTAMP:$stamp")
-        lines.add("DTSTART;TZID=$tzid:${BASIC_LOCAL.format(start)}")
-        lines.add("DTEND;TZID=$tzid:${BASIC_LOCAL.format(end)}")
-        if (rrule != null) lines.add(rrule)
+        out.appendFolded("BEGIN:VEVENT")
+        out.appendFolded("UID:$uid@$UID_DOMAIN")
+        out.appendFolded("DTSTAMP:$stamp")
+        out.appendFolded("DTSTART;TZID=$tzid:${BASIC_LOCAL.format(start)}")
+        out.appendFolded("DTEND;TZID=$tzid:${BASIC_LOCAL.format(end)}")
+        if (rrule != null) out.appendFolded(rrule)
         if (exdates.isNotEmpty()) {
             val joined = exdates.joinToString(",") { BASIC_LOCAL.format(it) }
-            lines.add("EXDATE;TZID=$tzid:$joined")
+            out.appendFolded("EXDATE;TZID=$tzid:$joined")
         }
-        lines.add("SUMMARY:${escapeText(course.title)}")
-        if (course.location.isNotBlank()) lines.add("LOCATION:${escapeText(course.location)}")
-        val description = buildDescription(labels)
-        if (description.isNotBlank()) lines.add("DESCRIPTION:${escapeText(description)}")
-        lines.add("END:VEVENT")
-        return lines.joinToString("\r\n") { fold(it) }
+        out.appendFolded("SUMMARY:${escapeText(course.title)}")
+        if (course.location.isNotBlank()) out.appendFolded("LOCATION:${escapeText(course.location)}")
+        if (description.isNotBlank()) out.appendFolded("DESCRIPTION:${escapeText(description)}")
+        out.appendFolded("END:VEVENT")
     }
 
     private fun PlannedCourse.buildDescription(labels: IcsTextLabels): String {
@@ -219,39 +221,31 @@ object ScheduleIcsBuilder {
         for (ch in raw) append(if (ch.isLetterOrDigit() || ch == '-' || ch == '_') ch else '_')
     }
 
-    private fun calendarHeaderLines(termName: String?, zone: ZoneId, labels: IcsTextLabels): List<String> {
-        val lines = mutableListOf(
-            "BEGIN:VCALENDAR",
-            "VERSION:2.0",
-            "PRODID:$PRODID",
-            "CALSCALE:GREGORIAN",
-            "METHOD:PUBLISH",
-            "X-WR-TIMEZONE:${zone.id}",
-        )
-        val calName = termName?.takeIf { it.isNotBlank() } ?: labels.defaultCalendarName
-        lines.add("X-WR-CALNAME:${escapeText(calName)}")
-        return lines
+    private fun StringBuilder.appendFolded(line: String) {
+        append(fold(line)).append("\r\n")
     }
 
-    private fun emptyCalendar(termName: String?, labels: IcsTextLabels): String {
-        val lines = mutableListOf(
-            "BEGIN:VCALENDAR",
-            "VERSION:2.0",
-            "PRODID:$PRODID",
-            "CALSCALE:GREGORIAN",
-            "METHOD:PUBLISH",
-        )
+    private fun StringBuilder.appendHeader(termName: String?, zone: ZoneId?, labels: IcsTextLabels) {
+        appendFolded("BEGIN:VCALENDAR")
+        appendFolded("VERSION:2.0")
+        appendFolded("PRODID:$PRODID")
+        appendFolded("CALSCALE:GREGORIAN")
+        appendFolded("METHOD:PUBLISH")
+        if (zone != null) appendFolded("X-WR-TIMEZONE:${zone.id}")
         val calName = termName?.takeIf { it.isNotBlank() } ?: labels.defaultCalendarName
-        lines.add("X-WR-CALNAME:${escapeText(calName)}")
-        lines.add("END:VCALENDAR")
-        return lines.joinToString("\r\n") { fold(it) } + "\r\n"
+        appendFolded("X-WR-CALNAME:${escapeText(calName)}")
+    }
+
+    private fun emptyCalendar(termName: String?, labels: IcsTextLabels): String = buildString {
+        appendHeader(termName, zone = null, labels = labels)
+        appendFolded("END:VCALENDAR")
     }
 
     /**
      * Generate real zone transitions across [windowStart]..[windowEnd], including STANDARD and
      * DAYLIGHT where applicable.
      */
-    private fun buildVTimeZone(zone: ZoneId, windowStart: LocalDate, windowEnd: LocalDate): List<String> {
+    private fun StringBuilder.appendVTimeZone(zone: ZoneId, windowStart: LocalDate, windowEnd: LocalDate) {
         val rules = zone.rules
         val startInstant = windowStart.atStartOfDay(zone).toInstant().minusSeconds(1)
         val endInstant = windowEnd.plusDays(1).atStartOfDay(zone).toInstant()
@@ -264,47 +258,31 @@ object ScheduleIcsBuilder {
             next = rules.nextTransition(next.instant)
         }
 
-        val lines = mutableListOf("BEGIN:VTIMEZONE", "TZID:${zone.id}")
+        appendFolded("BEGIN:VTIMEZONE")
+        appendFolded("TZID:${zone.id}")
         val initialDaylight = rules.getDaylightSavings(startInstant).toMillis() != 0L
-        lines.addAll(
-            observanceLines(
-                daylight = initialDaylight,
-                dtStart = LocalDateTime.of(1970, 1, 1, 0, 0, 0),
-                offsetFrom = initialOffset,
-                offsetTo = initialOffset,
-            ),
-        )
+        appendObservance(initialDaylight, LocalDateTime.of(1970, 1, 1, 0, 0, 0), initialOffset, initialOffset)
         for (transition in transitions) {
             val instantAfter = transition.instant.plusSeconds(1)
             val daylight = rules.getDaylightSavings(instantAfter).toMillis() != 0L
-            lines.addAll(
-                observanceLines(
-                    daylight = daylight,
-                    dtStart = transition.dateTimeBefore,
-                    offsetFrom = transition.offsetBefore,
-                    offsetTo = transition.offsetAfter,
-                ),
-            )
+            appendObservance(daylight, transition.dateTimeBefore, transition.offsetBefore, transition.offsetAfter)
         }
-        lines.add("END:VTIMEZONE")
-        return lines
+        appendFolded("END:VTIMEZONE")
     }
 
-    private fun observanceLines(
+    private fun StringBuilder.appendObservance(
         daylight: Boolean,
         dtStart: LocalDateTime,
         offsetFrom: ZoneOffset,
         offsetTo: ZoneOffset,
-    ): List<String> {
+    ) {
         val tag = if (daylight) "DAYLIGHT" else "STANDARD"
-        return listOf(
-            "BEGIN:$tag",
-            "DTSTART:${BASIC_LOCAL.format(dtStart)}",
-            "TZOFFSETFROM:${formatOffset(offsetFrom)}",
-            "TZOFFSETTO:${formatOffset(offsetTo)}",
-            "TZNAME:${offsetName(offsetTo)}",
-            "END:$tag",
-        )
+        appendFolded("BEGIN:$tag")
+        appendFolded("DTSTART:${BASIC_LOCAL.format(dtStart)}")
+        appendFolded("TZOFFSETFROM:${formatOffset(offsetFrom)}")
+        appendFolded("TZOFFSETTO:${formatOffset(offsetTo)}")
+        appendFolded("TZNAME:${offsetName(offsetTo)}")
+        appendFolded("END:$tag")
     }
 
     private fun formatOffset(offset: ZoneOffset): String {

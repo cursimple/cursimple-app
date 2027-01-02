@@ -18,6 +18,8 @@ import com.x500x.cursimple.core.kernel.model.CourseItem
 import com.x500x.cursimple.core.kernel.model.CourseTimeSlot
 import com.x500x.cursimple.core.kernel.model.ScheduleEvent
 import com.x500x.cursimple.core.kernel.model.occurrencesOn
+import com.x500x.cursimple.core.kernel.model.occurrencesByDay
+import com.x500x.cursimple.core.kernel.model.CourseOccurrenceIndex
 import com.x500x.cursimple.core.kernel.model.resolveWith
 import com.x500x.cursimple.core.kernel.model.resolveTermWeekNumber
 import com.x500x.cursimple.core.kernel.model.scheduledCourseOccurrencesOn
@@ -140,6 +142,10 @@ internal class ScheduleMcpTools(
         val today = BeijingTime.today(zone)
         val date = args.string("date", 10)?.let(::date) ?: today
         val overrides = prefs.temporaryScheduleOverrides.takeIf { content.active }.orEmpty()
+        val courseIndex = if (days == 1) null else CourseOccurrenceIndex(
+            snapshot.courses, content.timing, snapshot.termStart, overrides, prefs.holidayCalendar,
+        )
+        val dailyEvents = if (days == 1) null else content.events.occurrencesByDay(date, days)
         return buildJsonObject {
             put("termId", id)
             put("timeZone", zone.id)
@@ -147,7 +153,7 @@ internal class ScheduleMcpTools(
             putJsonArray("days") {
                 repeat(days) { index ->
                     val day = date.plusDays(index.toLong())
-                    val occurrences = scheduledCourseOccurrencesOn(day, snapshot.courses, content.timing, snapshot.termStart,
+                    val occurrences = courseIndex?.on(day) ?: scheduledCourseOccurrencesOn(day, snapshot.courses, content.timing, snapshot.termStart,
                         overrides, prefs.holidayCalendar)
                     add(buildJsonObject {
                         put("date", day.toString())
@@ -166,7 +172,8 @@ internal class ScheduleMcpTools(
                                 put("sourceDate", lesson.sourceDate.toString())
                             }
                         }))
-                        put("events", JsonArray(content.events.occurrencesOn(day).map(::eventResult)))
+                        val events = dailyEvents?.get(index) ?: content.events.occurrencesOn(day)
+                        put("events", JsonArray(events.map(::eventResult)))
                     })
                 }
             }

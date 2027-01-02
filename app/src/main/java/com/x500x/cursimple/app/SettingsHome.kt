@@ -113,7 +113,7 @@ internal fun SettingsQuickTile(
     Surface(
         interactionSource = press,
         onClick = tile.onClick,
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(18.dp),
         color = color,
         border = border,
         modifier = modifier.pressFeedback(press),
@@ -123,8 +123,8 @@ internal fun SettingsQuickTile(
         ) {
             Box(
                 modifier = Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(17.dp))
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(12.dp))
                     .background(iconContainer),
                 contentAlignment = Alignment.Center,
             ) {
@@ -135,7 +135,7 @@ internal fun SettingsQuickTile(
                     modifier = Modifier.size(19.dp),
                 )
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
             Text(
                 text = tile.title,
                 style = MaterialTheme.typography.labelLarge,

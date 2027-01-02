@@ -331,7 +331,7 @@ internal fun MemoEditorDialog(
                                 val doc = buildMemoShareDocument(
                                     context, listOf(base), notebooks.associateBy { it.key }, null, BeijingTime.nowDateTimeIn(zone),
                                 )
-                                copyMemoText(context, if (markdown) memoShareMarkdown(doc) else memoSharePlainText(doc))
+                                copyPlainText(context, "note", if (markdown) memoShareMarkdown(doc) else memoSharePlainText(doc))
                             }
                             Box {
                                 AppCircleIconButton(onClick = { copyMenu = true }, modifier = Modifier.testTag("memo-copy-note")) {
@@ -596,9 +596,9 @@ internal fun MemoReadContent(
 }
 
 /** Put [text] on the clipboard; Android 13+ confirms by itself, older versions get a toast. */
-internal fun copyMemoText(context: android.content.Context, text: String) {
+internal fun copyPlainText(context: android.content.Context, label: String, text: String) {
     val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("note", text))
+    clipboard.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
     if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) {
         android.widget.Toast.makeText(context, R.string.memo_note_copied, android.widget.Toast.LENGTH_SHORT).show()
     }
@@ -612,7 +612,6 @@ private fun MemoUnsavedDialog(
     onDiscard: () -> Unit,
     onKeepEditing: () -> Unit,
 ) {
-    val error = MaterialTheme.colorScheme.error
     AppAlertDialog(
         onDismissRequest = onKeepEditing,
         tone = AppDialogTone.Warning,

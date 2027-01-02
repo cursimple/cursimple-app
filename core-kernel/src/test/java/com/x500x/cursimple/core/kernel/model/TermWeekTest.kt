@@ -30,6 +30,18 @@ class TermWeekTest {
         assertFalse(isCurrentTermWeek(termStart = monday, displayedWeekIndex = 4, currentWeekIndex = 3))
     }
 
+    @Test fun weeksBeforeAndAfterNewYearStayMondayBasedForAllTermStartDays() {
+        val first = LocalDate.of(2026, 12, 28)
+        for (offset in 0L..6L) {
+            val start = first.plusDays(offset)
+            for (week in -2L..2L) {
+                val monday = first.plusWeeks(week)
+                assertEquals(week.toInt() + 1, resolveTermWeekNumber(start, monday))
+                assertEquals(week.toInt() + 1, resolveTermWeekNumber(start, monday.plusDays(6)))
+            }
+        }
+    }
+
     @Test
     fun `a term start midweek still anchors week one to its own monday`() {
         val wednesday = LocalDate.of(2026, 9, 9)
@@ -53,6 +65,20 @@ class TermWeekTest {
         assertTrue(isTermWeekNumberActive(weekNumber = 2, weeks = listOf(2, 4)))
         assertFalse(isTermWeekNumberActive(weekNumber = 3, weeks = listOf(2, 4)))
         assertFalse(isTermWeekNumberActive(weekNumber = 0, weeks = listOf(0, 2)))
+    }
+
+    @Test
+    fun `course week checks match the list for both short and indexed lists`() {
+        val short = CourseItem("c", "课", weeks = listOf(1, 2, 3, 4, 5), time = CourseTimeSlot(1, 1, 2))
+        val indexed = short.copy(weeks = (1..8).toList())
+        val open = short.copy(weeks = emptyList())
+        assertNull(short.activeWeekSet)
+        assertEquals((1..8).toSet(), indexed.activeWeekSet)
+        for (week in -1..10) {
+            assertEquals(isTermWeekNumberActive(week, short.weeks), short.isActiveInTermWeekNumber(week))
+            assertEquals(isTermWeekNumberActive(week, indexed.weeks), indexed.isActiveInTermWeekNumber(week))
+            assertEquals(isTermWeekNumberActive(week, open.weeks), open.isActiveInTermWeekNumber(week))
+        }
     }
 
     @Test

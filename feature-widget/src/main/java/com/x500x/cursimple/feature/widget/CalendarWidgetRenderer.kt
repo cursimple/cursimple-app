@@ -23,9 +23,6 @@ internal data class CalendarRenderLabels(
     val legendClass: String,
     val legendExam: String,
     val legendEvent: String,
-    val endWarningNear: String,
-    val endWarningFinal: String,
-    val endWarningWeeksLeft: (Int) -> String,
     val emptyMessage: String?,
 )
 
@@ -105,6 +102,36 @@ internal object CalendarWidgetRenderer {
     private fun accentOf(theme: WidgetThemePreferences): Int =
         if (theme.themeAccent == ThemeAccent.Custom) theme.customColorArgb else AccentColors.presetPrimary(theme.themeAccent)
 
+    /** Paints for one week bitmap. Text size is reset before each block because one-line titles shrink it. */
+    private class WeekPaints(
+        val fill: Paint,
+        val stroke: Paint,
+        val title: TextPaint,
+        val titleSize: Float,
+        val location: TextPaint,
+        val rowLabel: TextPaint,
+        val rowTime: TextPaint,
+        val bounds: RectF,
+        val inset: RectF,
+        val gridLine: Paint,
+    )
+
+    private fun weekPaints(px: Float): WeekPaints {
+        val title = textPaint(9.5f * px, TEXT_PRIMARY, bold = true)
+        return WeekPaints(
+            fill = Paint(Paint.ANTI_ALIAS_FLAG),
+            stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE },
+            title = title,
+            titleSize = title.textSize,
+            location = textPaint(8.5f * px, TEXT_PRIMARY, bold = false),
+            rowLabel = textPaint(GUTTER_LABEL_DP * px, TEXT_SECONDARY, bold = false),
+            rowTime = textPaint(GUTTER_TIME_DP * px, TEXT_SECONDARY, bold = false).apply { textAlign = Paint.Align.CENTER },
+            bounds = RectF(),
+            inset = RectF(),
+            gridLine = Paint(),
+        )
+    }
+
     private fun drawWeek(canvas: Canvas, week: CalendarWeekData, px: Float, accent: Int, accentText: Int, labels: CalendarRenderLabels, isDark: Boolean) {
         val textPrimary = if (isDark) 0xFFE6E1E5.toInt() else TEXT_PRIMARY
         val textSecondary = if (isDark) 0xFFCAC4D0.toInt() else TEXT_SECONDARY
@@ -116,26 +143,33 @@ internal object CalendarWidgetRenderer {
         val colW = (w - gutter) / columns
         val rowCount = week.rows.size.coerceAtLeast(1)
         val rowH = (h - header) / rowCount
-        val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+        val paints = weekPaints(px)
+        val fill = paints.fill
+        val bounds = paints.bounds
 
         week.days.forEachIndexed { index, day ->
             if (!day.isToday) return@forEachIndexed
             fill.color = withAlpha(accent, 0x1F)
-            canvas.drawRoundRect(RectF(gutter + index * colW + 1 * px, 0f, gutter + (index + 1) * colW - 1 * px, h), 8 * px, 8 * px, fill)
+            bounds.set(gutter + index * colW + 1 * px, 0f, gutter + (index + 1) * colW - 1 * px, h)
+            canvas.drawRoundRect(bounds, 8 * px, 8 * px, fill)
         }
 
         week.currentRows.filter { it in week.rows.indices }.forEach { index ->
             fill.color = withAlpha(accent, 0x1F)
             val top = header + index * rowH
-            canvas.drawRoundRect(RectF(0f, top + px, w, top + rowH - px), 8 * px, 8 * px, fill)
+            bounds.set(0f, top + px, w, top + rowH - px)
+            canvas.drawRoundRect(bounds, 8 * px, 8 * px, fill)
         }
 
-        val line = Paint().apply { color = if (isDark) 0x33FFFFFF else GRID_LINE; strokeWidth = max(1f, 0.6f * px) }
+        val line = paints.gridLine
+        line.color = if (isDark) 0x33FFFFFF else GRID_LINE
+        line.strokeWidth = max(1f, 0.6f * px)
         week.rows.forEachIndexed { index, row ->
             val top = header + index * rowH
             if (index > 0) canvas.drawLine(gutter, top, w, top, line)
-            drawRowLabel(canvas, row, RectF(0f, top, gutter, top + rowH), px,
-                if (index in week.currentRows) accentText else textSecondary, index in week.currentRows)
+            bounds.set(0f, top, gutter, top + rowH)
+            val active = index in week.currentRows
+            drawRowLabel(canvas, row, bounds, px, if (active) accentText else textSecondary, active, paints)
         }
 
         val weekdayPaint = textPaint(9f * px, textSecondary, bold = false).apply { textAlign = Paint.Align.CENTER }
@@ -147,7 +181,8 @@ internal object CalendarWidgetRenderer {
             if (day.isToday) {
                 fill.color = accent
                 val pillW = min(colW - 4 * px, 30 * px)
-                canvas.drawRoundRect(RectF(cx - pillW / 2, 2 * px, cx + pillW / 2, header - 3 * px), 9 * px, 9 * px, fill)
+                bounds.set(cx - pillW / 2, 2 * px, cx + pillW / 2, header - 3 * px)
+                canvas.drawRoundRect(bounds, 9 * px, 9 * px, fill)
             }
             val onAccent = day.isToday
             weekdayPaint.color = if (onAccent) 0xE6FFFFFF.toInt() else textSecondary
@@ -175,26 +210,25 @@ internal object CalendarWidgetRenderer {
             blocks.forEach { block ->
                 val span = week.rowSpanOf(block) ?: return@forEach
                 val laneW = colW / block.laneCount
-                val rect = RectF(
+                bounds.set(
                     colLeft + block.lane * laneW + gap,
                     header + span.first * rowH + gap,
                     colLeft + (block.lane + 1) * laneW - gap,
                     header + (span.last + 1) * rowH - gap,
                 )
-                if (rect.height() <= 0f || rect.width() <= 0f) return@forEach
-                drawCourseBlock(canvas, rect, block, px, labels)
-                if (!block.inactive) drawEndWarningBadge(canvas, rect, block.endWarning, px)
+                if (bounds.height() <= 0f || bounds.width() <= 0f) return@forEach
+                drawCourseBlock(canvas, bounds, block, px, paints)
+                if (!block.inactive) drawEndWarningBadge(canvas, bounds, block.endWarning, px, paints)
                 // Opaque course cards cover the bands; outline the intersection so it stays visible.
                 if (week.days[index].isToday && !block.inactive && week.currentRows.any { it in span }) {
-                    val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        style = Paint.Style.STROKE
-                        strokeWidth = 1.6f * px
-                        color = accentText
-                    }
+                    val stroke = paints.stroke
+                    stroke.strokeWidth = 1.6f * px
+                    stroke.color = accentText
                     // Keep the red exam border visible inside the active-course outline.
                     val inset = if (block.isExam) -0.4f * px else stroke.strokeWidth / 2f
-                    canvas.drawRoundRect(RectF(rect.left + inset, rect.top + inset, rect.right - inset, rect.bottom - inset),
-                        6 * px, 6 * px, stroke)
+                    val outline = paints.inset
+                    outline.set(bounds.left + inset, bounds.top + inset, bounds.right - inset, bounds.bottom - inset)
+                    canvas.drawRoundRect(outline, 6 * px, 6 * px, stroke)
                 }
             }
         }
@@ -209,18 +243,26 @@ internal object CalendarWidgetRenderer {
      * Wrap labels before shrinking to [GUTTER_LABEL_MIN_DP]; add start time only if height
      * permits.
      */
-    private fun drawRowLabel(canvas: Canvas, row: CalendarRow, cell: RectF, px: Float, color: Int, active: Boolean) {
+    private fun drawRowLabel(canvas: Canvas, row: CalendarRow, cell: RectF, px: Float, color: Int, active: Boolean, paints: WeekPaints) {
         val width = (cell.width() - 3f * px).toInt()
         if (width <= 2 || cell.height() <= 2f) return
+        val face = if (active) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
         var size = GUTTER_LABEL_DP
-        var paint = textPaint(size * px, color, bold = active)
+        val paint = paints.rowLabel.apply {
+            textSize = size * px
+            this.color = color
+            typeface = face
+        }
         var layout = centeredLayout(row.label, paint, width, maxLinesFor(cell.height(), paint).coerceAtLeast(1))
         while (layout.isTruncated() && size > GUTTER_LABEL_MIN_DP) {
             size = (size - 0.5f).coerceAtLeast(GUTTER_LABEL_MIN_DP)
-            paint = textPaint(size * px, color, bold = active)
+            paint.textSize = size * px
             layout = centeredLayout(row.label, paint, width, maxLinesFor(cell.height(), paint).coerceAtLeast(1))
         }
-        val timePaint = textPaint(GUTTER_TIME_DP * px, withAlpha(color, 0xB3), bold = active)
+        val timePaint = paints.rowTime.apply {
+            this.color = withAlpha(color, 0xB3)
+            typeface = face
+        }
         val showTime = row.startTime.isNotBlank() &&
             cell.height() - layout.height >= timePaint.fontSpacing + 2f * px &&
             timePaint.measureText(row.startTime) <= width
@@ -230,7 +272,6 @@ internal object CalendarWidgetRenderer {
         canvas.translate(cell.left + (cell.width() - width) / 2f, cell.top + (cell.height() - total) / 2f)
         layout.draw(canvas)
         if (showTime) {
-            timePaint.textAlign = Paint.Align.CENTER
             canvas.drawText(row.startTime, width / 2f, layout.height - timePaint.ascent(), timePaint)
         }
         canvas.restore()
@@ -251,26 +292,27 @@ internal object CalendarWidgetRenderer {
         rect: RectF,
         block: CalendarCourseBlock,
         px: Float,
-        labels: CalendarRenderLabels,
+        paints: WeekPaints,
     ) {
         val (container, onContainer) = when {
             block.inactive -> INACTIVE_CONTAINER to INACTIVE_ON
             else -> coursePalette(block.colorSeed)
         }
-        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = container }
+        val fill = paints.fill
+        fill.color = container
         val radius = 6f * px
         canvas.drawRoundRect(rect, radius, radius, fill)
         if (block.isExam && !block.inactive) {
-            val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = 1.4f * px
-                color = EXAM_RED
-            }
+            val stroke = paints.stroke
+            stroke.strokeWidth = 1.4f * px
+            stroke.color = EXAM_RED
             val inset = stroke.strokeWidth / 2
-            canvas.drawRoundRect(RectF(rect.left + inset, rect.top + inset, rect.right - inset, rect.bottom - inset), radius, radius, stroke)
+            val border = paints.inset
+            border.set(rect.left + inset, rect.top + inset, rect.right - inset, rect.bottom - inset)
+            canvas.drawRoundRect(border, radius, radius, stroke)
         }
         if (!block.inactive) {
-            drawEndWarningGlow(canvas, rect, block.endWarning, radius, px)
+            drawEndWarningGlow(canvas, rect, block.endWarning, radius, px, paints)
         }
         val pad = 3f * px
         // Keep the corner badge clear of the title text.
@@ -278,12 +320,14 @@ internal object CalendarWidgetRenderer {
         val textW = (rect.width() - pad * 2 - badgeReserve).toInt()
         val availH = rect.height() - pad * 2
         if (textW <= 4) return
-        val titlePaint = textPaint(9.5f * px, onContainer, bold = true)
+        val titlePaint = paints.title
+        titlePaint.color = onContainer
+        titlePaint.textSize = paints.titleSize
         // Very narrow overlap lanes remain colored and tappable without stacking fragments of text.
         if (block.laneCount > 1 && textW < titlePaint.textSize * 2f) return
         val titleLines = if (availH <= 4) 0 else maxLinesFor(availH, titlePaint).coerceAtMost(4)
         canvas.save()
-        canvas.clipRect(RectF(rect.left, rect.top, rect.right - badgeReserve, rect.bottom))
+        canvas.clipRect(rect.left, rect.top, rect.right - badgeReserve, rect.bottom)
         if (titleLines <= 1) {
             // Fit one line without cutting through the last glyph.
             titlePaint.textSize = min(titlePaint.textSize, max(6f * px, rect.height() * 0.72f))
@@ -299,7 +343,8 @@ internal object CalendarWidgetRenderer {
         val used = title.height.toFloat()
         val location = block.location.trim()
         if (location.isNotEmpty()) {
-            val locPaint = textPaint(8.5f * px, withAlpha(onContainer, 0xCC), bold = false)
+            val locPaint = paints.location
+            locPaint.color = withAlpha(onContainer, 0xCC)
             val lines = maxLinesFor(availH - used - 1.5f * px, locPaint).coerceAtMost(2)
             if (lines > 0) {
                 canvas.translate(0f, used + 1.5f * px)
@@ -316,29 +361,34 @@ internal object CalendarWidgetRenderer {
     }
 
     /** Soft glow ring inside the block edge, same hue as the corner badge. */
-    private fun drawEndWarningGlow(canvas: Canvas, rect: RectF, warning: CourseEndWarning, radius: Float, px: Float) {
+    private fun drawEndWarningGlow(canvas: Canvas, rect: RectF, warning: CourseEndWarning, radius: Float, px: Float, paints: WeekPaints) {
         val color = endWarningColor(warning) ?: return
         val final = warning == CourseEndWarning.FinalWeek
         val outer = (if (final) 3.2f else 2.4f) * px
         val core = (if (final) 1.2f else 0.9f) * px
-        val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+        val ring = paints.stroke
         ring.strokeWidth = outer
         ring.color = withAlpha(color, if (final) 0x2A else 0x22)
         val a = outer / 2f
-        canvas.drawRoundRect(RectF(rect.left + a, rect.top + a, rect.right - a, rect.bottom - a), radius, radius, ring)
+        val band = paints.inset
+        band.set(rect.left + a, rect.top + a, rect.right - a, rect.bottom - a)
+        canvas.drawRoundRect(band, radius, radius, ring)
         ring.strokeWidth = core
         ring.color = withAlpha(color, 0x8C)
         val b = core / 2f
-        canvas.drawRoundRect(RectF(rect.left + b, rect.top + b, rect.right - b, rect.bottom - b), radius, radius, ring)
+        band.set(rect.left + b, rect.top + b, rect.right - b, rect.bottom - b)
+        canvas.drawRoundRect(band, radius, radius, ring)
     }
 
     /** Small top-right marker that stays clear of the course title. */
-    private fun drawEndWarningBadge(canvas: Canvas, rect: RectF, warning: CourseEndWarning, px: Float) {
+    private fun drawEndWarningBadge(canvas: Canvas, rect: RectF, warning: CourseEndWarning, px: Float, paints: WeekPaints) {
         val color = endWarningColor(warning) ?: return
         val radius = 3.2f * px
         val cx = rect.right - 5.5f * px
         val cy = rect.top + 5.5f * px
-        canvas.drawCircle(cx, cy, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = withAlpha(color, 0xE6) })
+        val fill = paints.fill
+        fill.color = withAlpha(color, 0xE6)
+        canvas.drawCircle(cx, cy, radius, fill)
     }
 
     private fun drawMonth(canvas: Canvas, month: CalendarMonthData, px: Float, accent: Int, accentText: Int, labels: CalendarRenderLabels, isDark: Boolean) {
@@ -361,6 +411,7 @@ internal object CalendarWidgetRenderer {
         val datePaint = textPaint(min(12.5f * px, rowH * 0.4f), textPrimary, bold = true).apply { textAlign = Paint.Align.CENTER }
         val tagPaint = textPaint(min(7.5f * px, rowH * 0.2f), EXAM_RED, bold = true).apply { textAlign = Paint.Align.CENTER }
         val dotR = min(2.1f * px, rowH * 0.07f)
+        val dots = IntArray(3)
         month.days.forEachIndexed { index, day ->
             val row = index / 7
             val col = index % 7
@@ -394,37 +445,37 @@ internal object CalendarWidgetRenderer {
                 canvas.drawText(tag, cx, tagBaseline, tagPaint)
             }
 
-            val dots = buildList {
-                if (day.classCount > 0) add(accent)
-                if (day.hasExam) add(EXAM_RED)
-                if (day.eventCount > 0) add(EVENT_ORANGE)
-            }
-            if (dots.isNotEmpty()) {
+            var count = 0
+            if (!day.onHoliday && day.courses.any { it.category != com.x500x.cursimple.core.kernel.model.CourseCategory.Exam }) dots[count++] = accent
+            if (day.hasExam) dots[count++] = EXAM_RED
+            if (day.eventCount > 0) dots[count++] = EVENT_ORANGE
+            if (count > 0) {
                 val spacing = dotR * 2.8f
-                val startX = cx - spacing * (dots.size - 1) / 2f
+                val startX = cx - spacing * (count - 1) / 2f
                 val dotY = cellTop + rowH * MONTH_DOT_CENTER
-                dots.forEachIndexed { i, color ->
-                    fill.color = if (inMonth) color else withAlpha(color, 0x59)
+                for (i in 0 until count) {
+                    fill.color = if (inMonth) dots[i] else withAlpha(dots[i], 0x59)
                     canvas.drawCircle(startX + i * spacing, dotY, dotR, fill)
                 }
             }
         }
 
         val legendPaint = textPaint(8.5f * px, textSecondary, bold = false)
-        val entries = listOf(accent to labels.legendClass, EXAM_RED to labels.legendExam, EVENT_ORANGE to labels.legendEvent)
+        val legendColors = intArrayOf(accent, EXAM_RED, EVENT_ORANGE)
+        val legendTexts = arrayOf(labels.legendClass, labels.legendExam, labels.legendEvent)
+        val legendWidths = FloatArray(3) { legendPaint.measureText(legendTexts[it]) }
         val itemGap = 10f * px
         val textGap = 3.5f * px
-        val totalW = entries.sumOf { (_, text) -> (dotR * 2 + textGap + legendPaint.measureText(text)).toDouble() }.toFloat() +
-            itemGap * (entries.size - 1)
+        val totalW = legendWidths.sum() + 3 * (dotR * 2 + textGap) + itemGap * 2
         var x = (w - totalW) / 2f
         val baseline = centerBaseline(h - bottom, bottom, legendPaint)
         val dotY = h - bottom / 2f
-        entries.forEach { (color, text) ->
-            fill.color = color
+        for (i in 0 until 3) {
+            fill.color = legendColors[i]
             canvas.drawCircle(x + dotR, dotY, dotR, fill)
             x += dotR * 2 + textGap
-            canvas.drawText(text, x, baseline, legendPaint)
-            x += legendPaint.measureText(text) + itemGap
+            canvas.drawText(legendTexts[i], x, baseline, legendPaint)
+            x += legendWidths[i] + itemGap
         }
     }
 

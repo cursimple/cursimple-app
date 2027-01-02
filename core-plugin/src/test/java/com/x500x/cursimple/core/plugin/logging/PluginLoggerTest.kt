@@ -76,6 +76,51 @@ class PluginLoggerTest {
     }
 
     @Test
+    fun `live entries and stored events both redact secret fields and preserve correlation`() {
+        val entries = mutableListOf<SinkEntry>()
+        PluginLogger.setSink(CollectingSink(entries))
+        try {
+            PluginLogger.scope(traceId = "trace-7", pluginId = "demo", sessionId = "run-2").info(
+                "plugin.redaction",
+                mapOf("secret" to "hidden-one", "signature" to "hidden-two", "access%5Ftoken" to "hidden-three",
+                    "info" to "Bearer hidden-four", "count" to 12),
+            )
+        } finally {
+            PluginLogger.setSink(null)
+        }
+        val entry = PluginLogBuffer.instance.recentForPlugin("demo", 1).single()
+        assertEquals("trace-7", entry.traceId)
+        assertEquals("run-2", entry.sessionId)
+        assertEquals("12", entry.fields["count"])
+        assertFalse(entry.toString().contains("hidden-"))
+        assertFalse(entries.single().message.contains("hidden-"))
+    }
+
+    @Test
+    fun `plugin reads pick the newest matches still in the ring without mutating prior snapshots`() {
+        val buffer = PluginLogBuffer(4)
+        fun add(id: String) {
+            buffer.add(PluginLogEntry(buffer.nextSequence(), 1L, PluginLogLevel.INFO, "sync", PluginLogSource.Host,
+                null, id, null, emptyMap(), null))
+        }
+        add("a")
+        add("b")
+        val earlier = buffer.snapshot()
+        add("a")
+        add("b")
+        add("a")
+        assertEquals(listOf(3L, 5L), buffer.recentForPlugin("a", 10).map { it.sequence })
+        assertEquals(listOf(4L), buffer.recentForPlugin("b", 1).map { it.sequence })
+        assertTrue(buffer.recentForPlugin("missing", 2).isEmpty())
+        assertTrue(buffer.recentForPlugin("a", 0).isEmpty())
+        buffer.clear()
+        assertEquals(listOf(1L, 2L), earlier.map { it.sequence })
+        assertTrue(buffer.snapshot().isEmpty())
+        add("b")
+        assertEquals(6L, buffer.snapshot().single().sequence)
+    }
+
+    @Test
     fun `clearing sink stops delivery`() {
         val entries = mutableListOf<SinkEntry>()
         PluginLogger.setSink(CollectingSink(entries))

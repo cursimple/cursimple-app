@@ -2052,6 +2052,7 @@ internal fun buildPluginRuntimeScript(
           const runKey = sessionId + "@" + currentUrl;
           window.__CURSIMPLE_PLUGIN_RUN_KEYS = window.__CURSIMPLE_PLUGIN_RUN_KEYS || {};
           window.__CURSIMPLE_PLUGIN_RUNNING_KEYS = window.__CURSIMPLE_PLUGIN_RUNNING_KEYS || {};
+          window.__CURSIMPLE_PLUGIN_RUNNING_SESSIONS = window.__CURSIMPLE_PLUGIN_RUNNING_SESSIONS || {};
           window.__CURSIMPLE_PLUGIN_RETRY_AT = window.__CURSIMPLE_PLUGIN_RETRY_AT || {};
           window.__CURSIMPLE_PLUGIN_HOLD_KEYS = window.__CURSIMPLE_PLUGIN_HOLD_KEYS || {};
           const byteLength = (value) => {
@@ -2438,6 +2439,7 @@ internal fun buildPluginRuntimeScript(
               return JSON.stringify({ok:true,skipped:true,held:true,committed:!!window.__CURSIMPLE_SCHEDULE_DRAFT_JSON});
             }
             if (retryIncompleteAfterMs > 0 && (window.__CURSIMPLE_PLUGIN_RUNNING_KEYS[runKey] ||
+                window.__CURSIMPLE_PLUGIN_RUNNING_SESSIONS[sessionId] ||
                 (!forceRun && Date.now() < (window.__CURSIMPLE_PLUGIN_RETRY_AT[runKey] || 0)))) {
               return JSON.stringify({ok:true,skipped:true,committed:!!window.__CURSIMPLE_SCHEDULE_DRAFT_JSON});
             }
@@ -2449,7 +2451,10 @@ internal fun buildPluginRuntimeScript(
               });
             }
             window.__CURSIMPLE_PLUGIN_RUN_KEYS[runKey] = true;
-            if (retryIncompleteAfterMs > 0) window.__CURSIMPLE_PLUGIN_RUNNING_KEYS[runKey] = true;
+            if (retryIncompleteAfterMs > 0) {
+              window.__CURSIMPLE_PLUGIN_RUNNING_KEYS[runKey] = true;
+              window.__CURSIMPLE_PLUGIN_RUNNING_SESSIONS[sessionId] = true;
+            }
             if (forceRun && retryIncompleteAfterMs > 0) delete window.__CURSIMPLE_SCHEDULE_DRAFT_JSON;
             // A manual run releases any hold the plugin asked for.
             if (forceRun) delete window.__CURSIMPLE_PLUGIN_HOLD_KEYS[runKey];
@@ -2479,6 +2484,7 @@ internal fun buildPluginRuntimeScript(
               .finally(() => {
                 if (retryIncompleteAfterMs > 0) {
                   delete window.__CURSIMPLE_PLUGIN_RUNNING_KEYS[runKey];
+                  delete window.__CURSIMPLE_PLUGIN_RUNNING_SESSIONS[sessionId];
                   if (!window.__CURSIMPLE_SCHEDULE_DRAFT_JSON) {
                     delete window.__CURSIMPLE_PLUGIN_RUN_KEYS[runKey];
                     if (!window.__CURSIMPLE_PLUGIN_HOLD_KEYS[runKey]) {
@@ -2491,6 +2497,7 @@ internal fun buildPluginRuntimeScript(
           } catch (error) {
             if (retryIncompleteAfterMs > 0) {
               delete window.__CURSIMPLE_PLUGIN_RUNNING_KEYS[runKey];
+              delete window.__CURSIMPLE_PLUGIN_RUNNING_SESSIONS[sessionId];
               delete window.__CURSIMPLE_PLUGIN_RUN_KEYS[runKey];
               window.__CURSIMPLE_PLUGIN_RETRY_AT[runKey] = Date.now() + retryIncompleteAfterMs;
             }

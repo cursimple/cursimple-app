@@ -4,6 +4,13 @@ import com.x500x.cursimple.core.data.AppBackupPayload
 import com.x500x.cursimple.core.data.AppBackupStores
 import com.x500x.cursimple.core.data.PreferencesStoreSnapshot
 import com.x500x.cursimple.core.data.memo.MemoTransferDocument
+import com.x500x.cursimple.core.data.memo.MemoTransferImage
+import com.x500x.cursimple.core.data.PreferencesBackupEntry
+import com.x500x.cursimple.core.data.PreferencesBackupValueType
+import com.x500x.cursimple.core.kernel.model.MemoImageRef
+import com.x500x.cursimple.core.kernel.model.MemoNote
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -12,8 +19,12 @@ import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import java.util.zip.ZipInputStream
 
 class LocalBackupArchiveTest {
+    private val validPngBytes = byteArrayOf(
+        0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    )
     private val payload = AppBackupPayload(
         version = AppBackupPayload.CURRENT_VERSION,
         createdAt = 1750000000000L,
@@ -40,6 +51,64 @@ class LocalBackupArchiveTest {
 
         assertEquals(listOf(AppBackupStores.MEMOS), decoded.manifest.storeNames)
         assertEquals(listOf(AppBackupStores.MEMOS), decoded.payload.stores.map { it.storeName })
+    }
+
+    @Test
+    fun `memo images are stored as independent zip entries`() {
+        val image = MemoTransferImage.from(validPngBytes)
+        val bytes = LocalBackupArchive.encode(payload.copy(memoImages = listOf(image)))
+        val names = ZipInputStream(bytes.inputStream()).use { zip ->
+            buildList {
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    add(entry.name)
+                }
+            }
+        }
+
+        assertTrue("${LocalBackupArchive.MEMO_IMAGE_PREFIX}${image.id}" in names)
+        val decoded = LocalBackupArchive.decode(bytes)
+        assertEquals(listOf(image), decoded.payload.memoImages)
+    }
+
+    @Test
+    fun `invalid independent image is skipped and its note reference is removed`() {
+        val image = MemoTransferImage.from(validPngBytes)
+        val note = MemoNote("note", body = MemoImageRef.markdown(image.id, "broken"))
+        val notesJson = Json.encodeToString(ListSerializer(MemoNote.serializer()), listOf(note))
+        val source = payload.copy(
+            stores = listOf(
+                PreferencesStoreSnapshot(
+                    AppBackupStores.MEMOS,
+                    listOf(PreferencesBackupEntry("memo_notes_json", PreferencesBackupValueType.String, stringValue = notesJson)),
+                ),
+            ),
+            memoImages = listOf(image),
+        )
+        val encoded = LocalBackupArchive.encode(source)
+        val rebuilt = ByteArrayOutputStream().also { output ->
+            ZipInputStream(encoded.inputStream()).use { input ->
+                ZipOutputStream(output).use { outputZip ->
+                    while (true) {
+                        val entry = input.nextEntry ?: break
+                        outputZip.putNextEntry(ZipEntry(entry.name))
+                        if (entry.name == "${LocalBackupArchive.MEMO_IMAGE_PREFIX}${image.id}") {
+                            outputZip.write(byteArrayOf(1, 2, 3))
+                        } else {
+                            input.copyTo(outputZip)
+                        }
+                        outputZip.closeEntry()
+                    }
+                }
+            }
+        }.toByteArray()
+
+        val decoded = LocalBackupArchive.decode(rebuilt)
+        assertTrue(decoded.payload.memoImages.isEmpty())
+        val restoredNotes = Json.decodeFromString<List<MemoNote>>(
+            decoded.payload.store(AppBackupStores.MEMOS)!!.entries.single().stringValue!!,
+        )
+        assertEquals("", restoredNotes.single().body)
     }
 
     @Test

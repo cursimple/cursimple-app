@@ -23,6 +23,27 @@ class LogExporterTest {
     }
 
     @Test
+    fun `app and reminder fields are sorted single line and redact credentials before limiting length`() {
+        val message = DiagnosticRedaction.message("alarm.test", mapOf(
+            "title text" to "  room\t  A\n203", "token" to "confidential", "count" to 4, "unused" to null,
+            "errorType" to "ignored", "trace" to "x".repeat(235) + " secret=hidden",
+        ), IllegalStateException("Bearer\tprivate-value"))
+        assertTrue(message.startsWith("alarm.test count=4 errorMessage=Bearer [redacted] errorType=IllegalStateException title_text=room A 203 token=[redacted] trace="))
+        assertTrue(message.endsWith("...(truncated)"))
+        assertFalse(message.contains("confidential") || message.contains("private-value"))
+    }
+
+    @Test
+    fun `single credentials and data URIs are masked without requiring other delimiters`() {
+        assertEquals("Basic [redacted]", DiagnosticRedaction.text("Basic\tabcDEF123"))
+        assertEquals("[image or file data removed]", DiagnosticRedaction.text("DATA:image/png;base64,QUJDRA=="))
+        assertEquals("[redacted]", DiagnosticRedaction.text("sk-" + "x".repeat(18)))
+        assertEquals("ticket=[redacted]", DiagnosticRedaction.text("ticket=fixture"))
+        assertEquals("https://portal.test/…", DiagnosticRedaction.text("https://portal.test/hidden"))
+        assertEquals("schedule.notice_1", DiagnosticRedaction.text("schedule.notice_1"))
+    }
+
+    @Test
     fun `logcat command limits collection to recent lines in the current process`() {
         val command = LogExporter.logcatCommand("1234")
 

@@ -87,7 +87,6 @@ internal fun CourseActionSheet(
     onSelectCourse: (CourseItem) -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var confirmDelete by remember { mutableStateOf(false) }
     var deleteChoiceOpen by remember { mutableStateOf(false) }
     var deleteScope by remember { mutableStateOf<CourseDeleteScope?>(null) }
     var confirmRestore by remember { mutableStateOf(false) }

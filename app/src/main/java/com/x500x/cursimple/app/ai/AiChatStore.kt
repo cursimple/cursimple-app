@@ -53,11 +53,13 @@ internal data class AiChatRecord(
     val otherSelections: Map<Long, Set<String>> = emptyMap(),
     val otherNewTerms: Set<Long> = emptySet(),
 ) {
-    val attachmentKeys get() = listOfNotNull(attachment) + extraAttachments
-    val hasContent get() = turns.isNotEmpty() || imports.isNotEmpty() || draft.isNotBlank() || attachmentKeys.isNotEmpty() || name.isNotBlank() || pinned
+    val attachmentKeys get() = if (attachment == null) extraAttachments else listOf(attachment) + extraAttachments
+    val hasContent get() = turns.isNotEmpty() || imports.isNotEmpty() || draft.isNotBlank() ||
+        attachment != null || extraAttachments.isNotEmpty() || name.isNotBlank() || pinned
     val files: Set<String> get() = buildSet {
         turns.mapNotNullTo(this) { it.sourceKey }
-        addAll(attachmentKeys)
+        attachment?.let(::add)
+        addAll(extraAttachments)
         addAll(beforeEditExtras)
         beforeEdit?.second?.let(::add)
     }
@@ -117,8 +119,8 @@ internal class AiChatStore(private val root: File) {
         check(directory.isDirectory || directory.mkdirs())
         val chat = File(directory, "chat")
         if (images.isEmpty() && previous?.id == record.id && previous.turns === record.turns &&
-            previous.attachmentKeys == record.attachmentKeys && previous.beforeEdit?.second == record.beforeEdit?.second &&
-            previous.beforeEditExtras == record.beforeEditExtras
+            previous.attachment == record.attachment && previous.extraAttachments == record.extraAttachments &&
+            previous.beforeEdit?.second == record.beforeEdit?.second && previous.beforeEditExtras == record.beforeEditExtras
         ) {
             encrypt(chat, json.encodeToString(record))
             return@withContext

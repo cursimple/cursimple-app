@@ -163,8 +163,6 @@ class CourseLibraryFiltersUiTest {
     @Test
     fun nameSearchCancelAndResetKeepMainSearchAndSortIndependent() {
         showLibrary()
-        compose.onNodeWithTag("course-library-sort").performClick()
-        compose.onNodeWithTag("course-sort-BySource").performClick()
         filter("Source").assertIsNotSelected()
         filter("Title").performClick()
         compose.onNodeWithTag("course-filter-search").performTextInput("系统")
@@ -191,8 +189,7 @@ class CourseLibraryFiltersUiTest {
         compose.onNode(hasSetTextAction()).assertTextContains("A101")
         card(math.title).assertExists()
         card(lab).assertDoesNotExist()
-        compose.onNodeWithTag("course-library-sort").performClick()
-        compose.onNodeWithTag("course-sort-BySource").assertIsSelected()
+        // Course management keeps one visible filtering path. Sorting is fixed by weekday.
     }
 
     @Test

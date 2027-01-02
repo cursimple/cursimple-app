@@ -53,7 +53,7 @@ fun TemporaryScheduleOverride.containsDate(date: LocalDate): Boolean {
     return sourceDateFor(date) != null
 }
 
-private fun TemporaryScheduleOverride.targets(date: LocalDate): Boolean {
+internal fun TemporaryScheduleOverride.targets(date: LocalDate): Boolean {
     return date >= (firstTarget ?: return false) && date <= (lastTarget ?: return false)
 }
 
@@ -77,12 +77,26 @@ fun TemporaryScheduleOverride.sourceDateFor(date: LocalDate): LocalDate? {
 }
 
 fun TemporaryScheduleOverride.targetDates(from: LocalDate = LocalDate.MIN, through: LocalDate = LocalDate.MAX): List<LocalDate> {
-    val first = maxOf(firstTarget ?: return emptyList(), from)
-    val last = minOf(lastTarget ?: return emptyList(), through)
-    if (last < first) return emptyList()
-    if (last == first) return listOf(first)
+    val dates = ArrayList<LocalDate>()
+    forEachTargetDate(from, through) { dates.add(it) }
+    return dates.ifEmpty { emptyList() }
+}
+
+/** Visit the same inclusive dates as [targetDates], without building that list. */
+fun TemporaryScheduleOverride.forEachTargetDate(
+    from: LocalDate = LocalDate.MIN,
+    through: LocalDate = LocalDate.MAX,
+    action: (LocalDate) -> Unit,
+) {
+    val first = maxOf(firstTarget ?: return, from)
+    val last = minOf(lastTarget ?: return, through)
+    if (last < first) return
+    if (last == first) {
+        action(first)
+        return
+    }
     val days = ChronoUnit.DAYS.between(first, last).toInt()
-    return (0..days).map { offset -> first.plusDays(offset.toLong()) }
+    for (offset in 0..days) action(first.plusDays(offset.toLong()))
 }
 
 fun TemporaryScheduleOverride.cancelsCourseOn(date: LocalDate, course: CourseItem): Boolean {
@@ -135,6 +149,10 @@ fun TemporaryScheduleOverride.moveToNodeRange(): IntRange? {
     return minOf(start, end)..maxOf(start, end)
 }
 
+/** Course id moved away from [date], or null when this rule does not move a course off that date. */
+fun TemporaryScheduleOverride.courseIdMovedAwayOn(date: LocalDate): String? =
+    moveCourseId?.takeIf { type == TemporaryScheduleOverrideType.MoveCourse && source == date }
+
 /** Suppress courses moved away from their original date to avoid duplicate appearances. */
 fun isCourseMovedAwayFrom(
     date: LocalDate,
@@ -157,6 +175,41 @@ fun isCourseMovedTo(
         rule.target == date
 }
 
+internal fun materializeMovedCourse(
+    course: CourseItem,
+    date: LocalDate,
+    rule: TemporaryScheduleOverride,
+): CourseItem? {
+    val start = rule.moveToStartNode ?: return null
+    val end = rule.moveToEndNode ?: start
+    val firstNode = minOf(start, end)
+    val lastNode = maxOf(start, end)
+    val changedPeriods = firstNode != course.time.startNode || lastNode != course.time.endNode
+    return course.copy(
+        time = course.time.copy(dayOfWeek = date.dayOfWeek.value, startNode = firstNode, endNode = lastNode),
+        reminderStartTime = course.reminderStartTime.takeUnless { changedPeriods && !course.reminderOnly },
+        reminderEndTime = course.reminderEndTime.takeUnless { changedPeriods && !course.reminderOnly },
+    )
+}
+
+internal inline fun forEachCourseMovedTo(
+    date: LocalDate,
+    overrides: List<TemporaryScheduleOverride>,
+    courseById: (String) -> CourseItem?,
+    isOriginallyActive: (CourseItem, LocalDate) -> Boolean,
+    visit: (CourseItem, LocalDate) -> Unit,
+) {
+    for (rule in overrides) {
+        if (rule.type != TemporaryScheduleOverrideType.MoveCourse || rule.target != date) continue
+        val from = rule.source ?: continue
+        val courseId = rule.moveCourseId ?: continue
+        val course = courseById(courseId) ?: continue
+        if (!isOriginallyActive(course, from)) continue
+        val moved = materializeMovedCourse(course, date, rule) ?: continue
+        visit(moved, from)
+    }
+}
+
 /**
  * Use [courseById] and original-day activity to materialize moved courses; skip missing or
  * inactive originals.
@@ -166,8 +219,12 @@ fun coursesMovedTo(
     overrides: List<TemporaryScheduleOverride>,
     courseById: (String) -> CourseItem?,
     isOriginallyActive: (CourseItem, LocalDate) -> Boolean = { _, _ -> true },
-): List<CourseItem> =
-    coursesMovedToWithOrigin(date, overrides, courseById, isOriginallyActive).map { it.first }
+): List<CourseItem> {
+    if (overrides.isEmpty()) return emptyList()
+    val result = ArrayList<CourseItem>()
+    forEachCourseMovedTo(date, overrides, courseById, isOriginallyActive) { moved, _ -> result.add(moved) }
+    return result
+}
 
 /** [coursesMovedTo] with source-date metadata for moved-course presentation. */
 fun coursesMovedToWithOrigin(
@@ -175,24 +232,11 @@ fun coursesMovedToWithOrigin(
     overrides: List<TemporaryScheduleOverride>,
     courseById: (String) -> CourseItem?,
     isOriginallyActive: (CourseItem, LocalDate) -> Boolean = { _, _ -> true },
-): List<Pair<CourseItem, LocalDate>> = overrides.mapNotNull { rule ->
-    if (rule.type != TemporaryScheduleOverrideType.MoveCourse) return@mapNotNull null
-    if (rule.target != date) return@mapNotNull null
-    val from = rule.source ?: return@mapNotNull null
-    val courseId = rule.moveCourseId ?: return@mapNotNull null
-    val course = courseById(courseId) ?: return@mapNotNull null
-    if (!isOriginallyActive(course, from)) return@mapNotNull null
-    val nodes = rule.moveToNodeRange() ?: return@mapNotNull null
-    val changedPeriods = nodes.first != course.time.startNode || nodes.last != course.time.endNode
-    course.copy(
-        time = course.time.copy(
-            dayOfWeek = date.dayOfWeek.value,
-            startNode = nodes.first,
-            endNode = nodes.last,
-        ),
-        reminderStartTime = course.reminderStartTime.takeUnless { changedPeriods && !course.reminderOnly },
-        reminderEndTime = course.reminderEndTime.takeUnless { changedPeriods && !course.reminderOnly },
-    ) to from
+): List<Pair<CourseItem, LocalDate>> {
+    if (overrides.isEmpty()) return emptyList()
+    val result = ArrayList<Pair<CourseItem, LocalDate>>()
+    forEachCourseMovedTo(date, overrides, courseById, isOriginallyActive) { moved, from -> result.add(moved to from) }
+    return result
 }
 
 data class CourseMovePlan(

@@ -81,7 +81,7 @@ class MemoDocumentStore(context: Context) {
                 require(temp.inputStream().use { it.read(header) } == header.size &&
                     header.contentEquals("%PDF-".toByteArray(Charsets.US_ASCII)))
             }
-            val id = digest.digest().joinToString("") { "%02x".format(it) }
+            val id = digest.digest().toHexString()
             ensureActive()
             publish(temp, id)
             MemoDocumentRef(id, name)

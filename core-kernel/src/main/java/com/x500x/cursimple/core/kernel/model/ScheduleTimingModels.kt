@@ -40,6 +40,47 @@ data class TermTimingProfile(
     @Transient internal val orderedSlots = slotTimes.filter { it.endNode >= it.startNode }
         .sortedWith(compareBy({ it.startNode }, { it.endNode }))
         .mapIndexed { index, slot -> IndexedValue(index, slot) }
+
+    /** First exact period in [slotTimes] order. */
+    @Transient internal val exactSlots: Map<Long, ClassSlotTime> = buildMap {
+        for (slot in slotTimes) {
+            val key = slotKey(slot.startNode, slot.endNode)
+            if (key !in this) put(key, slot)
+        }
+    }
+
+    /**
+     * First containing period in [orderedSlots] order, for node numbers up to 512.
+     * Larger or negative nodes fall back to a scan.
+     */
+    @Transient internal val slotByNode: Array<ClassSlotTime?> = buildSlotByNode(orderedSlots)
+}
+
+internal fun slotKey(startNode: Int, endNode: Int): Long =
+    (startNode.toLong() shl 32) or (endNode.toLong() and 0xffffffffL)
+
+private fun buildSlotByNode(slots: List<IndexedValue<ClassSlotTime>>): Array<ClassSlotTime?> {
+    if (slots.isEmpty()) return emptyArray()
+    var maxNode = -1
+    for ((_, slot) in slots) if (slot.endNode > maxNode) maxNode = slot.endNode
+    if (maxNode < 0) return emptyArray()
+    val limit = minOf(maxNode, 512)
+    val table = arrayOfNulls<ClassSlotTime>(limit + 1)
+    for ((_, slot) in slots) {
+        val start = maxOf(slot.startNode, 0)
+        val end = minOf(slot.endNode, limit)
+        for (node in start..end) {
+            if (table[node] == null) table[node] = slot
+        }
+    }
+    return table
+}
+
+/** First period in sorted order whose node range contains [node]. */
+internal fun TermTimingProfile.slotContaining(node: Int): ClassSlotTime? {
+    val table = slotByNode
+    if (node in table.indices) return table[node]
+    return orderedSlots.firstOrNull { (_, slot) -> node in slot.startNode..slot.endNode }?.value
 }
 
 /** Null for absent or invalid term dates; timing profiles can exist without a date. */
@@ -57,15 +98,17 @@ fun ClassSlotTime.startLocalTimeOrNull(): LocalTime? = parsedStart
 
 fun ClassSlotTime.endLocalTimeOrNull(): LocalTime? = parsedEnd
 
-fun TermTimingProfile.findSlot(startNode: Int, endNode: Int): ClassSlotTime? {
-    return slotTimes.firstOrNull { it.startNode == startNode && it.endNode == endNode }
-}
+fun TermTimingProfile.findSlot(startNode: Int, endNode: Int): ClassSlotTime? =
+    exactSlots[slotKey(startNode, endNode)]
 
 /** Both typed clock times when they are set and in order; null means the course follows its periods. */
-fun CourseItem.typedClock(): Pair<LocalTime, LocalTime>? {
-    val start = reminderStartTime?.let { runCatching { LocalTime.parse(it.trim()) }.getOrNull() } ?: return null
-    val end = reminderEndTime?.let { runCatching { LocalTime.parse(it.trim()) }.getOrNull() } ?: return null
-    return (start to end).takeIf { start.isBefore(end) }
+fun CourseItem.typedClock(): Pair<LocalTime, LocalTime>? = parsedClock
+
+internal fun parseCourseClock(startTime: String?, endTime: String?): Pair<LocalTime, LocalTime>? {
+    if (startTime == null || endTime == null) return null
+    val start = parseSlotClock(startTime.trim()) ?: return null
+    val end = parseSlotClock(endTime.trim()) ?: return null
+    return if (start < end) start to end else null
 }
 
 /** The times [course] actually runs: its typed clock first, then the period matching its nodes. */

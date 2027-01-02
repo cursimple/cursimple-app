@@ -6,6 +6,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
+import java.time.ZoneId
+import java.util.Locale
 
 private val USER_DATE: LocalDate = LocalDate.of(2026, 9, 1)
 private val PLUGIN_DATE: LocalDate = LocalDate.of(2026, 2, 23)
@@ -70,6 +72,42 @@ class ResolveCanonicalTermStartTest {
     @Test
     fun `nothing anywhere stays empty`() {
         assertNull(resolveCanonicalTermStart(userDecided = false, termStart = null, pluginTermStart = null))
+    }
+}
+
+class SuggestedTermStartDateTest {
+    @Test
+    fun `china chooses february after new year and september during summer break`() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        assertEquals(
+            LocalDate.of(2027, 2, 15),
+            suggestedTermStartDate(LocalDate.of(2026, 12, 29), zone, Locale.SIMPLIFIED_CHINESE),
+        )
+        assertEquals(
+            LocalDate.of(2026, 9, 1),
+            suggestedTermStartDate(LocalDate.of(2026, 7, 20), zone, Locale.SIMPLIFIED_CHINESE),
+        )
+    }
+
+    @Test
+    fun `europe defaults to september after winter and january after autumn`() {
+        val zone = ZoneId.of("Europe/Berlin")
+        assertEquals(
+            LocalDate.of(2026, 9, 1),
+            suggestedTermStartDate(LocalDate.of(2026, 3, 1), zone, Locale.GERMANY),
+        )
+        assertEquals(
+            LocalDate.of(2027, 1, 15),
+            suggestedTermStartDate(LocalDate.of(2026, 11, 1), zone, Locale.GERMANY),
+        )
+    }
+
+    @Test
+    fun `southern hemisphere uses the local academic year rhythm`() {
+        assertEquals(
+            LocalDate.of(2027, 2, 1),
+            suggestedTermStartDate(LocalDate.of(2026, 11, 1), ZoneId.of("Australia/Sydney"), Locale.ENGLISH),
+        )
     }
 }
 

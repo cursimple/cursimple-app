@@ -13,7 +13,6 @@ work = "2.11.2"
 okhttp = "5.3.2"
 androidxWebkit = "1.17.0"
 zxing = "3.5.4"
-camerax = "1.6.2"
 glideGifDecoder = "5.0.7"
 apachePoi = "6.0.0"
 commonsCollections = "4.6.0"
@@ -38,16 +37,13 @@ androidx-compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4
 androidx-compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
 androidx-compose-foundation = { module = "androidx.compose.foundation:foundation" }
 androidx-compose-material3 = { module = "androidx.compose.material3:material3" }
+androidx-compose-material-icons-core = { module = "androidx.compose.material:material-icons-core" }
 androidx-compose-material-icons-extended = { module = "androidx.compose.material:material-icons-extended" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serializationJson" }
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
 androidx-webkit = { module = "androidx.webkit:webkit", version.ref = "androidxWebkit" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
-androidx-camera-core = { module = "androidx.camera:camera-core", version.ref = "camerax" }
-androidx-camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "camerax" }
-androidx-camera-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camerax" }
-androidx-camera-view = { module = "androidx.camera:camera-view", version.ref = "camerax" }
 glide-gif-decoder = { module = "com.github.bumptech.glide:gifdecoder", version.ref = "glideGifDecoder" }
 apache-poi-scratchpad = { module = "org.apache.poi:poi-scratchpad", version.ref = "apachePoi" }
 apache-poi-core = { module = "org.apache.poi:poi", version.ref = "apachePoi" }

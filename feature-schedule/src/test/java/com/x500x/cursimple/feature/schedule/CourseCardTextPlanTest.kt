@@ -75,6 +75,39 @@ class CourseCardTextPlanTest {
     }
 
     @Test
+    fun `地点完整后有空间才显示教师，徽章排在教师之后`() {
+        val result = courseCardTextPlan(
+            availableHeight = 180f,
+            titleLineBottoms = bottoms(1, 40f),
+            locationLineBottoms = bottoms(1, 30f),
+            teacherLineBottoms = bottoms(1, 24f),
+            badgeHeight = 30f,
+            locationGap = 8f,
+        )
+
+        assertTrue(result.showLocation)
+        assertTrue(result.showTeacher)
+        assertTrue(result.teacherComplete)
+        assertTrue(result.showBadges)
+    }
+
+    @Test
+    fun `教师放不下时不抢占课名和地点`() {
+        val result = courseCardTextPlan(
+            availableHeight = 78f,
+            titleLineBottoms = bottoms(1, 40f),
+            locationLineBottoms = bottoms(1, 30f),
+            teacherLineBottoms = bottoms(1, 24f),
+            badgeHeight = 0f,
+            locationGap = 8f,
+        )
+
+        assertTrue(result.titleComplete)
+        assertTrue(result.locationComplete)
+        assertFalse(result.showTeacher)
+    }
+
+    @Test
     fun `附注排在地点之后，前面没显示完就不显示`() {
         val cramped = plan(height = 140f, titleLines = 2, locationLines = 3, badgeHeight = 30f)
         assertFalse(cramped.showBadges)
@@ -197,5 +230,11 @@ class CourseCardTextPlanTest {
         assertTrue(fits.titleComplete)
         assertTrue(fits.showLocation)
         assertEquals(1, fits.locationLines)
+    }
+
+    @Test
+    fun `多行标题未排完时跳过后续测量，单行标题溢出仍保持完整标记`() {
+        org.junit.Assert.assertFalse(titleFitsAllLines(bottoms(3, 40f), availableHeight = 90f))
+        assertTrue(titleFitsAllLines(bottoms(1, 40f), availableHeight = 20f))
     }
 }

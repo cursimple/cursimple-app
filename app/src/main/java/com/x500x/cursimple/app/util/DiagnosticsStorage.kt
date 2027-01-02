@@ -16,8 +16,9 @@ internal object DiagnosticsStorage {
     private const val MAX_BATCH_SIZE = 64
     private val journals = mutableMapOf<File, DiagnosticJournal>()
     private val pendingTrim = AtomicReference<File?>()
+    // Startup events may arrive before the saved setting. Never trim until it is known.
     @Volatile
-    private var autoCleanup = true
+    private var autoCleanup: Boolean? = null
 
     private val dropped = AtomicInteger()
     private val worker = ThreadPoolExecutor(
@@ -83,7 +84,7 @@ internal object DiagnosticsStorage {
 
     fun trim(cacheDir: File) {
         files(cacheDir).forEach { file ->
-            if (autoCleanup && file.parentFile?.isDirectory == true) journal(file).trim()
+            if (autoCleanup == true && file.parentFile?.isDirectory == true) journal(file).trim()
         }
     }
 
@@ -95,8 +96,9 @@ internal object DiagnosticsStorage {
         if (DiagnosticJournal.databaseFile(file).isFile) {
             journal(file).recent(maxChars)
         } else {
-            val entries = DiagnosticJournal.legacyEntries(file).asReversed().iterator()
-            DiagnosticJournal.recentEntries(maxChars) { if (entries.hasNext()) entries.next() else null }
+            DiagnosticJournal.recentEntries(maxChars) { accept ->
+                for (entry in DiagnosticJournal.legacyEntries(file).asReversed()) if (!accept(entry)) break
+            }
         }
     }
 

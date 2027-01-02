@@ -5,7 +5,6 @@ import android.content.Intent
 import android.widget.RemoteViews
 import android.widget.RemoteViewsService
 import androidx.core.content.ContextCompat
-import com.x500x.cursimple.core.data.ThemeAccent
 import com.x500x.cursimple.core.data.widget.WidgetThemePreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -20,7 +19,6 @@ private class NextCourseListFactory(
 ) : RemoteViewsService.RemoteViewsFactory {
     private var context: Context = appContext.widgetLocaleContext()
     private var rows: List<NextCourseRow> = emptyList()
-    private var themeAccent: ThemeAccent = ThemeAccent.Green
     private var widgetTheme: WidgetThemePreferences = WidgetThemePreferences()
 
     override fun onCreate() = Unit
@@ -33,7 +31,6 @@ private class NextCourseListFactory(
             }
         }.onSuccess { data ->
             rows = visibleNextCourseRows(data.rows)
-            themeAccent = data.themeAccent
             widgetTheme = data.widgetTheme
         }
     }
@@ -47,7 +44,7 @@ private class NextCourseListFactory(
     override fun getViewAt(position: Int): RemoteViews {
         val data = rows.getOrNull(position)
             ?: return RemoteViews(context.packageName, R.layout.widget_next_course_row_surface)
-        return buildNextCourseRow(context, data, themeAccent, widgetTheme)
+        return buildNextCourseRow(context, data, widgetTheme)
     }
 
     override fun getLoadingView(): RemoteViews? = null
@@ -63,7 +60,6 @@ private class NextCourseListFactory(
 internal fun buildNextCourseRow(
     context: Context,
     data: NextCourseRow,
-    themeAccent: ThemeAccent,
     widgetTheme: WidgetThemePreferences,
 ): RemoteViews {
     val row = RemoteViews(context.packageName, R.layout.widget_next_course_row_surface)

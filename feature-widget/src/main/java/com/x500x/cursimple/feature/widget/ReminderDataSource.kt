@@ -45,6 +45,7 @@ internal data class ReminderWidgetData(
 
 internal object ReminderDataSource {
     private val cache = WidgetDataCache<ReminderWidgetData>()
+    private val SHORT_DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("M/d")
 
     /** [reuseRecent] shares one read between header and list. */
     fun invalidate() {
@@ -159,7 +160,7 @@ internal object ReminderDataSource {
             0 -> getString(R.string.widget_reminder_date_today)
             1 -> getString(R.string.widget_reminder_date_tomorrow)
             2 -> getString(R.string.widget_reminder_date_day_after)
-            else -> DateTimeFormatter.ofPattern("M/d").format(date)
+            else -> SHORT_DATE_FORMAT.format(date)
         }
     }
 

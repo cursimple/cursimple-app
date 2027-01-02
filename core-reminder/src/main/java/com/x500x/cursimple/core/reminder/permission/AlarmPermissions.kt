@@ -183,8 +183,10 @@ object AlarmSettingsIntents {
         addAll(batteryOptimization(context))
     }
 
-    fun hasVendorBatterySaver(): Boolean =
-        VendorRom.current() in setOf(VendorRom.Xiaomi, VendorRom.Samsung, VendorRom.Vivo, VendorRom.Huawei, VendorRom.Honor)
+    fun hasVendorBatterySaver(): Boolean = when (VendorRom.current()) {
+        VendorRom.Xiaomi, VendorRom.Samsung, VendorRom.Vivo, VendorRom.Huawei, VendorRom.Honor -> true
+        else -> false
+    }
 
     private fun huaweiProtectCandidates(securityPkg: String): List<Intent> = listOf(
         Intent().setClassName(securityPkg, "$securityPkg.optimize.process.ProtectActivity"),

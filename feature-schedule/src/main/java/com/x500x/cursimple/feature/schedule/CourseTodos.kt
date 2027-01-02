@@ -47,6 +47,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.x500x.cursimple.core.kernel.model.CourseItem
 import com.x500x.cursimple.core.kernel.model.MemoNote
+import com.x500x.cursimple.core.kernel.model.HolidayCalendarSettings
+import com.x500x.cursimple.core.kernel.model.TemporaryScheduleOverride
 import com.x500x.cursimple.core.kernel.model.memoCourseKey
 import com.x500x.cursimple.feature.plugin.ui.AppFilterChip
 import com.x500x.cursimple.feature.plugin.ui.AppOutlinedButton
@@ -59,17 +61,41 @@ import com.x500x.cursimple.feature.plugin.ui.AppDialogPrimaryButton
 import com.x500x.cursimple.feature.plugin.ui.AppDialogSecondaryButton
 import androidx.compose.material.icons.rounded.Checklist
 
-/** Open to-do counts by course notebook key, provided once by the schedule screen. */
-internal val LocalPendingTodoCounts = androidx.compose.runtime.compositionLocalOf<Map<String, Int>> { emptyMap() }
-
 /** To-dos filed under the course's notebook; open ones first, soonest deadline first. */
-internal fun courseTodosFor(memos: List<MemoNote>, course: CourseItem): List<MemoNote> =
-    memos.filter { it.courseKey == memoCourseKey(course.title) }
-        .sortedWith(compareBy<MemoNote>({ it.completed }, { it.dueDateTime ?: LocalDateTime.MAX }, { -it.updatedAt }))
+internal fun courseTodosFor(memos: List<MemoNote>, course: CourseItem): List<MemoNote> {
+    val key = memoCourseKey(course.title)
+    return memos.filterTo(ArrayList()) { it.courseKey == key }.apply {
+        sortWith(compareBy<MemoNote>({ it.completed }, { it.dueDateTime ?: LocalDateTime.MAX }, { -it.updatedAt }))
+    }
+}
 
 /** Open to-do count per course notebook key, for the small number on each course card. */
-internal fun pendingTodoCountsByCourse(memos: List<MemoNote>): Map<String, Int> =
-    memos.filter { !it.completed && it.courseKey != null }.groupingBy { it.courseKey!! }.eachCount()
+internal fun pendingTodoCountsByCourse(memos: List<MemoNote>): Map<String, Int> = buildMap {
+    for (memo in memos) {
+        val key = memo.courseKey ?: continue
+        if (!memo.completed) put(key, (get(key) ?: 0) + 1)
+    }
+}
+/** Find the next actual occurrence of this course, excluding holidays. */
+internal fun nextFormalCourseDate(
+    selected: CourseItem,
+    after: LocalDate,
+    courses: List<CourseItem>,
+    termStartDate: LocalDate?,
+    overrides: List<TemporaryScheduleOverride>,
+    holidayCalendar: HolidayCalendarSettings,
+    lookaheadDays: Long = 370,
+): LocalDate? {
+    if (lookaheadDays <= 0) return null
+    val matching = courses.ifEmpty { listOf(selected) }.filter {
+        it.id == selected.id && !it.hidden && !it.reminderOnly
+    }
+    forEachCourseMeeting(matching, after.plusDays(1), lookaheadDays, termStartDate, overrides, holidayCalendar) { date, course ->
+        if (course.time.startNode == selected.time.startNode && course.time.endNode == selected.time.endNode) return date
+    }
+    return null
+}
+
 
 /** A new to-do in the course's notebook; [due] null means no deadline. */
 internal fun newCourseTodo(course: CourseItem, title: String, due: LocalDate?, nowMillis: Long = System.currentTimeMillis()): MemoNote =
@@ -95,13 +121,25 @@ internal fun CourseTodosSection(
     onSave: (MemoNote) -> Unit,
     /** The day of the class being viewed; "next class" deadlines count from here. */
     classDate: LocalDate?,
+    nextClassDate: LocalDate? = classDate,
     readOnly: Boolean,
     today: LocalDate,
 ) {
     var adding by rememberSaveable(course.id) { mutableStateOf(false) }
     var pendingComplete by remember(course.id) { mutableStateOf<MemoNote?>(null) }
-    val open = todos.filter { !it.completed }
-    val doneCount = todos.size - open.size
+    val visibleOpen = remember(todos) {
+        var count = 0
+        val shown = ArrayList<MemoNote>(minOf(todos.size, MAX_SHOWN_TODOS))
+        for (todo in todos) {
+            if (todo.completed) continue
+            count++
+            if (shown.size < MAX_SHOWN_TODOS) shown.add(todo)
+        }
+        count to shown
+    }
+    val openCount = visibleOpen.first
+    val open = visibleOpen.second
+    val doneCount = todos.size - openCount
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -136,9 +174,9 @@ internal fun CourseTodosSection(
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    if (open.isNotEmpty()) {
+                    if (openCount > 0) {
                         Text(
-                            text = stringResource(R.string.course_todos_open_count, open.size),
+                            text = stringResource(R.string.course_todos_open_count, openCount),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.tertiary,
                             fontWeight = FontWeight.Bold,
@@ -165,7 +203,7 @@ internal fun CourseTodosSection(
                     }
                 }
             }
-            if (open.isEmpty()) {
+            if (openCount == 0) {
                 Text(
                     text = stringResource(R.string.course_todos_none),
                     style = MaterialTheme.typography.bodySmall,
@@ -173,12 +211,12 @@ internal fun CourseTodosSection(
                     modifier = Modifier.padding(bottom = 4.dp),
                 )
             }
-            open.take(MAX_SHOWN_TODOS).forEach { todo ->
+            open.forEach { todo ->
                 CourseTodoRow(todo, today, readOnly) { pendingComplete = todo }
             }
-            if (open.size > MAX_SHOWN_TODOS) {
+            if (openCount > MAX_SHOWN_TODOS) {
                 Text(
-                    text = stringResource(R.string.course_todos_more, open.size - MAX_SHOWN_TODOS),
+                    text = stringResource(R.string.course_todos_more, openCount - MAX_SHOWN_TODOS),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -222,6 +260,7 @@ internal fun CourseTodosSection(
         CourseTodoDialog(
             courseTitle = course.title,
             classDate = classDate ?: today,
+            nextClassDate = nextClassDate,
             today = today,
             onDismiss = { adding = false },
             onConfirm = { title, due ->
@@ -286,6 +325,7 @@ private fun CourseTodoRow(todo: MemoNote, today: LocalDate, readOnly: Boolean, o
 private fun CourseTodoDialog(
     courseTitle: String,
     classDate: LocalDate,
+    nextClassDate: LocalDate?,
     today: LocalDate,
     onDismiss: () -> Unit,
     onConfirm: (title: String, due: LocalDate?) -> Unit,
@@ -295,7 +335,7 @@ private fun CourseTodoDialog(
     var choice by rememberSaveable { mutableStateOf(DueChoice.NextClass) }
     var picked by rememberSaveable { mutableStateOf<String?>(null) }
     var pickingDate by remember { mutableStateOf(false) }
-    val nextClass = classDate.plusDays(7).takeIf { !it.isBefore(today) } ?: today
+    val nextClass = nextClassDate
     val due: LocalDate? = when (choice) {
         DueChoice.None -> null
         DueChoice.Tomorrow -> today.plusDays(1)
@@ -319,7 +359,8 @@ private fun CourseTodoDialog(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     AppFilterChip(
                         selected = choice == DueChoice.NextClass,
-                        onClick = { choice = DueChoice.NextClass },
+                        onClick = { if (nextClass != null) choice = DueChoice.NextClass },
+                        enabled = nextClass != null,
                         label = { Text(stringResource(R.string.course_todos_due_next_class)) },
                         modifier = Modifier.testTag("course-todo-due-next"),
                     )
@@ -364,7 +405,7 @@ private fun CourseTodoDialog(
     )
     if (pickingDate) {
         AlarmDatePickerDialog(
-            initial = picked?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: nextClass,
+            initial = picked?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: nextClass ?: classDate,
             onDismiss = { pickingDate = false },
             onPick = { date -> picked = date.toString(); pickingDate = false },
         )

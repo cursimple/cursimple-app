@@ -28,6 +28,8 @@ data class MemoTodoEditDraft(
 
 enum class MemoTodoEditResult { Saved, Conflict, Missing }
 
+private val CHECKBOX_PREFIX = Regex("""^(\s*[-*]\s+\[[ xX]]\s?)(.*)$""")
+
 /** Merge only edited fields; concurrent checkbox clicks and unrelated edits are preserved. */
 internal fun editedMemoTodo(current: MemoNote, original: MemoNote, lineIndex: Int?, draft: MemoTodoEditDraft,
     nowMillis: Long): MemoNote? {
@@ -48,7 +50,7 @@ internal fun editedMemoTodo(current: MemoNote, original: MemoNote, lineIndex: In
                 memoTodoRevision(current.body) != memoTodoRevision(original.body)) return null
             val lines = current.body.lines().toMutableList()
             val line = lines.getOrNull(lineIndex) ?: return null
-            val prefix = Regex("""^(\s*[-*]\s+\[[ xX]]\s?)(.*)$""").matchEntire(line)?.groupValues?.get(1)
+            val prefix = CHECKBOX_PREFIX.matchEntire(line)?.groupValues?.get(1)
                 ?: return null
             lines[lineIndex] = prefix + draft.text.trim()
             lines.joinToString("\n")

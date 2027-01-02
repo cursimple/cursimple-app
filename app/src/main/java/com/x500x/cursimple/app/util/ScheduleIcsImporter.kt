@@ -27,7 +27,12 @@ import java.util.UUID
 object ScheduleIcsImporter {
 
     private val COMPACT_DATETIME = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss")
-    private val COMPACT_DATE = DateTimeFormatter.ofPattern("yyyyMMdd")
+    private val TEACHER_PATTERNS = arrayOf(
+        Regex("(?:教师|老师|任课教师|授课教师|Instructor|Teacher)[：:]\\s*([^\\n,，;；]+)"),
+        Regex("^(?:教师|老师)[：:]\\s*(.+)"),
+    )
+    private val SUPPORTED_RRULE_KEYS = setOf("FREQ", "INTERVAL", "COUNT", "UNTIL", "BYDAY", "WKST")
+    private val WEEKDAYS = listOf("MO", "TU", "WE", "TH", "FR", "SA", "SU")
 
     data class RawVEvent(
         val summary: String,
@@ -299,15 +304,9 @@ object ScheduleIcsImporter {
 
     private fun extractTeacher(description: String): String {
         if (description.isBlank()) return ""
-        val patterns = listOf(
-            Regex("(?:教师|老师|任课教师|授课教师|Instructor|Teacher)[：:]\\s*([^\\n,，;；]+)"),
-            Regex("^(?:教师|老师)[：:]\\s*(.+)"),
-        )
-        for (pattern in patterns) {
+        for (pattern in TEACHER_PATTERNS) {
             val match = pattern.find(description)
-            if (match != null) {
-                return match.groupValues[1].trim()
-            }
+            if (match != null) return match.groupValues[1].trim()
         }
         return if (!description.contains("\n") && description.length <= 15) description.trim() else ""
     }
@@ -327,7 +326,7 @@ object ScheduleIcsImporter {
 
         val freq = rules["FREQ"]
         require(freq == "WEEKLY") { "暂不支持此 ICS 重复频率：$freq" }
-        require(rules.keys.all { it in setOf("FREQ", "INTERVAL", "COUNT", "UNTIL", "BYDAY", "WKST") }) {
+        require(rules.keys.all { it in SUPPORTED_RRULE_KEYS }) {
             "暂不支持此 ICS 重复规则"
         }
 
@@ -336,14 +335,13 @@ object ScheduleIcsImporter {
         require(count == null || rules["UNTIL"] == null) { "ICS COUNT 与 UNTIL 不能同时指定" }
         val until = rules["UNTIL"]?.let { parseDateTime(it, defaultZone = event.dtStart.zone).toInstant() }
 
-        val weekdays = listOf("MO", "TU", "WE", "TH", "FR", "SA", "SU")
         val byDays = rules["BYDAY"]?.split(',')?.map {
-            require(it in weekdays) { "不支持的 ICS BYDAY：$it" }
-            weekdays.indexOf(it) + 1
+            require(it in WEEKDAYS) { "不支持的 ICS BYDAY：$it" }
+            WEEKDAYS.indexOf(it) + 1
         }?.toSet() ?: setOf(initialDate.dayOfWeek.value)
         val weekStart = rules["WKST"] ?: "MO"
-        require(weekStart in weekdays) { "无效的 ICS WKST" }
-        val firstWeek = initialDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.of(weekdays.indexOf(weekStart) + 1)))
+        require(weekStart in WEEKDAYS) { "无效的 ICS WKST" }
+        val firstWeek = initialDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.of(WEEKDAYS.indexOf(weekStart) + 1)))
         val dates = mutableListOf<ZonedDateTime>()
         var curr = initialDate
         val termEnd = termStartMonday.plusWeeks(40)

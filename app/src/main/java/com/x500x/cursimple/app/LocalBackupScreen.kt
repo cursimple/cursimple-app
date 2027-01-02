@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Archive
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -42,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import com.x500x.cursimple.R
 import com.x500x.cursimple.core.data.AppBackupPayload
 import com.x500x.cursimple.core.data.AppBackupStores
+import com.x500x.cursimple.core.kernel.model.weekdayNameRes
 import com.x500x.cursimple.feature.plugin.ui.AppAlertDialog
 import com.x500x.cursimple.feature.plugin.ui.AppCircleIconButton
 import com.x500x.cursimple.feature.plugin.ui.AppDialogDangerButton
@@ -375,14 +378,45 @@ internal fun LocalBackupImportDiffDialog(
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(stringResource(R.string.ie_local_backup_import_changes_body))
-                if (diff.isEmpty) {
+                Text(
+                    stringResource(R.string.ie_local_backup_import_changes_body),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    stringResource(R.string.ie_local_backup_import_changes_summary),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                if (diff.stores.any { it.incoming.isNotEmpty() }) {
                     Text(
-                        stringResource(R.string.ie_local_backup_no_changes),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        stringResource(R.string.ie_local_backup_incoming_title),
+                        style = MaterialTheme.typography.titleSmall,
                     )
+                    diff.stores.filter { it.incoming.isNotEmpty() }.forEach { store ->
+                        LocalBackupPreviewCard(
+                            title = stringResource(
+                                R.string.ie_local_backup_change_count,
+                                localBackupStoreLabel(store.storeName),
+                                store.incoming.size,
+                            ),
+                            items = store.incoming.map { it.displayText() },
+                        )
+                    }
+                }
+                if (diff.isEmpty) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            stringResource(R.string.ie_local_backup_no_changes),
+                            modifier = Modifier.padding(16.dp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 } else {
                     LocalBackupDiffSection(
                         title = stringResource(R.string.ie_local_backup_added),
@@ -400,23 +434,23 @@ internal fun LocalBackupImportDiffDialog(
                         entries = { it.removed },
                     )
                     if (diff.memoImagesChanged) {
-                        Text(
-                            text = stringResource(
+                        LocalBackupPreviewCard(
+                            title = stringResource(R.string.ie_local_backup_store_memos),
+                            items = listOf(stringResource(
                                 R.string.ie_local_backup_import_images,
                                 diff.currentMemoImageCount,
                                 diff.incomingMemoImageCount,
-                            ),
-                            style = MaterialTheme.typography.bodyMedium,
+                            )),
                         )
                     }
                     if (diff.memoDocumentsChanged) {
-                        Text(
-                            text = stringResource(
+                        LocalBackupPreviewCard(
+                            title = stringResource(R.string.ie_local_backup_store_memos),
+                            items = listOf(stringResource(
                                 R.string.ie_local_backup_import_documents,
                                 diff.currentMemoDocumentCount,
                                 diff.incomingMemoDocumentCount,
-                            ),
-                            style = MaterialTheme.typography.bodyMedium,
+                            )),
                         )
                     }
                 }
@@ -463,18 +497,86 @@ private fun LocalBackupDiffSection(
     if (changedStores.isNotEmpty()) {
         Text(title, style = MaterialTheme.typography.titleSmall)
         changedStores.forEach { (store, storeEntries) ->
-            storeEntries.forEach { entry ->
-                Text(
-                    text = stringResource(
-                        R.string.ie_local_backup_change_store,
-                        localBackupStoreLabel(store.storeName),
-                        entry.name,
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                )
+            LocalBackupPreviewCard(
+                title = stringResource(
+                    R.string.ie_local_backup_change_count,
+                    localBackupStoreLabel(store.storeName),
+                    storeEntries.size,
+                ),
+                items = storeEntries.map { it.displayText() },
+            )
+        }
+    }
+}
+
+@Composable
+private fun LocalBackupPreviewCard(title: String, items: List<String>) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            items.forEach { item ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Text("•", color = MaterialTheme.colorScheme.primary)
+                    Text(item, style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
     }
+}
+
+@Composable
+private fun LocalBackupChange.displayText(): String = when (val detail = detail) {
+    is LocalBackupChangeDetail.Course -> {
+        val nodes = if (detail.startNode == detail.endNode) {
+            detail.startNode.toString()
+        } else {
+            "${detail.startNode}-${detail.endNode}"
+        }
+        val weekday = stringResource(weekdayNameRes(detail.dayOfWeek))
+        val location = detail.location.takeIf { it.isNotBlank() }
+        val teacher = detail.teacher.takeIf { it.isNotBlank() }
+        val meta = listOfNotNull(location, teacher).joinToString(" · ")
+        buildString {
+            append(stringResource(R.string.ie_local_backup_course_detail, weekday, nodes))
+            if (meta.isNotBlank()) append(" · ").append(meta)
+            append("  ").append(name)
+        }
+    }
+    is LocalBackupChangeDetail.Setting -> readableBackupSettingLabel(detail.key)
+    LocalBackupChangeDetail.Generic -> name
+}
+
+@Composable
+private fun readableBackupSettingLabel(key: String): String {
+    val raw = key.substringAfterLast("__").ifBlank { key }
+    val resource = when (raw) {
+        "advanced_tools" -> R.string.ie_local_backup_setting_advanced_tools
+        "app_language" -> R.string.ie_local_backup_setting_app_language
+        "drawer_layout" -> R.string.ie_local_backup_setting_drawer_layout
+        "term_start_date" -> R.string.ie_local_backup_setting_term_start_date
+        "current_week" -> R.string.ie_local_backup_setting_current_week
+        "schedule_display" -> R.string.ie_local_backup_setting_schedule_display
+        "holiday_calendar" -> R.string.ie_local_backup_setting_holiday_calendar
+        "alarm_keep_alive_enabled" -> R.string.ie_local_backup_setting_alarm_keep_alive
+        "class_notice_enabled" -> R.string.ie_local_backup_setting_class_notice
+        "event_reminder_enabled" -> R.string.ie_local_backup_setting_event_reminder
+        else -> null
+    }
+    return resource?.let { stringResource(it) }
+        ?: raw.replace('_', ' ').replace(Regex("\\s+"), " ").trim()
+            .split(' ')
+            .joinToString(" ") { word -> word.replaceFirstChar { it.uppercase() } }
 }
 
 @Composable

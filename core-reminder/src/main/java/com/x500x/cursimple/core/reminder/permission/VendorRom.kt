@@ -25,16 +25,18 @@ enum class VendorRom {
         fun current(): VendorRom = cached ?: detect().also { cached = it }
 
         private fun detect(): VendorRom {
+            val getProp = runCatching {
+                Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)
+            }.getOrNull()
+            fun hasProp(key: String): Boolean =
+                !(getProp?.let { runCatching { it.invoke(null, key) as? String }.getOrNull() }).isNullOrBlank()
             // Prefer OS properties over manufacturer names for rebranded devices.
             when {
-                !prop("ro.mi.os.version.name").isNullOrBlank() ||
-                    !prop("ro.miui.ui.version.name").isNullOrBlank() -> return Xiaomi
-                !prop("ro.build.version.magic").isNullOrBlank() -> return Honor
-                !prop("ro.build.version.emui").isNullOrBlank() ||
-                    !prop("hw_sc.build.platform.version").isNullOrBlank() -> return Huawei
-                !prop("ro.vivo.os.version").isNullOrBlank() -> return Vivo
-                !prop("ro.build.version.oplusrom").isNullOrBlank() ||
-                    !prop("ro.build.version.opporom").isNullOrBlank() -> {
+                hasProp("ro.mi.os.version.name") || hasProp("ro.miui.ui.version.name") -> return Xiaomi
+                hasProp("ro.build.version.magic") -> return Honor
+                hasProp("ro.build.version.emui") || hasProp("hw_sc.build.platform.version") -> return Huawei
+                hasProp("ro.vivo.os.version") -> return Vivo
+                hasProp("ro.build.version.oplusrom") || hasProp("ro.build.version.opporom") -> {
                     return if (Build.MANUFACTURER.equals("OnePlus", ignoreCase = true)) OnePlus else Oppo
                 }
             }
@@ -50,11 +52,6 @@ enum class VendorRom {
                 else -> Other
             }
         }
-
-        private fun prop(key: String): String? = runCatching {
-            val clazz = Class.forName("android.os.SystemProperties")
-            clazz.getMethod("get", String::class.java).invoke(null, key) as? String
-        }.getOrNull()
     }
 }
 
@@ -64,6 +61,16 @@ object MiuiPermissions {
     private const val OP_INSTALL_SHORTCUT = 10017
     private const val OP_SHOW_WHEN_LOCKED = 10020
     private const val OP_BACKGROUND_START_ACTIVITY = 10021
+    private val checkOpNoThrowMethod by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        runCatching {
+            AppOpsManager::class.java.getMethod(
+                "checkOpNoThrow",
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                String::class.java,
+            )
+        }.getOrNull()
+    }
 
     fun autoStart(context: Context): Boolean? = checkOp(context, OP_AUTO_START)
 
@@ -75,14 +82,9 @@ object MiuiPermissions {
 
     private fun checkOp(context: Context, op: Int): Boolean? {
         if (VendorRom.current() != VendorRom.Xiaomi) return null
+        val method = checkOpNoThrowMethod ?: return null
         return runCatching {
             val manager = context.getSystemService(AppOpsManager::class.java) ?: return null
-            val method = AppOpsManager::class.java.getMethod(
-                "checkOpNoThrow",
-                Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType,
-                String::class.java,
-            )
             val mode = method.invoke(manager, op, Process.myUid(), context.packageName) as Int
             miuiPermissionFromMode(mode)
         }.getOrNull()

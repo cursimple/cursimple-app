@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.util.UUID
@@ -35,6 +37,7 @@ class DataStoreTermProfileRepository(
     private val store = appContext.termProfileStore
     private val listSerializer = ListSerializer(TermProfile.serializer())
     private val terms = SnapshotDecoder(json, listSerializer)
+    private val reviews = SnapshotDecoder(json, MapSerializer(String.serializer(), String.serializer()))
 
     override val termsFlow: Flow<List<TermProfile>> = store.data.map { it[KEY_TERMS_JSON] }
         .distinctUntilChanged()
@@ -80,7 +83,7 @@ class DataStoreTermProfileRepository(
     }
 
     private fun readReviews(prefs: Preferences): Map<String, String> =
-        prefs[KEY_START_REVIEWS]?.let { json.decodeFromString<Map<String, String>>(it) }.orEmpty()
+        prefs[KEY_START_REVIEWS]?.let(reviews::decode).orEmpty()
 
     override suspend fun activeTermId(): String = activeTermIdFlow.first()
 

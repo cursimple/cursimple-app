@@ -217,13 +217,16 @@ fun normalizeTimeOrNull(raw: String): String? {
     }.getOrNull()
 }
 
-private fun String.halfWidthDigitsAndColon(): String = map { ch ->
-    when (ch) {
-        '\uFF1A', '\u2236' -> ':'
-        in '\uFF10'..'\uFF19' -> ch - 0xFEE0
-        else -> ch
-    }
-}.joinToString("")
+private fun String.halfWidthDigitsAndColon(): String {
+    if (all { it < '\u2236' }) return this
+    return CharArray(length) { i ->
+        when (val ch = this[i]) {
+            '\uFF1A', '\u2236' -> ':'
+            in '\uFF10'..'\uFF19' -> ch - 0xFEE0
+            else -> ch
+        }
+    }.concatToString()
+}
 
 /** Parse and normalize timing rows, returning per-row validation errors. */
 fun buildTimingSlots(drafts: List<SlotDraftInput>): TimingDraftResult {
@@ -256,7 +259,7 @@ fun buildTimingSlots(drafts: List<SlotDraftInput>): TimingDraftResult {
             errors += TimingDraftError.TimeFormatInvalid(row)
             return@forEachIndexed
         }
-        if (LocalTime.parse(startTime) >= LocalTime.parse(endTime)) {
+        if (startTime >= endTime) {
             errors += TimingDraftError.TimeOrderReversed(row)
             return@forEachIndexed
         }

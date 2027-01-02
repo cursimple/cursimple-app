@@ -44,7 +44,7 @@ private val MEMO_LINE_PREFIX = Regex("""^( *)(?:- \[([ xX])] |([-*•]) |(\d{1,3
 internal fun parseMemoLine(raw: String, id: Long): MemoLine {
     if (MemoImageRef.parse(raw) != null) return MemoLine(id, MemoLineKind.Image, raw.trim())
     if (MemoDocumentRef.parse(raw) != null) return MemoLine(id, MemoLineKind.Document, raw.trim())
-    if (raw.trim() in setOf("---", "***", "___")) return MemoLine(id, MemoLineKind.Divider)
+    if (isMemoDivider(raw)) return MemoLine(id, MemoLineKind.Divider)
     val match = MEMO_LINE_PREFIX.find(raw) ?: return MemoLine(id, content = raw)
     val indent = match.groupValues[1].length
     val content = raw.substring(match.value.length)

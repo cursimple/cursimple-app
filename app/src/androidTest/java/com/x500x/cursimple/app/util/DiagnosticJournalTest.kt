@@ -72,6 +72,33 @@ class DiagnosticJournalTest {
         assertTrue(plugins.last().endsWith("plugin.latest\nerror\n\tat frame\n"))
     }
 
+    @Test fun startupEventsBeforePreferencesLoadDoNotTrimDisabledLogs() {
+        val previous = List(DiagnosticJournal.MAX_ENTRIES + 1) { "before restart $it\n" }
+        DiagnosticJournal(appLog).use { journal -> journal.append(previous, autoCleanup = false) }
+        DiagnosticJournal(appLog).use { journal ->
+            journal.append(listOf("starting\n"), autoCleanup = null)
+            journal.append(listOf("ready\n"), autoCleanup = false)
+            assertEquals(previous + listOf("starting\n", "ready\n"), journal.recent(Int.MAX_VALUE))
+            journal.trim()
+            assertEquals("before restart 3\n", journal.recent(Int.MAX_VALUE).first())
+        }
+    }
+
+    @Test fun limitedExportsKeepWholeRecentEventsAcrossPagesInChronologicalOrder() {
+        val events = List(800) { "event $it\nException\n\tat frame $it\n" }
+        DiagnosticJournal(appLog).use { journal ->
+            journal.append(events, autoCleanup = false)
+            for (count in listOf(0, 1, 255, 256, 257, 512, 799, 800)) {
+                val expected = events.takeLast(count)
+                val result = journal.recent(expected.sumOf { it.length })
+                if (count < events.size) {
+                    assertTrue(result.first().startsWith("# Earlier diagnostics omitted"))
+                    assertEquals(expected, result.drop(1))
+                } else assertEquals(expected, result)
+            }
+        }
+    }
+
     @Test fun queuedBurstsKeepTheNewestEventsAndDoNotSplitOrLeakExceptionDetails() {
         val sink = AppDiagnosticsFileSink(appLog)
         val limit = DiagnosticJournal.MAX_ENTRIES

@@ -3,12 +3,8 @@ package com.x500x.cursimple.feature.schedule.sharing
 import android.graphics.Bitmap
 import android.graphics.Color
 import com.google.zxing.BarcodeFormat
-import com.google.zxing.BinaryBitmap
-import com.google.zxing.DecodeHintType
 import com.google.zxing.EncodeHintType
-import com.google.zxing.MultiFormatReader
 import com.google.zxing.RGBLuminanceSource
-import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 
@@ -40,17 +36,6 @@ object QrCodeCodec {
         if (width == 0 || height == 0) return null
         val pixels = IntArray(width * height)
         bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
-        val source = RGBLuminanceSource(width, height, pixels)
-        val binary = BinaryBitmap(HybridBinarizer(source))
-        val reader = MultiFormatReader().apply {
-            setHints(
-                mapOf(
-                    DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
-                    DecodeHintType.TRY_HARDER to true,
-                    DecodeHintType.CHARACTER_SET to "UTF-8",
-                ),
-            )
-        }
-        return runCatching { reader.decode(binary).text }.getOrNull()
+        return decodeQrSource(RGBLuminanceSource(width, height, pixels))
     }
 }

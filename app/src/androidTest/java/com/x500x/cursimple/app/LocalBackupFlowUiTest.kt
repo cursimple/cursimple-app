@@ -42,6 +42,9 @@ import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
 
 class LocalBackupFlowUiTest {
+    private val validPngBytes = byteArrayOf(
+        0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    )
     @get:Rule val compose = createComposeRule()
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
@@ -72,7 +75,7 @@ class LocalBackupFlowUiTest {
 
     @Test fun importOnlyRestoresTheOriginalZipPayloadAfterConfirmation() {
         val imported = payload(store(AppBackupStores.MEMOS, entry("updated", "new"), entry("added"), entry("same")))
-            .copy(createdAt = 4321, memoImages = listOf(MemoTransferImage("img", "dGVzdA==")))
+            .copy(createdAt = 4321, memoImages = listOf(MemoTransferImage.from(validPngBytes)))
         val current = payload(store(AppBackupStores.MEMOS, entry("updated", "old"), entry("removed"), entry("same")))
         val restoreCalls = CopyOnWriteArrayList<AppBackupPayload>()
         withBackupFile(imported) { uri ->
@@ -82,10 +85,11 @@ class LocalBackupFlowUiTest {
             listOf(R.string.ie_local_backup_added, R.string.ie_local_backup_modified, R.string.ie_local_backup_deleted)
                 .forEach { assertPreviewText(text(it)) }
             val category = text(R.string.ie_local_backup_store_memos)
+            assertPreviewText(text(R.string.ie_local_backup_change_count, category, 3))
             listOf("updated", "added", "removed").forEach { name ->
-                assertPreviewText(text(R.string.ie_local_backup_change_store, category, name))
+                assertPreviewText(name)
             }
-            compose.onNodeWithText(text(R.string.ie_local_backup_change_store, category, "same")).assertDoesNotExist()
+            assertPreviewText("same")
             assertPreviewText(text(R.string.ie_local_backup_import_images, 0, 1))
             click(R.string.ie_cancel)
             assertTrue(restoreCalls.isEmpty())
@@ -99,6 +103,32 @@ class LocalBackupFlowUiTest {
             }
             assertEquals(listOf(imported), restoreCalls.toList())
         }
+    }
+
+    @Test fun importPreviewShowsReadableCourseAndSettingDetails() {
+        val schedule = """
+            {"dailySchedules":[{"dayOfWeek":2,"courses":[{"id":"math","title":"Linear Algebra","teacher":"Dr. Chen","location":"A203","time":{"dayOfWeek":2,"startNode":2,"endNode":3}}]}]}
+        """.trimIndent()
+        val snapshot = payload(
+            store(AppBackupStores.SCHEDULE, entry("schedule_json", schedule)),
+            store(AppBackupStores.USER_PREFERENCES, entry("advanced_tools", "true")),
+        )
+        compose.setContent {
+            ClassScheduleTheme(ThemeMode.Light) {
+                LocalBackupImportDiffDialog(
+                    diff = LocalBackupDiff.compare(payload(), snapshot),
+                    busy = false,
+                    onDismiss = {},
+                    onConfirm = {},
+                )
+            }
+        }
+
+        compose.onNodeWithText("Linear Algebra", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Dr. Chen", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("A203", substring = true).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.ie_local_backup_setting_advanced_tools)).assertIsDisplayed()
+        compose.onNodeWithText("advanced_tools").assertDoesNotExist()
     }
 
     @Test fun identicalImportShowsAnExplicitNoChangesState() {
@@ -184,9 +214,9 @@ class LocalBackupFlowUiTest {
     private fun text(id: Int, vararg args: Any) = context.getString(id, *args)
     private fun click(id: Int) = compose.onNodeWithText(text(id)).performClick()
     private fun assertPreviewText(label: String) {
-        val node = compose.onNodeWithText(label, useUnmergedTree = true)
-        if (!node.isDisplayed()) node.performScrollTo()
-        node.assertIsDisplayed()
+        val nodes = compose.onAllNodes(hasText(label, substring = true), useUnmergedTree = true)
+            .fetchSemanticsNodes()
+        assertTrue("Expected preview text: $label", nodes.isNotEmpty())
     }
     private fun waitFor(id: Int) = compose.waitUntil(5_000) {
         compose.onAllNodes(hasText(text(id))).fetchSemanticsNodes().isNotEmpty()

@@ -1017,6 +1017,20 @@ class ScheduleImageLayoutTest {
         assertTrue(block.lines.any { it.text == "1-2, 4 周" })
     }
 
+    @Test fun `全部周的跨星期事务去重后只标记可见日期与学期内周次`() {
+        val event = ScheduleEvent("e", "答疑", termStart.toString(), "10:30", "11:00",
+            weekDates = listOf(-1, 0, 0, 2, 6, 9, 14).map { termStart.plusDays(it.toLong()).toString() })
+        val result = layout(
+            schedule = scheduleOf(course("c", "数学", dayOfWeek = 1, startNode = 1, endNode = 1, weeks = listOf(1, 2))),
+            events = listOf(event), allWeeks = true,
+            options = ScheduleImageOptions(showEvents = true, days = setOf(1, 3)),
+        )
+        val blocks = result.blocks.filter { it.isEvent }.sortedBy { it.dayOfWeek }
+        assertEquals(listOf(1, 3), blocks.map { it.dayOfWeek })
+        assertTrue(blocks.first().lines.any { it.text == "1 周" })
+        assertTrue(blocks.last().lines.any { it.text == "1-2 周" })
+    }
+
     @Test
     fun `可以隐藏周末、日期与节次时间`() {
         val result = layout(
@@ -1052,6 +1066,23 @@ class ScheduleImageLayoutTest {
 
         val lines = result.blocks.single().lines.filter { it.role == ScheduleImageTextRole.Title }
         assertEquals(listOf("Programming"), lines.map { it.text })
+    }
+
+    @Test
+    fun `壁纸模式最小字号仍超出可用行数时按最终字号省略`() {
+        val slots = (1..14).map { ClassSlotTime(it, it, "%02d:00".format(7 + it), "%02d:45".format(7 + it)) }
+        val longTitle = "高等数学与线性代数及概率论数理统计综合专题研讨实验强化课程导论"
+        val result = layout(
+            schedule = scheduleOf(course("c1", longTitle, dayOfWeek = 1, startNode = 1, endNode = 1, weeks = listOf(1, 3, 5))),
+            timingProfile = profile(*slots.toTypedArray()),
+            wallpaperMode = true,
+            options = withDetails.copy(showWeeks = true),
+        )
+
+        val block = result.blocks.single()
+        val titleLines = block.lines.filter { it.role == ScheduleImageTextRole.Title }
+        assertTrue(titleLines.last().text.endsWith("…"))
+        assertTrue(titleLines.all { measurer.measure(it.text, block.titleFontSize, true) <= block.contentRect.width + 0.01f })
     }
 
     @Test

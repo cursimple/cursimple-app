@@ -32,7 +32,7 @@ data class MemoDocumentRef(val id: String, val name: String) {
             "mov" to "video/quicktime",
             "webm" to "video/webm",
         )
-        val mimeTypes: Set<String> get() = supportedTypes.values.toSet()
+        val mimeTypes: Set<String> = supportedTypes.values.toSet()
 
         fun mimeFor(name: String): String? = supportedTypes[name.substringAfterLast('.', "").lowercase()]
 
@@ -45,7 +45,10 @@ data class MemoDocumentRef(val id: String, val name: String) {
         fun ids(body: String): Set<String> = body.lineSequence().mapNotNull { parse(it)?.id }.toSet()
 
         fun safeName(raw: String): String? {
-            val name = raw.map { if (it.isISOControl() || it in "\\/[]") '_' else it }.joinToString("").trim()
+            val name = CharArray(raw.length) { i ->
+                val c = raw[i]
+                if (c.isISOControl() || c in "\\/[]") '_' else c
+            }.concatToString().trim()
             val extension = name.substringAfterLast('.', "")
             if (mimeFor(name) == null) return null
             return name.substringBeforeLast('.').take(159 - extension.length).ifBlank { "document" } + "." + extension

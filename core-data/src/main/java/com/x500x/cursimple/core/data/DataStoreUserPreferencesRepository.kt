@@ -15,10 +15,6 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.x500x.cursimple.core.data.AppBackupStores
-import com.x500x.cursimple.core.data.PreferencesStoreSnapshot
-import com.x500x.cursimple.core.data.exportSnapshot
-import com.x500x.cursimple.core.data.restoreSnapshot
 import com.x500x.cursimple.core.kernel.model.HolidayCalendarEntry
 import com.x500x.cursimple.core.kernel.model.HolidayCalendarSettings
 import com.x500x.cursimple.core.kernel.model.SyncedHolidayYear
@@ -35,7 +31,9 @@ import com.x500x.cursimple.core.reminder.model.ReminderAlarmBackend
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.encodeToString
 import com.x500x.cursimple.core.data.navigation.AppLayoutSelection
 import com.x500x.cursimple.core.data.navigation.BottomBarSize
@@ -53,6 +51,11 @@ private val Context.userPreferencesDataStore: DataStore<Preferences> by preferen
     produceMigrations = { listOf(CredentialMigration) },
 )
 private val defaultScheduleBanner = ScheduleBannerPreferences()
+private val cachedHolidaySettings = HolidaySettingsSlot<HolidayCalendarSettings>()
+private val customCourseColorsDecoder = SnapshotDecoder(Json, MapSerializer(String.serializer(), Long.serializer()))
+
+private fun isValidPluginUpdateInterval(hours: Int): Boolean =
+    hours == 1 || hours == 6 || hours == 12 || hours == 24
 
 class DataStoreUserPreferencesRepository(
     context: Context,
@@ -60,6 +63,9 @@ class DataStoreUserPreferencesRepository(
 ) : UserPreferencesRepository {
     private val appContext = context.applicationContext
     private val store = appContext.userPreferencesDataStore
+    private val overridesDecoder = SnapshotDecoder(json, ListSerializer(TemporaryScheduleOverride.serializer()))
+    private val holidayEntriesDecoder = SnapshotDecoder(json, ListSerializer(HolidayCalendarEntry.serializer()))
+    private val syncedHolidayYearsDecoder = SnapshotDecoder(json, ListSerializer(SyncedHolidayYear.serializer()))
     private val decodeLock = Any()
     private var decodedSnapshot: Pair<Preferences, UserPreferences>? = null
 
@@ -104,11 +110,18 @@ class DataStoreUserPreferencesRepository(
             temporaryScheduleOverrides = decodeTemporaryScheduleOverrides(
                 prefs[KEY_TEMPORARY_SCHEDULE_OVERRIDES_JSON],
             ),
-            holidayCalendar = HolidayCalendarSettings(
+            holidayCalendar = cachedHolidaySettings.get(
+                json = json,
                 builtInEnabled = prefs[KEY_HOLIDAY_CALENDAR_BUILT_IN_ENABLED] ?: true,
-                entries = decodeHolidayCalendarEntries(prefs[KEY_HOLIDAY_CALENDAR_ENTRIES_JSON]),
-                syncedYears = decodeSyncedHolidayYears(prefs[KEY_HOLIDAY_CALENDAR_SYNCED_JSON]),
-            ),
+                entriesRaw = prefs[KEY_HOLIDAY_CALENDAR_ENTRIES_JSON],
+                syncedRaw = prefs[KEY_HOLIDAY_CALENDAR_SYNCED_JSON],
+            ) {
+                HolidayCalendarSettings(
+                    builtInEnabled = prefs[KEY_HOLIDAY_CALENDAR_BUILT_IN_ENABLED] ?: true,
+                    entries = decodeHolidayCalendarEntries(prefs[KEY_HOLIDAY_CALENDAR_ENTRIES_JSON]),
+                    syncedYears = decodeSyncedHolidayYears(prefs[KEY_HOLIDAY_CALENDAR_SYNCED_JSON]),
+                )
+            },
             skipRemindersOnHoliday = prefs[KEY_SKIP_REMINDERS_ON_HOLIDAY] ?: true,
             alarmKeepAliveEnabled = prefs[KEY_ALARM_KEEP_ALIVE] ?: true,
             notificationPermissionStartupAsked = prefs[KEY_NOTIFICATION_PERMISSION_ASKED] ?: false,
@@ -131,11 +144,11 @@ class DataStoreUserPreferencesRepository(
             alarmAlertMode = prefs[KEY_ALARM_ALERT_MODE]
                 ?.let { runCatching { AlarmAlertMode.valueOf(it) }.getOrNull() }
                 ?: AlarmAlertMode.RingAndVibrate,
-            alarmRingDurationSeconds = (prefs[KEY_ALARM_RING_DURATION_SECONDS] ?: DEFAULT_RING_DURATION_SECONDS)
+            alarmRingDurationSeconds = (prefs[KEY_ALARM_RING_DURATION_SECONDS] ?: DEFAULT_APP_ALARM_RING_DURATION_SECONDS)
                 .coerceIn(MIN_RING_DURATION_SECONDS, MAX_RING_DURATION_SECONDS),
-            alarmRepeatIntervalSeconds = (prefs[KEY_ALARM_REPEAT_INTERVAL_SECONDS] ?: DEFAULT_REPEAT_INTERVAL_SECONDS)
+            alarmRepeatIntervalSeconds = (prefs[KEY_ALARM_REPEAT_INTERVAL_SECONDS] ?: DEFAULT_APP_ALARM_REPEAT_INTERVAL_SECONDS)
                 .coerceIn(MIN_REPEAT_INTERVAL_SECONDS, MAX_REPEAT_INTERVAL_SECONDS),
-            alarmRepeatCount = (prefs[KEY_ALARM_REPEAT_COUNT] ?: DEFAULT_REPEAT_COUNT)
+            alarmRepeatCount = (prefs[KEY_ALARM_REPEAT_COUNT] ?: DEFAULT_APP_ALARM_REPEAT_COUNT)
                 .coerceIn(MIN_REPEAT_COUNT, MAX_REPEAT_COUNT),
             autoSilence = prefs.toAutoSilencePreferences(),
             classNotice = prefs.toClassNoticePreferences(),
@@ -150,7 +163,7 @@ class DataStoreUserPreferencesRepository(
             updatePopupEnabled = prefs[KEY_UPDATE_POPUP_ENABLED] ?: false,
             pluginAutoUpdateCheckEnabled = prefs[KEY_PLUGIN_AUTO_UPDATE_CHECK] ?: true,
             pluginUpdateBadgeEnabled = prefs[KEY_PLUGIN_UPDATE_BADGE] ?: true,
-            pluginUpdateCheckIntervalHours = prefs[KEY_PLUGIN_UPDATE_INTERVAL]?.takeIf { it in listOf(1, 6, 12, 24) } ?: 6,
+            pluginUpdateCheckIntervalHours = prefs[KEY_PLUGIN_UPDATE_INTERVAL]?.takeIf(::isValidPluginUpdateInterval) ?: 6,
             betaUpdatesEnabled = prefs[KEY_BETA_UPDATES_ENABLED] ?: false,
             lastSeenVersionCode = prefs[KEY_LAST_SEEN_VERSION_CODE] ?: 0,
             announcementAutoPlayEnabled = prefs[KEY_ANNOUNCEMENT_AUTO_PLAY_ENABLED] ?: false,
@@ -531,7 +544,7 @@ class DataStoreUserPreferencesRepository(
     }
 
     override suspend fun setPluginTimetableRowVisible(pluginId: String, rowId: String, visible: Boolean) {
-        require(pluginId.isNotBlank() && rowId.matches(Regex("[A-Za-z0-9_.-]{1,64}")))
+        require(pluginId.isNotBlank() && rowId.matches(pluginTimetableRowIdPattern))
         store.edit { prefs ->
             val current = decodePluginTimetableRows(prefs[KEY_PLUGIN_TIMETABLE_ROWS].orEmpty())
             val rows = current[pluginId].orEmpty() + (rowId to visible)
@@ -750,7 +763,7 @@ class DataStoreUserPreferencesRepository(
         store.edit { prefs -> prefs[KEY_UPDATE_POPUP_ENABLED] = enabled }
     }
     override suspend fun setPluginUpdateOptions(autoCheck: Boolean, badge: Boolean, intervalHours: Int) {
-        require(intervalHours in listOf(1, 6, 12, 24))
+        require(isValidPluginUpdateInterval(intervalHours))
         store.edit { prefs ->
             prefs[KEY_PLUGIN_AUTO_UPDATE_CHECK] = autoCheck
             prefs[KEY_PLUGIN_UPDATE_BADGE] = badge
@@ -1097,23 +1110,14 @@ class DataStoreUserPreferencesRepository(
         store.edit { prefs -> prefs.remove(KEY_HOLIDAY_CALENDAR_SYNCED_JSON) }
     }
 
-    private fun decodeSyncedHolidayYears(raw: String?): List<SyncedHolidayYear> {
-        return raw
-            ?.let { value -> runCatching { json.decodeFromString<List<SyncedHolidayYear>>(value) }.getOrNull() }
-            .orEmpty()
-    }
+    private fun decodeSyncedHolidayYears(raw: String?): List<SyncedHolidayYear> =
+        syncedHolidayYearsDecoder.decodeOrNull(raw).orEmpty()
 
-    private fun decodeHolidayCalendarEntries(raw: String?): List<HolidayCalendarEntry> {
-        return raw
-            ?.let { value -> runCatching { json.decodeFromString<List<HolidayCalendarEntry>>(value) }.getOrNull() }
-            .orEmpty()
-    }
+    private fun decodeHolidayCalendarEntries(raw: String?): List<HolidayCalendarEntry> =
+        holidayEntriesDecoder.decodeOrNull(raw).orEmpty()
 
-    private fun decodeTemporaryScheduleOverrides(raw: String?): List<TemporaryScheduleOverride> {
-        return raw
-            ?.let { value -> runCatching { json.decodeFromString<List<TemporaryScheduleOverride>>(value) }.getOrNull() }
-            .orEmpty()
-    }
+    private fun decodeTemporaryScheduleOverrides(raw: String?): List<TemporaryScheduleOverride> =
+        overridesDecoder.decodeOrNull(raw).orEmpty()
 
     private fun Preferences.toScheduleTextStyle(): ScheduleTextStylePreferences {
         return ScheduleTextStylePreferences(
@@ -1535,9 +1539,6 @@ class DataStoreUserPreferencesRepository(
         val KEY_CLASS_NOTICE_EXAM_ALERT_ENABLED = booleanPreferencesKey("class_notice_exam_alert_enabled")
         val KEY_CLASS_NOTICE_EXAM_ALERT_ADVANCE_MINUTES = intPreferencesKey("class_notice_exam_alert_advance_minutes")
 
-        const val DEFAULT_RING_DURATION_SECONDS = DEFAULT_APP_ALARM_RING_DURATION_SECONDS
-        const val DEFAULT_REPEAT_INTERVAL_SECONDS = DEFAULT_APP_ALARM_REPEAT_INTERVAL_SECONDS
-        const val DEFAULT_REPEAT_COUNT = DEFAULT_APP_ALARM_REPEAT_COUNT
         const val MIN_RING_DURATION_SECONDS = 5
         const val MAX_RING_DURATION_SECONDS = 600
         const val MIN_REPEAT_INTERVAL_SECONDS = 5
@@ -1671,7 +1672,9 @@ class DataStoreUserPreferencesRepository(
 
         internal fun decodeCustomCourseColors(str: String?): Map<String, Long> {
             if (str.isNullOrBlank()) return emptyMap()
-            runCatching { Json.decodeFromString<Map<String, Long>>(str) }.getOrNull()?.let { return it }
+            if (str.trimStart().startsWith('{')) {
+                customCourseColorsDecoder.decodeOrNull(str)?.let { return it }
+            }
             // Keep reading legacy id=argb entries; the next edit writes the whole map as JSON.
             return str.split(";").mapNotNull { entry ->
                 val parts = entry.split("=")

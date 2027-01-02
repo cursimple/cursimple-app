@@ -6,10 +6,6 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.x500x.cursimple.core.data.AppBackupStores
-import com.x500x.cursimple.core.data.PreferencesStoreSnapshot
-import com.x500x.cursimple.core.data.exportSnapshot
-import com.x500x.cursimple.core.data.restoreSnapshot
 import com.x500x.cursimple.core.data.term.TermProfileRepository
 import com.x500x.cursimple.core.kernel.model.CourseItem
 import kotlinx.coroutines.Dispatchers
@@ -34,6 +30,7 @@ class DataStoreManualCourseRepository(
     private val serializer = ListSerializer(CourseItem.serializer())
     private val activeCourses = SnapshotDecoder(json, serializer)
     private val deletedSerializer = ListSerializer(DeletedCourse.serializer())
+    private val deletedCourses = SnapshotDecoder(json, deletedSerializer)
 
     private val activeCoursesJson = if (termProfileRepository != null) {
         combine(store.data, termProfileRepository.activeTermIdFlow) { prefs, termId ->
@@ -84,7 +81,7 @@ class DataStoreManualCourseRepository(
         }
     } else store.data.map { mapOf("" to coursesJson(it, "")) })
         .distinctUntilChanged()
-        .map { courses -> courses.mapValues { decode(it.value) } }
+        .decodeTermCatalog(::decode)
         .flowOn(Dispatchers.Default)
 
     override suspend fun updateCourse(course: CourseItem) {
@@ -211,9 +208,7 @@ class DataStoreManualCourseRepository(
         decodeDeleted(prefs[KEY_DELETED_COURSES])
 
     private fun decodeDeleted(raw: String?): List<DeletedCourse> =
-        runCatching {
-            raw?.let { json.decodeFromString(deletedSerializer, it) }.orEmpty()
-        }.getOrDefault(emptyList())
+        deletedCourses.decodeOrNull(raw).orEmpty()
 
     override suspend fun removeFromLibrary(termId: String, selectedIds: Set<String>, syncedCourses: List<CourseItem>) {
         if (selectedIds.isEmpty()) return
@@ -275,8 +270,7 @@ class DataStoreManualCourseRepository(
     private fun decode(prefs: Preferences, termId: String): List<CourseItem> =
         decode(coursesJson(prefs, termId))
 
-    private fun decode(raw: String?): List<CourseItem> =
-        raw?.let { runCatching { json.decodeFromString(serializer, it) }.getOrNull() }.orEmpty()
+    private fun decode(raw: String?): List<CourseItem> = activeCourses.decodeOrNull(raw).orEmpty()
 
     private fun coursesKey(termId: String) = stringPreferencesKey(coursesBucketKey(termId))
 

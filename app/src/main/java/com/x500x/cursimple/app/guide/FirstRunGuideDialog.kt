@@ -29,6 +29,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.EventNote
 import androidx.compose.material.icons.rounded.AccessTime
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Notifications
@@ -86,6 +88,7 @@ import com.x500x.cursimple.core.kernel.model.CourseTimeSlot
 import com.x500x.cursimple.core.kernel.time.ScheduleRowFitMode
 import com.x500x.cursimple.core.kernel.time.WeekStartDay
 import com.x500x.cursimple.feature.plugin.ui.AppOutlinedButton
+import com.x500x.cursimple.feature.plugin.ui.AppCircleIconButton
 import com.x500x.cursimple.feature.schedule.ScheduleAppearancePreview
 import com.x500x.cursimple.feature.schedule.ScheduleViewMode
 import com.x500x.cursimple.feature.schedule.theme.coursePaletteForStyle
@@ -230,7 +233,7 @@ internal fun FirstRunGuideDialog(
                             GuidePage.Layout -> LayoutOptions(preferences, actions)
                             GuidePage.Daily -> DailyOptions(preferences, actions)
                             GuidePage.Reminders -> ReminderOptions(preferences, actions)
-                            GuidePage.Demos -> GuideDemos(active = pager.settledPage == index)
+                            GuidePage.Demos -> GuideDemos(active = pager.settledPage == index, layout = effectiveLayout)
                         }
                     }
                 }
@@ -500,39 +503,71 @@ private fun ReminderOptions(preferences: UserPreferences, actions: GuidePreferen
 }
 
 @Composable
-private fun GuideDemos(active: Boolean) {
-    val demos = remember { firstRunGuideSteps() }
-    var selected by rememberSaveable { mutableIntStateOf(1) }
-    GuideOptionGroup(
-        title = null,
-        options = listOf(
-            0 to R.string.guide_demo_schedule,
-            1 to R.string.guide_demo_import,
-            2 to R.string.guide_demo_manage,
-            3 to R.string.settings_dest_class_notice,
-        ),
-        selection = selected,
-        onSelect = { selected = it },
-    )
-    val demo = demos[selected]
-    Text(stringResource(demo.bodyRes), style = MaterialTheme.typography.bodyMedium)
+private fun GuideDemos(active: Boolean, layout: AppLayoutSelection?) {
+    var step by rememberSaveable { mutableStateOf(GuideStep.Schedule) }
+    var paused by rememberSaveable { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    val large = LocalDensity.current.fontScale > 1.15f
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns = if (large || maxWidth < 324.dp) 2 else 4
+        Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            GuideStep.entries.chunked(columns).forEach { group ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    group.forEach { option ->
+                        val selected = step == option
+                        Surface(
+                            selected = selected,
+                            onClick = { step = option },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("guide-demo-${option.ordinal}"),
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (selected) colors.primary else colors.surfaceContainer,
+                            contentColor = if (selected) colors.onPrimary else colors.onSurfaceVariant,
+                        ) {
+                            Box(Modifier.padding(horizontal = 4.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+                                Text(stringResource(option.tabRes), style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Surface(
-            modifier = Modifier.widthIn(max = 164.dp).fillMaxWidth().aspectRatio(720f / 1516f),
-            shape = RoundedCornerShape(16.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        ) {
-            androidx.compose.runtime.key(demo.animationRes) {
+        Surface(Modifier.widthIn(max = if (large) 252.dp else 400.dp).fillMaxWidth().aspectRatio(320f / 224f),
+            shape = RoundedCornerShape(24.dp), color = colors.surfaceContainerLow) {
+            androidx.compose.runtime.key(step) {
                 GuideAnimation(
-                    resource = demo.animationRes,
-                    poster = demo.posterRes,
+                    step = step,
                     active = active,
-                    description = stringResource(R.string.guide_animation_description, stringResource(demo.titleRes)),
-                    modifier = Modifier.fillMaxSize().testTag("first-run-animation-$selected"),
+                    paused = paused,
+                    bottomBar = layout != null,
+                    nested = layout != null && when (step) {
+                        GuideStep.Manage -> com.x500x.cursimple.core.data.navigation.NavDestination.Courses !in layout.items
+                        GuideStep.Reminder -> com.x500x.cursimple.core.data.navigation.NavDestination.Reminders !in layout.items
+                        else -> false
+                    },
+                    description = stringResource(R.string.guide_animation_description, stringResource(step.titleRes)),
+                    modifier = Modifier.fillMaxSize().testTag("first-run-animation-${step.ordinal}"),
                 )
             }
         }
     }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(step.titleRes), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold)
+        AppCircleIconButton(
+            onClick = { paused = !paused },
+            modifier = Modifier.testTag("guide-demo-playback"),
+        ) {
+            Icon(
+                if (paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                stringResource(if (paused) R.string.guide_demo_play else R.string.guide_demo_pause),
+            )
+        }
+    }
+    Text(stringResource(step.bodyRes), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
 }
 
 @Composable

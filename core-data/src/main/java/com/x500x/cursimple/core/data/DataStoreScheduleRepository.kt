@@ -6,10 +6,6 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.x500x.cursimple.core.data.AppBackupStores
-import com.x500x.cursimple.core.data.PreferencesStoreSnapshot
-import com.x500x.cursimple.core.data.exportSnapshot
-import com.x500x.cursimple.core.data.restoreSnapshot
 import com.x500x.cursimple.core.data.term.TermProfileRepository
 import com.x500x.cursimple.core.kernel.model.TermSchedule
 import com.x500x.cursimple.core.kernel.model.TermTimingProfile
@@ -59,7 +55,7 @@ class DataStoreScheduleRepository(
         }
     } else store.data.map { mapOf("" to scheduleJson(it, "")) })
         .distinctUntilChanged()
-        .map { schedules -> schedules.mapValues { decodeSchedule(it.value) } }
+        .decodeTermCatalog(::decodeSchedule)
         .flowOn(Dispatchers.Default)
 
     override val lastUsernameFlow: Flow<String> = store.data
@@ -123,8 +119,7 @@ class DataStoreScheduleRepository(
     private fun decodeSchedule(preferences: Preferences, termId: String): TermSchedule? =
         decodeSchedule(scheduleJson(preferences, termId))
 
-    private fun decodeSchedule(raw: String?): TermSchedule? =
-        raw?.let { runCatching { json.decodeFromString<TermSchedule>(it) }.getOrNull() }
+    private fun decodeSchedule(raw: String?): TermSchedule? = activeSchedule.decodeOrNull(raw)
 
     suspend fun migrateLegacyScheduleIfNeeded(targetTermId: String) {
         if (targetTermId.isBlank()) return

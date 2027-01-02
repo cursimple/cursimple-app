@@ -1559,24 +1559,48 @@ private fun PluginCard(
         val homeAction = if (hasHome && onOpenHome != null) onOpenHome else null
         val settingsAction = if (declaredRows.isNotEmpty() && onOpenScheduleSettings != null) onOpenScheduleSettings else null
         if (homeAction != null || settingsAction != null) {
+            val homeLabel = stringResource(R.string.plugin_home_title)
+            val settingsLabel = stringResource(R.string.plugin_timetable_settings_title)
+            val pairPadding = PaddingValues(horizontal = 10.dp)
             val homeButton = @Composable { mod: Modifier ->
-                AppOutlinedButton(onClick = homeAction!!, modifier = mod.testTag("plugin-home:${plugin.installKey}")) {
-                    Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.plugin_home_title), maxLines = 1, softWrap = false)
+                AppOutlinedButton(
+                    onClick = homeAction!!,
+                    modifier = mod.testTag("plugin-home:${plugin.installKey}"),
+                    contentPadding = pairPadding,
+                ) {
+                    Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        homeLabel,
+                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
             val settingsButton = @Composable { mod: Modifier ->
-                AppOutlinedButton(onClick = settingsAction!!, modifier = mod.testTag("plugin-settings:${plugin.installKey}")) {
-                    Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.plugin_timetable_settings_title), maxLines = 1, softWrap = false)
+                AppOutlinedButton(
+                    onClick = settingsAction!!,
+                    modifier = mod.testTag("plugin-settings:${plugin.installKey}"),
+                    contentPadding = pairPadding,
+                ) {
+                    Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        settingsLabel,
+                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
-            // Side by side like the reference; narrow cards or large text stack them so labels stay whole.
+            // Side by side when labels fit; narrow cards or long localized labels stack cleanly.
             BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val baseMinWidth = if (homeLabel.length > 8 || settingsLabel.length > 8) 320f else PLUGIN_CARD_PAIR_MIN_WIDTH_DP
                 val sideBySide = homeAction != null && settingsAction != null &&
-                    maxWidth >= (PLUGIN_CARD_PAIR_MIN_WIDTH_DP * LocalDensity.current.fontScale).dp
+                    maxWidth >= (baseMinWidth * LocalDensity.current.fontScale).dp
                 if (sideBySide) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         homeButton(Modifier.weight(1f))
@@ -2337,6 +2361,7 @@ private fun DetailActionButtonText(text: String) {
         style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
         fontWeight = FontWeight.Bold,
         maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
     )
 }
 

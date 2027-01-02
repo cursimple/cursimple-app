@@ -70,6 +70,9 @@ fun AddCourseDialog(
     initialScheduleType: ScheduleItemType = ScheduleItemType.Course,
     defaultDate: LocalDate? = null,
     termStartDate: LocalDate? = null,
+    contextWeek: Int? = null,
+    contextDate: LocalDate? = defaultDate,
+    onPreviewSchedule: (() -> Unit)? = null,
     editMode: CourseEditMode = CourseEditMode.Slot,
     editHint: String? = null,
     onConfirmBatch: (List<CourseItem>) -> Unit = { courses -> courses.forEach(onConfirm) },
@@ -104,9 +107,6 @@ fun AddCourseDialog(
     var eventPickedWeeks by rememberSaveable { mutableStateOf(emptyList<Int>()) }
     var eventAppearance by rememberSaveable(stateSaver = ItemAppearanceSaver) { mutableStateOf(ItemAppearance()) }
     var eventSubmitted by remember { mutableStateOf(false) }
-
-    val reuse = rememberCourseReuseValues(existingCourses)
-    val locationOptions = remember(reuse.locations) { reuse.locations.map { CourseReuseOption(it) } }
 
     val isEventMode = initial == null && scheduleType == ScheduleItemType.Event && onConfirmEvent != null
 
@@ -208,9 +208,44 @@ fun AddCourseDialog(
                     }
                 }
 
+                if (contextWeek != null && contextDate != null) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("add-course-context"),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    R.string.schedule_add_course_context,
+                                    contextWeek,
+                                    contextDate.monthValue,
+                                    contextDate.dayOfMonth,
+                                ),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.weight(1f),
+                            )
+                            onPreviewSchedule?.let { preview ->
+                                AppOutlinedButton(
+                                    onClick = preview,
+                                    modifier = Modifier.testTag("add-course-preview"),
+                                ) { Text(stringResource(R.string.schedule_add_course_preview)) }
+                            }
+                        }
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(12.dp))
 
                 if (isEventMode) {
+                    val reuse = rememberCourseReuseValues(existingCourses)
+                    val locationOptions = remember(reuse.locations) { reuse.locations.map { CourseReuseOption(it) } }
                     ScheduleEventEditForm(
                         title = sharedTitle,
                         onTitleChange = { sharedTitle = it },

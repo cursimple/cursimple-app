@@ -3,7 +3,7 @@ package com.x500x.cursimple.app.reminder
 import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
-import com.x500x.cursimple.app.AppContainer
+import com.x500x.cursimple.app.ClassScheduleApplication
 import com.x500x.cursimple.core.reminder.logging.ReminderLogger
 import com.x500x.cursimple.core.reminder.model.ReminderSyncReason
 import kotlinx.coroutines.Dispatchers
@@ -27,7 +27,7 @@ class DailyGuardWorker(
                 mapOf("worker" to WORKER_NAME),
             )
 
-            val appContainer = getAppContainer()
+            val appContainer = (applicationContext as ClassScheduleApplication).appContainer
 
             appContainer.refreshScheduleOutputs(recreateAppManagedAlarms = true)
 
@@ -72,13 +72,6 @@ class DailyGuardWorker(
             // Retry failed daily maintenance.
             Result.retry()
         }
-    }
-
-    private fun getAppContainer(): AppContainer {
-        val application = applicationContext.applicationContext
-        val appField = application.javaClass.getDeclaredField("appContainer")
-        appField.isAccessible = true
-        return appField.get(application) as AppContainer
     }
 
     companion object {

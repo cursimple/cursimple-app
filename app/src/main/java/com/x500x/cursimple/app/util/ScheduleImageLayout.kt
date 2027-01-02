@@ -9,11 +9,12 @@ import com.x500x.cursimple.core.kernel.model.ScheduleEvent
 import com.x500x.cursimple.core.kernel.model.TemporaryScheduleOverride
 import com.x500x.cursimple.core.kernel.model.TermSchedule
 import com.x500x.cursimple.core.kernel.model.TermTimingProfile
+import com.x500x.cursimple.core.kernel.model.ScheduleAdjustmentIndex
 import com.x500x.cursimple.core.kernel.model.coursesOfDay
 import com.x500x.cursimple.core.kernel.model.filterTemporaryCancelledCourses
 import com.x500x.cursimple.core.kernel.model.coursesMovedTo
-import com.x500x.cursimple.core.kernel.model.isCourseMovedAwayFrom
-import com.x500x.cursimple.core.kernel.model.isTermWeekNumberActive
+import com.x500x.cursimple.core.kernel.model.courseIdMovedAwayOn
+import com.x500x.cursimple.core.kernel.model.isActiveInTermWeekNumber
 import com.x500x.cursimple.core.kernel.model.occurrencesOn
 import com.x500x.cursimple.core.kernel.model.locationForWeek
 import com.x500x.cursimple.core.kernel.model.teacherForWeek
@@ -258,7 +259,11 @@ object ScheduleImageLayout {
 
     /** Steps tried, largest first, when [ScheduleImageMetrics.fitBlockText] is on. */
     private val FIT_SCALES = floatArrayOf(1f, 0.9f, 0.8f, 0.72f, 0.64f, 0.56f)
+    private val KEEP_WORDS_ONLY = booleanArrayOf(true)
+    private val KEEP_WORDS_PASSES = booleanArrayOf(true, false)
     private val LATIN_WORD = Regex("[A-Za-z0-9'&.-]+")
+
+    private class FittedTitle(val scale: Float, val lines: List<String>?)
 
     private data class PlacedCourse(
         val course: CourseItem,
@@ -300,8 +305,15 @@ object ScheduleImageLayout {
         resolveTermWeekNumber(termStartDate, date).coerceAtLeast(1)
 
     fun maxWeekNumber(schedule: TermSchedule?, manualCourses: List<CourseItem>): Int {
-        val all = (1..7).flatMap { schedule?.coursesOfDay(it).orEmpty() } + manualCourses
-        val declared = all.mapNotNull { it.weeks.maxOrNull() }.maxOrNull()
+        var declared: Int? = null
+        fun include(courses: List<CourseItem>) {
+            for (course in courses) {
+                val last = course.weeks.maxOrNull() ?: continue
+                declared = maxOf(declared ?: last, last)
+            }
+        }
+        if (schedule != null) for (day in 1..7) include(schedule.coursesOfDay(day))
+        include(manualCourses)
         return (declared ?: DEFAULT_WEEK_COUNT).coerceAtLeast(1)
     }
 
@@ -343,11 +355,12 @@ object ScheduleImageLayout {
         val columns = columnDayOfWeeks(weekStart = weekStartDay, weekendVisible = true, saturdayVisible = true)
             .filter { it in chosenDays }
         val dayDates = columns.associateWith { columnDate(displayWeekStart, it) }
+        val adjustments = if (allWeeks || overrides.isEmpty()) null else ScheduleAdjustmentIndex(overrides)
         val resolutions = dayDates.mapValues { (_, date) ->
             if (allWeeks) {
                 ScheduleDayResolution(date = date, sourceDate = date, isHoliday = false, holidayName = null)
             } else {
-                resolveScheduleDay(date, overrides, holidayCalendar)
+                adjustments?.resolve(date, holidayCalendar) ?: resolveScheduleDay(date, overrides, holidayCalendar)
             }
         }
 
@@ -358,6 +371,15 @@ object ScheduleImageLayout {
             schedule?.coursesOfDay(day).orEmpty().visibleScheduleCourses().filter { it.included() }
         }
         val visibleManual = manualCourses.visibleScheduleCourses().filter { it.included() }
+        val courseById = HashMap<String, CourseItem>()
+        for (day in 1..DAYS_PER_WEEK) {
+            for (course in importedByDay[day].orEmpty()) {
+                if (course.id !in courseById) courseById[course.id] = course
+            }
+        }
+        for (course in visibleManual) {
+            if (course.id !in courseById) courseById[course.id] = course
+        }
 
         val coursesByDay = columns.associateWith { day ->
             collectDay(
@@ -367,25 +389,30 @@ object ScheduleImageLayout {
                 importedByDay = importedByDay,
                 visibleManual = visibleManual,
                 overrides = overrides,
+                adjustments = adjustments,
+                courseById = courseById,
                 slots = slots,
                 allWeeks = allWeeks,
             )
         }
-        val eventsByDay = if (options.showEvents) {
-            collectEvents(events, columns, dayDates, termStartDate, allWeeks, maxWeekNumber(schedule, manualCourses))
+        val eventsByDay = if (options.showEvents && events.isNotEmpty()) {
+            val maxWeek = if (allWeeks) maxWeekNumber(schedule, manualCourses) else safeWeek
+            collectEvents(events, columns, dayDates, termStartDate, allWeeks, maxWeek)
         } else {
             emptyMap()
         }
 
         // Configured periods plus bands for events outside them; empty periods stay visible.
-        val rowSpecs = buildRows(
-            slots,
-            eventsByDay.values.flatten().mapNotNull { entry ->
-                val start = entry.event.startMinute ?: return@mapNotNull null
-                val end = entry.event.endMinute ?: return@mapNotNull null
-                start to end
-            },
-        )
+        val eventRanges = if (eventsByDay.isEmpty()) emptyList() else buildList {
+            for (entries in eventsByDay.values) {
+                for (entry in entries) {
+                    val start = entry.event.startMinute ?: continue
+                    val end = entry.event.endMinute ?: continue
+                    add(start to end)
+                }
+            }
+        }
+        val rowSpecs = buildRows(slots, eventRanges)
         val slotRow = IntArray(slots.size)
         rowSpecs.forEachIndexed { index, row -> if (!row.isGap) slotRow[row.slotIndex] = index }
         val detailWeek = if (allWeeks) null else safeWeek
@@ -666,21 +693,32 @@ object ScheduleImageLayout {
         allWeeks: Boolean,
         maxWeek: Int,
     ): Map<Int, List<EventEntry>> {
-        if (events.isEmpty()) return emptyMap()
         if (!allWeeks) {
             return columns.associateWith { day ->
                 events.occurrencesOn(dayDates.getValue(day)).map { EventEntry(it, emptyList()) }
             }
         }
+        // A picked-date event can span multiple weekdays. Keep its week numbers per visible day.
         val firstMonday = weekStartDate(termStartDate, 1)
-        return columns.associateWith { day ->
-            events.mapNotNull { event ->
-                val weeks = (1..maxWeek).filter { week ->
-                    event.occursOn(firstMonday.plusWeeks(week - 1L).plusDays(day - 1L))
+        val result = columns.associateWith { ArrayList<EventEntry>() }
+        val weeks = arrayOfNulls<MutableList<Int>>(7)
+        for (event in events) {
+            event.forEachOccurrenceOffset(firstMonday, maxWeek * 7L) { offset ->
+                val index = (offset % 7).toInt()
+                if (index + 1 in result) {
+                    val day = weeks[index] ?: ArrayList<Int>().also { weeks[index] = it }
+                    day.add((offset / 7).toInt() + 1)
                 }
-                weeks.takeIf { it.isNotEmpty() }?.let { EventEntry(event, it) }
-            }.sortedWith(compareBy({ it.event.startMinute }, { it.event.title }))
+            }
+            for (day in columns) {
+                val hits = weeks[day - 1] ?: continue
+                result.getValue(day).add(EventEntry(event, hits))
+                weeks[day - 1] = null
+            }
         }
+        val order = compareBy<EventEntry>({ it.event.startLocalTime }, { it.event.title })
+        for (day in result.values) day.sortWith(order)
+        return result
     }
 
     /** Events overlapping no period get a band between the neighbouring periods, as on the timetable. */
@@ -771,10 +809,10 @@ object ScheduleImageLayout {
     }
 
     private fun clockMinute(raw: String): Int? {
-        val parts = raw.trim().split(':')
-        if (parts.size != 2) return null
-        val hour = parts[0].toIntOrNull() ?: return null
-        val minute = parts[1].toIntOrNull() ?: return null
+        val colon = raw.indexOf(':')
+        if (colon <= 0 || raw.indexOf(':', colon + 1) >= 0) return null
+        val hour = raw.substring(0, colon).trim().toIntOrNull() ?: return null
+        val minute = raw.substring(colon + 1).trim().toIntOrNull() ?: return null
         if (hour !in 0..23 || minute !in 0..59) return null
         return hour * 60 + minute
     }
@@ -789,19 +827,20 @@ object ScheduleImageLayout {
         importedByDay: Map<Int, List<CourseItem>>,
         visibleManual: List<CourseItem>,
         overrides: List<TemporaryScheduleOverride>,
+        adjustments: ScheduleAdjustmentIndex?,
+        courseById: Map<String, CourseItem>,
         slots: List<ClassSlotTime>,
         allWeeks: Boolean,
     ): List<PlacedCourse> {
+        val dayOverrides = adjustments?.rulesTouching(date) ?: overrides
         if (resolution.isHoliday) {
             return placeCourses(
                 coursesMovedTo(
                     date = date,
-                    overrides = overrides,
-                    courseById = { id ->
-                        (importedByDay.values.flatten() + visibleManual).firstOrNull { it.id == id }
-                    },
+                    overrides = dayOverrides,
+                    courseById = courseById::get,
                     isOriginallyActive = { course, from ->
-                        isTermWeekNumberActive(resolveTermWeekNumber(termStartDate, from), course.weeks)
+                        course.isActiveInTermWeekNumber(resolveTermWeekNumber(termStartDate, from))
                     },
                 ),
                 slots,
@@ -816,28 +855,29 @@ object ScheduleImageLayout {
         } else {
             // Resolve the source day per course after partial swaps.
             val ownDay = date.dayOfWeek.value
+            val movedAwayIds: Set<String> = if (dayOverrides.isEmpty()) emptySet() else buildSet {
+                for (rule in dayOverrides) rule.courseIdMovedAwayOn(date)?.let { add(it) }
+            }
             val pool = (
                 importedByDay[sourceDay].orEmpty() + importedByDay[ownDay].orEmpty() +
                     visibleManual.filter { it.time.dayOfWeek == sourceDay || it.time.dayOfWeek == ownDay }
                 ).distinct()
-                .filterNot { isCourseMovedAwayFrom(date, it, overrides) }
+                .filterNot { it.id in movedAwayIds }
             val movedIn = coursesMovedTo(
                 date = date,
-                overrides = overrides,
-                courseById = { id ->
-                    (importedByDay.values.flatten() + visibleManual).firstOrNull { it.id == id }
-                },
+                overrides = dayOverrides,
+                courseById = courseById::get,
                 isOriginallyActive = { course, from ->
-                    isTermWeekNumberActive(resolveTermWeekNumber(termStartDate, from), course.weeks)
+                    course.isActiveInTermWeekNumber(resolveTermWeekNumber(termStartDate, from))
                 },
             )
             filterTemporaryCancelledCourses(
                 date = date,
                 courses = pool,
-                overrides = overrides,
+                overrides = dayOverrides,
             ).filter { course ->
                 val courseSource = resolution.sourceDateFor(course) ?: return@filter false
-                isTermWeekNumberActive(resolveTermWeekNumber(termStartDate, courseSource), course.weeks)
+                course.isActiveInTermWeekNumber(resolveTermWeekNumber(termStartDate, courseSource))
             } + movedIn
         }
 
@@ -941,15 +981,20 @@ object ScheduleImageLayout {
     ): ScheduleImageBlock {
         val rect = laneRect(columnLeft, laneIndex, laneWidth, geometry, item.rowStart, item.rowEnd, metrics)
         val content = rect.inset(metrics.blockPadding)
-        @Suppress("NAME_SHADOWING")
-        val scale = fittedScale(item.title, item.details, content, scale, metrics, measurer)
-        val titleFontSize = metrics.titleFontSize * scale
-        val detailFontSize = metrics.detailFontSize * scale
-        val titleLineHeight = metrics.titleLineHeight * scale
-        val detailLineHeight = metrics.detailLineHeight * scale
+        val usableDetails = item.details.mapNotNull { it.trim().takeIf(String::isNotEmpty) }
+        val fitted = if (metrics.fitBlockText) {
+            fittedTitle(item.title, usableDetails, content, scale, metrics, measurer)
+        } else {
+            null
+        }
+        val effectiveScale = fitted?.scale ?: scale
+        val titleFontSize = metrics.titleFontSize * effectiveScale
+        val detailFontSize = metrics.detailFontSize * effectiveScale
+        val titleLineHeight = metrics.titleLineHeight * effectiveScale
+        val detailLineHeight = metrics.detailLineHeight * effectiveScale
         val lines = composeBlockLines(
             title = item.title,
-            details = item.details,
+            usableDetails = usableDetails,
             content = content,
             titleFontSize = titleFontSize,
             detailFontSize = detailFontSize,
@@ -957,6 +1002,7 @@ object ScheduleImageLayout {
             detailLineHeight = detailLineHeight,
             maxTitleLines = metrics.maxTitleLines,
             measurer = measurer,
+            prewrappedTitle = fitted?.lines,
         )
         return ScheduleImageBlock(
             dayOfWeek = day,
@@ -1004,9 +1050,10 @@ object ScheduleImageLayout {
         val titleLineHeight = metrics.titleLineHeight * scale
         val detailLineHeight = metrics.detailLineHeight * scale
         val title = labels.overflowTitle(hiddenCount)
+        val usableDetails = labels.overflowMoreDetail.trim().takeIf(String::isNotEmpty)?.let(::listOf).orEmpty()
         val lines = composeBlockLines(
             title = title,
-            details = listOf(labels.overflowMoreDetail),
+            usableDetails = usableDetails,
             content = content,
             titleFontSize = titleFontSize,
             detailFontSize = detailFontSize,
@@ -1038,34 +1085,39 @@ object ScheduleImageLayout {
     }
 
     /** With [ScheduleImageMetrics.fitBlockText], the largest step at which the title and details all fit. */
-    private fun fittedScale(
+    private fun fittedTitle(
         title: String,
-        details: List<String>,
+        usableDetails: List<String>,
         content: ScheduleImageRect,
         laneScale: Float,
         metrics: ScheduleImageMetrics,
         measurer: ScheduleImageTextMeasurer,
-    ): Float {
-        if (!metrics.fitBlockText || content.width <= 0f || content.height <= 0f) return laneScale
-        val usable = details.map { it.trim() }.filter { it.isNotEmpty() }
+    ): FittedTitle {
+        if (content.width <= 0f || content.height <= 0f) return FittedTitle(laneScale, null)
         val words = LATIN_WORD.findAll(title).map { it.value }.toList()
+        var fallbackWrapped: List<String>? = null
         // Prefer a size where no Latin word is split mid-word; drop that wish if nothing fits.
-        for (keepWords in booleanArrayOf(true, false)) for (step in FIT_SCALES) {
+        for (keepWords in if (words.isEmpty()) KEEP_WORDS_ONLY else KEEP_WORDS_PASSES) for (step in FIT_SCALES) {
             val scale = laneScale * step
-            if (keepWords && words.any { measurer.measure(it, metrics.titleFontSize * scale, true) > content.width }) continue
-            val titleLines = ScheduleImageText.wrap(
+            val titleSize = metrics.titleFontSize * scale
+            val wordTooWide = words.any { measurer.measure(it, titleSize, true) > content.width }
+            if (keepWords && wordTooWide) continue
+            if (!keepWords && !wordTooWide) continue
+            val detailSize = metrics.detailFontSize * scale
+            if (!usableDetails.all { measurer.measure(it, detailSize, false) <= content.width }) continue
+            val wrapped = ScheduleImageText.wrap(
                 text = title,
                 maxWidth = content.width,
                 maxLines = Int.MAX_VALUE,
-                fontSize = metrics.titleFontSize * scale,
+                fontSize = titleSize,
                 bold = true,
                 measurer = measurer,
-            ).size
-            val detailsFit = usable.all { measurer.measure(it, metrics.detailFontSize * scale, false) <= content.width }
-            val height = titleLines * metrics.titleLineHeight * scale + usable.size * metrics.detailLineHeight * scale
-            if (titleLines <= metrics.maxTitleLines && detailsFit && height <= content.height) return scale
+            )
+            if (step == FIT_SCALES.last()) fallbackWrapped = wrapped
+            val height = wrapped.size * metrics.titleLineHeight * scale + usableDetails.size * metrics.detailLineHeight * scale
+            if (wrapped.size <= metrics.maxTitleLines && height <= content.height) return FittedTitle(scale, wrapped)
         }
-        return laneScale * FIT_SCALES.last()
+        return FittedTitle(laneScale * FIT_SCALES.last(), fallbackWrapped)
     }
 
     private fun laneRect(
@@ -1086,7 +1138,7 @@ object ScheduleImageLayout {
     /** Prioritize titles, then location and teacher, wrapping within [content] bounds. */
     private fun composeBlockLines(
         title: String,
-        details: List<String>,
+        usableDetails: List<String>,
         content: ScheduleImageRect,
         titleFontSize: Float,
         detailFontSize: Float,
@@ -1094,21 +1146,33 @@ object ScheduleImageLayout {
         detailLineHeight: Float,
         maxTitleLines: Int,
         measurer: ScheduleImageTextMeasurer,
+        prewrappedTitle: List<String>? = null,
     ): List<ScheduleImageTextLine> {
         if (content.width <= 0f || content.height <= 0f) return emptyList()
-        val usableDetails = details.mapNotNull { it.trim().takeIf { value -> value.isNotEmpty() } }
         val reserved = minOf(usableDetails.size, 2) * detailLineHeight
         val titleBudget = (content.height - reserved).coerceAtLeast(titleLineHeight)
         val titleAllowed = floor(titleBudget / titleLineHeight).toInt().coerceIn(1, maxTitleLines)
 
-        val titleLines = ScheduleImageText.wrap(
-            text = title,
-            maxWidth = content.width,
-            maxLines = titleAllowed,
-            fontSize = titleFontSize,
-            bold = true,
-            measurer = measurer,
-        )
+        val titleLines = when {
+            prewrappedTitle == null -> ScheduleImageText.wrap(
+                text = title,
+                maxWidth = content.width,
+                maxLines = titleAllowed,
+                fontSize = titleFontSize,
+                bold = true,
+                measurer = measurer,
+            )
+            prewrappedTitle.size <= titleAllowed -> prewrappedTitle
+            else -> prewrappedTitle.take(titleAllowed).toMutableList().also { kept ->
+                kept[titleAllowed - 1] = ScheduleImageText.ellipsize(
+                    kept[titleAllowed - 1],
+                    content.width,
+                    titleFontSize,
+                    true,
+                    measurer,
+                )
+            }
+        }
         val result = titleLines.map { ScheduleImageTextLine(it, ScheduleImageTextRole.Title) }.toMutableList()
         var used = titleLines.size * titleLineHeight
         for (detail in usableDetails) {

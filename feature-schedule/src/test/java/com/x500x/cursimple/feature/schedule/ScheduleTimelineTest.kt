@@ -21,6 +21,21 @@ class ScheduleTimelineTest {
 
     private fun ev(start: String, end: String) = MinuteRange(m(start), m(end))
 
+    @Test fun eventBandsStayAdjacentToTimedRowsWithUntimedPeriodsAtBothEnds() {
+        val free = SlotClock(null, null)
+        val slots = listOf(free, SlotClock(480, 525), free, SlotClock(600, 645), free)
+        val timeline = GridTimeline.build(slots, listOf(
+            MinuteRange(450, 465), MinuteRange(515, 545), MinuteRange(575, 610), MinuteRange(650, 700),
+        ))
+        val gaps = timeline.rows.filterIsInstance<TimelineRow.Gap>()
+        assertEquals(listOf(450 to 465, 525 to 600, 650 to 700), gaps.map { it.startMinute to it.endMinute })
+        assertEquals(listOf(1, 4, 6), gaps.map { timeline.rows.indexOf(it) })
+        assertEquals(MinuteRange(480, 645), timeline.courseMinutes(1, 3, null))
+        assertNull(timeline.courseMinutes(-1, 1, null))
+        assertNull(timeline.courseMinutes(3, 10, null))
+        assertEquals(4, timeline.nearestSlotIndex(timeline.slotTop(4)))
+    }
+
     @Test fun clockTicksOnlyInTheVisibleIndicatorWindow() {
         val timeline = GridTimeline.build(day, emptyList())
         assertFalse(timeline.indicatorVisibleAt(m("07:45") - 0.1f))
@@ -430,6 +445,18 @@ class ScheduleTimelineTest {
     }
 
     @Test
+    fun laneClockPhase_staysPutBetweenEdgesAndMovesWhenNowCrossesOne() {
+        val edges = LaneClockEdges(floatArrayOf(2f, 4f, 6f, 8f), tallTimeline = false)
+        assertEquals(0, laneClockPhase(null, edges))
+        assertEquals(laneClockPhase(0f, edges), laneClockPhase(1.5f, edges))
+        assertTrue(laneClockPhase(1.5f, edges) != laneClockPhase(2f, edges))
+        assertEquals(laneClockPhase(2f, edges), laneClockPhase(3.9f, edges))
+        assertTrue(laneClockPhase(3.9f, edges) != laneClockPhase(4f, edges))
+        val tall = LaneClockEdges(floatArrayOf(1_001f), tallTimeline = true)
+        assertTrue(laneClockPhase(1f, tall) != laneClockPhase(2f, tall))
+    }
+
+    @Test
     fun collapsing_oneLeftAndTwoStackedOnTheRightNeedNoChip() {
         val result = assignLanesCollapsing(
             listOf(LaneItem("long", 0f, 4f, 0), LaneItem("top", 0f, 2f, 0), LaneItem("bottom", 2f, 4f, 0)),
@@ -476,5 +503,28 @@ class ScheduleTimelineTest {
         val cards = listOf(GridRect(0f, 0f, 100f, 50f))
         assertNull(findBlankRect(50f, 55f, bounds, cards, minSize = 20f))
         assertEquals(bounds, findBlankRect(50f, 30f, bounds, emptyList(), minSize = 20f))
+    }
+
+    @Test
+    fun sameDayLaneSpans_comparesCourseAndEventMinimumHeights() {
+        val timeline = GridTimeline.build(day, emptyList())
+        val periodCourse = com.x500x.cursimple.core.kernel.model.CourseItem(
+            id = "p",
+            title = "Math",
+            time = com.x500x.cursimple.core.kernel.model.CourseTimeSlot(1, 1, 2),
+        )
+        val shortTypedCourse = periodCourse.copy(
+            id = "t",
+            reminderStartTime = "08:00",
+            reminderEndTime = "08:05",
+        )
+        val periodCell = CourseCell(listOf(CourseRenderEntry(periodCourse, CoursePlacement(0, 0, 2), inactive = false)))
+        val shortTypedCell = CourseCell(listOf(CourseRenderEntry(shortTypedCourse, CoursePlacement(0, 0, 1), inactive = false)))
+        val longEvent = com.x500x.cursimple.core.kernel.model.ScheduleEvent("e1", "Talk", "2026-10-05", "08:00", "08:40")
+        val shortEvent = com.x500x.cursimple.core.kernel.model.ScheduleEvent("e2", "Ping", "2026-10-05", "08:00", "08:05")
+
+        assertTrue(sameDayLaneSpans(listOf(periodCell), listOf(listOf(longEvent)), timeline, 0.25f, 0.4f))
+        assertFalse(sameDayLaneSpans(listOf(shortTypedCell), emptyList(), timeline, 0.25f, 0.4f))
+        assertFalse(sameDayLaneSpans(listOf(periodCell), listOf(listOf(shortEvent)), timeline, 0.25f, 0.4f))
     }
 }

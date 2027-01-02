@@ -65,6 +65,17 @@ class ScheduleModelsTest {
         assertEquals(java.time.LocalTime.of(8, 20) to java.time.LocalTime.of(9, 10), course.typedClock())
     }
 
+    @Test fun typedTimesFollowEditsAndRoundTripWithoutSavingDerivedFields() {
+        val course = courseOf("lab").copy(reminderStartTime = " 07:40 ", reminderEndTime = "08:39:45")
+        val raw = Json.encodeToString(CourseItem.serializer(), course)
+        assertEquals(false, "parsedClock" in raw)
+        val restored = Json.decodeFromString(CourseItem.serializer(), raw)
+        assertEquals(java.time.LocalTime.of(7, 40) to java.time.LocalTime.of(8, 39, 45), restored.typedClock())
+        assertEquals(null, restored.copy(reminderStartTime = "bad").typedClock())
+        assertEquals(null, restored.copy(reminderStartTime = "09:00").typedClock())
+        assertEquals(java.time.LocalTime.of(8, 0), restored.copy(reminderStartTime = "08:00").typedClock()?.first)
+    }
+
     @Test
     fun occurrencesUseTypedTimesBeforeThePeriod() {
         val profile = TermTimingProfile(termStartDate = "2026-09-07", slotTimes = listOf(ClassSlotTime(1, 2, "08:00", "09:35")))

@@ -134,9 +134,9 @@ internal fun ItemAppearanceSection(
     previewTitle: String,
     modifier: Modifier = Modifier,
 ) {
-    val palette = LocalScheduleAccents.current.coursePalette.map { it.container.toArgb().toLong() and 0xFFFFFFFFL }
-    val swatches = remember(palette) {
-        (palette + VIVID_SWATCHES + DARK_SWATCHES).distinct()
+    val coursePalette = LocalScheduleAccents.current.coursePalette
+    val swatches = remember(coursePalette) {
+        (coursePalette.map { it.container.toArgb().toLong() and 0xFFFFFFFFL } + VIVID_SWATCHES + DARK_SWATCHES).distinct()
     }
     var picking by remember { mutableStateOf<AppearancePick?>(null) }
     CourseFormSection(title = stringResource(R.string.schedule_appearance_section), modifier = modifier.testTag("item-appearance-section")) {
@@ -341,12 +341,13 @@ private fun SwatchRow(
             )
         }
         swatches.forEach { argb ->
+            val hex = formatHexColor(argb)
             AppearanceDot(
                 color = argbColor(argb),
                 selected = selected == argb,
-                description = formatHexColor(argb),
+                description = hex,
                 onClick = { onSelect(argb) },
-                tag = "$tagPrefix-${formatHexColor(argb).removePrefix("#")}",
+                tag = "$tagPrefix-${hex.removePrefix("#")}",
             )
         }
         // A color picked in the dialog shows up as its own selected dot.

@@ -15,14 +15,15 @@ import com.x500x.cursimple.core.reminder.model.AlarmDismissResult
 import com.x500x.cursimple.core.reminder.model.ReminderMessage
 import com.x500x.cursimple.core.reminder.model.ReminderPlan
 import com.x500x.cursimple.core.reminder.model.ReminderAlarmBackend
+import com.x500x.cursimple.core.reminder.model.AlarmAlertMode
 import com.x500x.cursimple.core.reminder.model.SystemAlarmRecord
-import com.x500x.cursimple.core.reminder.model.appAlarmRequestCode
 import com.x500x.cursimple.core.reminder.model.reminderNotificationTitleText
 import com.x500x.cursimple.core.reminder.model.reminderPlanMessageText
 import com.x500x.cursimple.core.reminder.model.reminderPlanTitleText
 import com.x500x.cursimple.core.reminder.model.systemAlarmKey
 import com.x500x.cursimple.core.reminder.model.systemAlarmLabel
 import com.x500x.cursimple.core.reminder.logging.ReminderLogger
+import com.x500x.cursimple.core.reminder.permission.canScheduleExactAlarms
 import com.x500x.cursimple.core.reminder.R
 import java.time.Instant
 
@@ -88,10 +89,12 @@ class AppAlarmClockDispatcher(
     override suspend fun dispatch(plan: ReminderPlan): AlarmDispatchResult {
         val appContext = context.applicationContext
         val alarmManager = appContext.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val decision = alarmScheduleDecision(canScheduleExact = alarmManager.canScheduleExactAlarmCompat())
-        val requestCode = plan.appAlarmRequestCode()
-        val operation = appAlarmOperationIntent(appContext, plan, requestCode)
-        val showIntent = appAlarmShowIntent(appContext, plan, requestCode)
+        val decision = alarmScheduleDecision(canScheduleExact = canScheduleExactAlarms(appContext))
+        val alarmKey = plan.systemAlarmKey()
+        val requestCode = alarmKey.hashCode() and Int.MAX_VALUE
+        val serviceIntent = appAlarmServiceIntent(appContext, plan, alarmKey)
+        val operation = appAlarmServicePendingIntent(appContext, requestCode, serviceIntent)
+        val showIntent = appAlarmShowIntent(appContext, alarmKey, requestCode)
         ReminderLogger.info(
             "reminder.app_alarm_clock.dispatch.start",
             mapOf(
@@ -118,7 +121,7 @@ class AppAlarmClockDispatcher(
                 )
             }
             if (decision.backup) {
-                scheduleBackupChannel(appContext, alarmManager, plan, requestCode)
+                scheduleBackupChannel(appContext, alarmManager, plan, requestCode, serviceIntent)
             }
             ReminderLogger.info(
                 "reminder.app_alarm_clock.dispatch.success",
@@ -164,7 +167,8 @@ class AppAlarmClockDismisser(
         val appContext = context.applicationContext
         val alarmManager = appContext.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val requestCode = record.requestCode ?: (record.alarmKey.hashCode() and Int.MAX_VALUE)
-        val pendingIntent = appAlarmOperationIntent(appContext, record, requestCode)
+        val serviceIntent = appAlarmServiceIntent(appContext, record)
+        val pendingIntent = appAlarmServicePendingIntent(appContext, requestCode, serviceIntent)
         val legacyReceiverIntent = legacyAppAlarmReceiverIntent(appContext, record, requestCode)
         ReminderLogger.info(
             "reminder.app_alarm_clock.dismiss.start",
@@ -179,7 +183,7 @@ class AppAlarmClockDismisser(
         return runCatching {
             alarmManager.cancel(pendingIntent)
             pendingIntent.cancel()
-            cancelBackupChannel(appContext, alarmManager, record, requestCode)
+            cancelBackupChannel(appContext, alarmManager, serviceIntent, requestCode)
             alarmManager.cancel(legacyReceiverIntent)
             legacyReceiverIntent.cancel()
             ReminderLogger.info(
@@ -214,10 +218,10 @@ class AppAlarmClockRegistrationVerifier(
         if (record.backend != ReminderAlarmBackend.AppAlarmClock) return true
         val appContext = context.applicationContext
         val requestCode = record.requestCode ?: (record.alarmKey.hashCode() and Int.MAX_VALUE)
-        return appAlarmOperationIntentOrNull(
+        return appAlarmServicePendingIntentOrNull(
             context = appContext,
-            record = record,
             requestCode = requestCode,
+            intent = appAlarmServiceIntent(appContext, record),
             flags = PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
         ) != null
     }
@@ -298,13 +302,10 @@ private fun scheduleBackupChannel(
     alarmManager: AlarmManager,
     plan: ReminderPlan,
     primaryRequestCode: Int,
+    serviceIntent: Intent,
 ) {
     val backupCode = backupRequestCode(primaryRequestCode)
-    val operation = appAlarmServicePendingIntent(
-        context = context,
-        requestCode = backupCode,
-        intent = appAlarmServiceIntent(context, plan),
-    )
+    val operation = appAlarmServicePendingIntent(context, backupCode, serviceIntent)
     runCatching {
         alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, plan.triggerAtMillis, operation)
     }.onFailure { error ->
@@ -319,56 +320,18 @@ private fun scheduleBackupChannel(
 private fun cancelBackupChannel(
     context: Context,
     alarmManager: AlarmManager,
-    record: SystemAlarmRecord,
+    serviceIntent: Intent,
     primaryRequestCode: Int,
 ) {
-    val backupCode = backupRequestCode(primaryRequestCode)
     val operation = appAlarmServicePendingIntentOrNull(
         context = context,
-        requestCode = backupCode,
-        intent = appAlarmServiceIntent(context, record),
+        requestCode = backupRequestCode(primaryRequestCode),
+        intent = serviceIntent,
         flags = PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
     ) ?: return
     alarmManager.cancel(operation)
     operation.cancel()
 }
-
-private fun AlarmManager.canScheduleExactAlarmCompat(): Boolean =
-    Build.VERSION.SDK_INT < Build.VERSION_CODES.S || runCatching {
-        canScheduleExactAlarms()
-    }.getOrDefault(false)
-
-private fun appAlarmOperationIntent(
-    context: Context,
-    plan: ReminderPlan,
-    requestCode: Int,
-): PendingIntent = appAlarmServicePendingIntent(
-    context = context,
-    requestCode = requestCode,
-    intent = appAlarmServiceIntent(context, plan),
-)
-
-private fun appAlarmOperationIntent(
-    context: Context,
-    record: SystemAlarmRecord,
-    requestCode: Int,
-): PendingIntent = appAlarmServicePendingIntent(
-    context = context,
-    requestCode = requestCode,
-    intent = appAlarmServiceIntent(context, record),
-)
-
-private fun appAlarmOperationIntentOrNull(
-    context: Context,
-    record: SystemAlarmRecord,
-    requestCode: Int,
-    flags: Int,
-): PendingIntent? = appAlarmServicePendingIntentOrNull(
-    context = context,
-    requestCode = requestCode,
-    intent = appAlarmServiceIntent(context, record),
-    flags = flags,
-)
 
 private fun appAlarmServicePendingIntent(
     context: Context,
@@ -388,67 +351,87 @@ private fun appAlarmServicePendingIntentOrNull(
     flags: Int,
 ): PendingIntent? =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        PendingIntent.getForegroundService(
-            context.applicationContext,
-            requestCode,
-            intent,
-            flags,
-        )
+        PendingIntent.getForegroundService(context.applicationContext, requestCode, intent, flags)
     } else {
-        PendingIntent.getService(
-            context.applicationContext,
-            requestCode,
-            intent,
-            flags,
-        )
+        PendingIntent.getService(context.applicationContext, requestCode, intent, flags)
     }
 
 private fun appAlarmServiceIntent(
     context: Context,
     plan: ReminderPlan,
-): Intent =
-    Intent(AppAlarmClockIntents.ACTION_RING).apply {
-        component = ComponentName(context.packageName, AppAlarmClockIntents.SERVICE_CLASS_NAME)
-        putExtra(AppAlarmClockIntents.EXTRA_ALARM_KEY, plan.systemAlarmKey())
-        putExtra(AppAlarmClockIntents.EXTRA_RULE_ID, plan.ruleId)
-        putExtra(AppAlarmClockIntents.EXTRA_PLUGIN_ID, plan.pluginId)
-        putExtra(AppAlarmClockIntents.EXTRA_PLAN_ID, plan.planId)
-        putExtra(AppAlarmClockIntents.EXTRA_COURSE_ID, plan.courseId)
-        putExtra(AppAlarmClockIntents.EXTRA_TRIGGER_AT_MILLIS, plan.triggerAtMillis)
-        putExtra(AppAlarmClockIntents.EXTRA_ALLOW_ON_HOLIDAY, plan.allowOnHoliday)
-        putExtra(AppAlarmClockIntents.EXTRA_TITLE, context.reminderPlanTitleText(plan))
-        putExtra(AppAlarmClockIntents.EXTRA_MESSAGE, context.reminderPlanMessageText(plan))
-        putExtra(AppAlarmClockIntents.EXTRA_RINGTONE_URI, plan.ringtoneUri)
-        plan.alertMode?.let { putExtra(AppAlarmClockIntents.EXTRA_ALERT_MODE, it.name) }
-        plan.ringDurationSeconds?.let { putExtra(AppAlarmClockIntents.EXTRA_RING_DURATION_SECONDS, it) }
-        plan.repeatIntervalSeconds?.let { putExtra(AppAlarmClockIntents.EXTRA_REPEAT_INTERVAL_SECONDS, it) }
-        plan.repeatCount?.let { putExtra(AppAlarmClockIntents.EXTRA_REPEAT_COUNT, it) }
-    }
+    alarmKey: String,
+): Intent = buildRingServiceIntent(
+    context = context,
+    alarmKey = alarmKey,
+    ruleId = plan.ruleId,
+    pluginId = plan.pluginId,
+    planId = plan.planId,
+    courseId = plan.courseId,
+    triggerAtMillis = plan.triggerAtMillis,
+    allowOnHoliday = plan.allowOnHoliday,
+    title = context.reminderPlanTitleText(plan),
+    message = context.reminderPlanMessageText(plan),
+    ringtoneUri = plan.ringtoneUri,
+    alertMode = plan.alertMode,
+    ringDurationSeconds = plan.ringDurationSeconds,
+    repeatIntervalSeconds = plan.repeatIntervalSeconds,
+    repeatCount = plan.repeatCount,
+)
 
 private fun appAlarmServiceIntent(
     context: Context,
     record: SystemAlarmRecord,
-): Intent =
-    Intent(AppAlarmClockIntents.ACTION_RING).apply {
-        component = ComponentName(context.packageName, AppAlarmClockIntents.SERVICE_CLASS_NAME)
-        putExtra(AppAlarmClockIntents.EXTRA_ALARM_KEY, record.alarmKey)
-        putExtra(AppAlarmClockIntents.EXTRA_RULE_ID, record.ruleId)
-        putExtra(AppAlarmClockIntents.EXTRA_PLUGIN_ID, record.pluginId)
-        putExtra(AppAlarmClockIntents.EXTRA_PLAN_ID, record.planId)
-        putExtra(AppAlarmClockIntents.EXTRA_COURSE_ID, record.courseId)
-        putExtra(AppAlarmClockIntents.EXTRA_TRIGGER_AT_MILLIS, record.triggerAtMillis)
-        putExtra(AppAlarmClockIntents.EXTRA_ALLOW_ON_HOLIDAY, record.allowOnHoliday)
-        putExtra(
-            AppAlarmClockIntents.EXTRA_TITLE,
-            record.titleContent?.let { context.reminderNotificationTitleText(it) } ?: record.displayTitle.orEmpty(),
-        )
-        putExtra(AppAlarmClockIntents.EXTRA_MESSAGE, record.message)
-        putExtra(AppAlarmClockIntents.EXTRA_RINGTONE_URI, record.ringtoneUriOverride)
-        record.alertModeOverride?.let { putExtra(AppAlarmClockIntents.EXTRA_ALERT_MODE, it.name) }
-        record.ringDurationSeconds?.let { putExtra(AppAlarmClockIntents.EXTRA_RING_DURATION_SECONDS, it) }
-        record.repeatIntervalSeconds?.let { putExtra(AppAlarmClockIntents.EXTRA_REPEAT_INTERVAL_SECONDS, it) }
-        record.repeatCount?.let { putExtra(AppAlarmClockIntents.EXTRA_REPEAT_COUNT, it) }
-    }
+): Intent = buildRingServiceIntent(
+    context = context,
+    alarmKey = record.alarmKey,
+    ruleId = record.ruleId,
+    pluginId = record.pluginId,
+    planId = record.planId,
+    courseId = record.courseId,
+    triggerAtMillis = record.triggerAtMillis,
+    allowOnHoliday = record.allowOnHoliday,
+    title = record.titleContent?.let { context.reminderNotificationTitleText(it) } ?: record.displayTitle.orEmpty(),
+    message = record.message,
+    ringtoneUri = record.ringtoneUriOverride,
+    alertMode = record.alertModeOverride,
+    ringDurationSeconds = record.ringDurationSeconds,
+    repeatIntervalSeconds = record.repeatIntervalSeconds,
+    repeatCount = record.repeatCount,
+)
+
+private fun buildRingServiceIntent(
+    context: Context,
+    alarmKey: String,
+    ruleId: String,
+    pluginId: String,
+    planId: String,
+    courseId: String?,
+    triggerAtMillis: Long,
+    allowOnHoliday: Boolean,
+    title: String,
+    message: String,
+    ringtoneUri: String?,
+    alertMode: AlarmAlertMode?,
+    ringDurationSeconds: Int?,
+    repeatIntervalSeconds: Int?,
+    repeatCount: Int?,
+): Intent = Intent(AppAlarmClockIntents.ACTION_RING).apply {
+    component = ComponentName(context.packageName, AppAlarmClockIntents.SERVICE_CLASS_NAME)
+    putExtra(AppAlarmClockIntents.EXTRA_ALARM_KEY, alarmKey)
+    putExtra(AppAlarmClockIntents.EXTRA_RULE_ID, ruleId)
+    putExtra(AppAlarmClockIntents.EXTRA_PLUGIN_ID, pluginId)
+    putExtra(AppAlarmClockIntents.EXTRA_PLAN_ID, planId)
+    putExtra(AppAlarmClockIntents.EXTRA_COURSE_ID, courseId)
+    putExtra(AppAlarmClockIntents.EXTRA_TRIGGER_AT_MILLIS, triggerAtMillis)
+    putExtra(AppAlarmClockIntents.EXTRA_ALLOW_ON_HOLIDAY, allowOnHoliday)
+    putExtra(AppAlarmClockIntents.EXTRA_TITLE, title)
+    putExtra(AppAlarmClockIntents.EXTRA_MESSAGE, message)
+    putExtra(AppAlarmClockIntents.EXTRA_RINGTONE_URI, ringtoneUri)
+    alertMode?.let { putExtra(AppAlarmClockIntents.EXTRA_ALERT_MODE, it.name) }
+    ringDurationSeconds?.let { putExtra(AppAlarmClockIntents.EXTRA_RING_DURATION_SECONDS, it) }
+    repeatIntervalSeconds?.let { putExtra(AppAlarmClockIntents.EXTRA_REPEAT_INTERVAL_SECONDS, it) }
+    repeatCount?.let { putExtra(AppAlarmClockIntents.EXTRA_REPEAT_COUNT, it) }
+}
 
 private fun legacyAppAlarmReceiverIntent(
     context: Context,
@@ -473,7 +456,7 @@ private fun legacyAppAlarmReceiverIntent(
 
 private fun appAlarmShowIntent(
     context: Context,
-    plan: ReminderPlan,
+    alarmKey: String,
     requestCode: Int,
 ): PendingIntent {
     val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
@@ -481,7 +464,7 @@ private fun appAlarmShowIntent(
             setPackage(context.packageName)
             addCategory(Intent.CATEGORY_LAUNCHER)
         }
-    launchIntent.putExtra(AppAlarmClockIntents.EXTRA_ALARM_KEY, plan.systemAlarmKey())
+    launchIntent.putExtra(AppAlarmClockIntents.EXTRA_ALARM_KEY, alarmKey)
     return PendingIntent.getActivity(
         context.applicationContext,
         requestCode,

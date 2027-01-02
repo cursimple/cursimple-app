@@ -115,6 +115,31 @@ object PluginHomeRefresh {
         job
     }
 
+    /** Starts a fresh background read right after a timetable login succeeds for an existing snapshot. */
+    suspend fun refreshAfterLogin(
+        context: Context,
+        record: InstalledPluginRecord,
+        language: String,
+        isCurrent: suspend () -> Boolean,
+    ) {
+        val appContext = context.applicationContext
+        try {
+            withContext(Dispatchers.IO) {
+                val store = PluginFileStore(appContext)
+                val manifest = store.loadManifest(record)
+                val home = manifest.home?.takeIf { it.backgroundRefresh } ?: return@withContext
+                val storage = PluginPageStorage(appContext, owner(record))
+                if (storage.get(STATE) == null) return@withContext
+                start(appContext, record, manifest, store.readText(record, home.entry), language,
+                    JsonObject(emptyMap()), isCurrent = isCurrent).await()
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Best-effort prefetch; opening the plugin home retries or keeps the last readable snapshot.
+        }
+    }
+
     /** Called by the existing network-constrained worker for currently enabled installations. */
     suspend fun refreshDue(
         context: Context,

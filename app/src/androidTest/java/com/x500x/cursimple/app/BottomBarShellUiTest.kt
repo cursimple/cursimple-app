@@ -279,7 +279,7 @@ class BottomBarShellUiTest {
             it.setContent {
                 ClassScheduleTheme(themeMode = ThemeMode.Light) {
                     MeScreen(
-                        overflow = emptyList(), weekLabel = "第 6 周", termLabel = "2026-2027 第1学期",
+                        overflow = emptyList(), weekLabel = "第 6 周", termLabel = "2026-2027 第1学期", examPrep = false,
                         versionName = "0.7.11", updateBadge = false, badgeFor = { false },
                         onOpen = {}, onShortcut = {}, onOpenUpdate = {},
                     )

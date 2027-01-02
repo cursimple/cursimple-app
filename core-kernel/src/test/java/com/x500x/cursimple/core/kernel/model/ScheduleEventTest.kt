@@ -68,13 +68,42 @@ class ScheduleEventTest {
         val picked = base.copy(weekDates = listOf("2026-10-13", "not-a-date", "2026-09-29"))
         val json = kotlinx.serialization.json.Json
         val raw = json.encodeToString(ScheduleEvent.serializer(), picked)
-        assertFalse("pickedDates" in raw || "localDate" in raw || "startLocalTime" in raw || "lastDate" in raw)
+        assertFalse("pickedDates" in raw || "localDate" in raw || "startLocalTime" in raw || "repeatUntilDate" in raw || "isValid" in raw)
         val restored = json.decodeFromString(ScheduleEvent.serializer(), raw)
         assertEquals(listOf(LocalDate.parse("2026-09-29"), LocalDate.parse("2026-10-13")), restored.pickedDates)
         assertTrue(restored.occursOn(LocalDate.parse("2026-10-13")))
         val changed = restored.copy(startTime = "09:05", weekDates = emptyList())
         assertEquals(545, changed.startMinute)
         assertFalse(changed.occursOn(LocalDate.parse("2026-10-13")))
+    }
+
+    @Test fun rangesMatchDailyQueriesAcrossWeekStartsAndRepeatedPickedDates() {
+        val monday = LocalDate.of(2026, 9, 28)
+        val events = listOf(
+            base.copy(id = "early", startTime = " 8:05 ", repeatWeekly = true),
+            base.copy(id = "picked", repeatWeekly = true, repeatUntil = "2026-09-01",
+                weekDates = listOf("2026-10-03", "invalid", "2026-09-27", "2026-10-03", "2026-10-18")),
+            base.copy(id = "end", date = "2026-09-15", repeatWeekly = true, repeatUntil = "2026-10-06"),
+            base.copy(id = "same time"), base,
+            base.copy(id = "bad clock", startTime = "27:05"), base.copy(weekDates = listOf("invalid")),
+            base.copy(id = "blank", title = " "), base.copy(id = "sunday", date = "2026-10-04"),
+        )
+        for (start in listOf(monday.minusDays(1), monday, monday.plusDays(1), monday.plusMonths(1))) {
+            for (length in listOf(0, 1, 5, 6, 7, 28, 35, 42)) {
+                val expected = List(length) { events.occurrencesOn(start.plusDays(it.toLong())) }
+                assertEquals(expected, events.occurrencesByDay(start, length))
+                assertEquals(expected.map { it.size }, events.occurrenceCounts(start, length).toList())
+            }
+        }
+        assertEquals(listOf("early", "end", "same time", "e"), events.occurrencesByDay(monday, 5)[1].map { it.id })
+        assertEquals(listOf(0, 0, 0, 0, 0), emptyList<ScheduleEvent>().occurrenceCounts(monday, 5).toList())
+    }
+
+    @Test fun legacyClockFieldsStillUseMinutePrecisionAndRejectMalformedSuffixes() {
+        assertEquals(485, base.copy(startTime = " 8:05:34 ").startMinute)
+        assertFalse(base.copy(startTime = "8:05:oops").isValid)
+        assertFalse(base.copy(startTime = "8:").isValid)
+        assertFalse(base.copy(startTime = "11:20:00", endTime = "11:20:45").isValid)
     }
 
     @Test

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -76,7 +77,7 @@ internal fun WeekdaySelector(
                 onClick = { onSelect(day) },
                 modifier = Modifier
                     .weight(1f)
-                    .height(44.dp)
+                    .heightIn(min = 48.dp)
                     .semantics {
                         role = if (multiSelect) Role.Checkbox else Role.RadioButton
                         if (multiSelect) toggleableState = ToggleableState(selected) else this.selected = selected

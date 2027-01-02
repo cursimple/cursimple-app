@@ -17,6 +17,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -29,19 +30,20 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import com.x500x.cursimple.app.navigation.AnimatedPage
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.EventBusy
-import androidx.compose.material.icons.rounded.EventRepeat
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
@@ -55,6 +57,7 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Widgets
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -79,14 +82,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.x500x.cursimple.BuildConfig
 import com.x500x.cursimple.R
@@ -174,22 +181,22 @@ fun AboutScreen(
     ) {
         Column(
             modifier = Modifier
+                .align(Alignment.TopCenter)
+                .widthIn(max = 600.dp)
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            HeroCard(
-                versionName = versionName,
-                onVersionTap = if (advancedToolsEnabled) null else ::countVersionTap,
-            )
-
-            SettingsActionRow(
-                icon = Icons.Rounded.Language,
-                title = stringResource(R.string.about_link_website),
-                subtitle = CURSIMPLE_WEBSITE_URL.removePrefix("https://").trimEnd('/'),
-                onClick = { openUrl(context, CURSIMPLE_WEBSITE_URL) },
-            )
+            Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface) {
+                Column {
+                    HeroCard(
+                        versionName = versionName,
+                        onVersionTap = if (advancedToolsEnabled) null else ::countVersionTap,
+                    )
+                    WebsiteRow { openUrl(context, CURSIMPLE_WEBSITE_URL) }
+                }
+            }
 
             val motionEnabled = AppMotion.isMotionEnabled(context)
             AnimatedVisibility(
@@ -205,28 +212,34 @@ fun AboutScreen(
                 )
             }
 
-            SettingsCardGroup(stringResource(R.string.update_section_title)) {
-                SettingsActionRow(
-                    icon = Icons.Rounded.SystemUpdate,
-                    title = stringResource(R.string.update_check_title),
-                    subtitle = if (updateBadgeVisible) {
-                        stringResource(R.string.update_status_available_tap, updateNotice.versionName)
-                    } else {
-                        stringResource(R.string.update_status_default)
-                    },
-                    trailing = { if (updateBadgeVisible) UpdateBadgeDot() },
+            AboutMenu(stringResource(R.string.update_section_title), action = {
+                val haptics = rememberAppHaptics()
+                Button(
                     onClick = {
+                        haptics.click()
                         if (availableUpdate != null) openedUpdateCode = availableUpdate.versionCode
                         else onCheckForUpdates()
                     },
-                )
-                SettingsActionRow(
-                    icon = Icons.Rounded.EventRepeat,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    if (updateBadgeVisible) {
+                        UpdateBadgeDot()
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.update_status_available_tap, updateNotice.versionName))
+                    } else {
+                        Icon(Icons.Rounded.SystemUpdate, null, Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.update_check_title))
+                    }
+                }
+            }) {
+                LinkRow(
+                    icon = Icons.Rounded.History,
                     title = stringResource(R.string.update_history_title),
                     subtitle = stringResource(R.string.update_history_subtitle),
                     onClick = { referencePage = AboutReference.History },
                 )
-                SettingsActionRow(
+                LinkRow(
                     icon = Icons.Rounded.Settings,
                     title = stringResource(R.string.about_update_preferences_title),
                     subtitle = stringResource(R.string.about_update_preferences_body),
@@ -234,20 +247,21 @@ fun AboutScreen(
                 )
             }
 
-            SettingsCardGroup(stringResource(R.string.about_links_title)) {
-                SettingsActionRow(
+            AboutMenu(stringResource(R.string.about_links_title)) {
+                LinkRow(
                     icon = Icons.Rounded.Layers,
                     title = stringResource(R.string.about_tips_title),
                     subtitle = stringResource(R.string.about_tips_subtitle),
                     onClick = { referencePage = AboutReference.Tips },
                 )
-                SettingsActionRow(
+                LinkRow(
                     icon = Icons.Rounded.BugReport,
                     title = stringResource(R.string.about_link_issues),
                     subtitle = stringResource(R.string.about_link_issues_desc),
+                    external = true,
                     onClick = { openUrl(context, ISSUES_URL) },
                 )
-                SettingsActionRow(
+                LinkRow(
                     icon = Icons.Rounded.Info,
                     title = stringResource(R.string.about_details_title),
                     subtitle = stringResource(R.string.about_details_body),
@@ -257,6 +271,7 @@ fun AboutScreen(
 
             Text(
                 text = stringResource(R.string.about_license_line),
+                textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier
@@ -370,9 +385,12 @@ private fun AboutReferencePage(
         Column(
             modifier = Modifier
                 .weight(1f)
+                .align(Alignment.CenterHorizontally)
+                .widthIn(max = 600.dp)
+                .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(start = 18.dp, end = 18.dp, top = if (showTopBar) 4.dp else 12.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             content()
         }
@@ -416,6 +434,25 @@ private fun AboutCard(content: @Composable () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AboutMenu(title: String, action: (@Composable () -> Unit)? = null, content: @Composable () -> Unit) {
+    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface) {
+        Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(title, Modifier.padding(end = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                action?.invoke()
+            }
+            content()
+        }
+    }
+}
+
 @Composable
 private fun CardTitle(icon: ImageVector, text: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -436,76 +473,93 @@ private fun CardTitle(icon: ImageVector, text: String) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+private fun WebsiteRow(onClick: () -> Unit) {
+    val haptics = rememberAppHaptics()
+    val colors = MaterialTheme.colorScheme
+    Surface(onClick = { haptics.click(); onClick() }, color = colors.surface) {
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 20.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Rounded.Language, null, Modifier.size(20.dp), tint = colors.primary)
+            FlowRow(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(stringResource(R.string.about_link_website), Modifier.padding(end = 8.dp), style = MaterialTheme.typography.titleSmall)
+                Text(
+                    CURSIMPLE_WEBSITE_URL.removePrefix("https://").trimEnd('/'),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                )
+            }
+            Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, Modifier.size(17.dp), tint = colors.onSurfaceVariant)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun HeroCard(
     versionName: String,
     onVersionTap: (() -> Unit)?,
 ) {
-    Card(
+    val colors = MaterialTheme.colorScheme
+    Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+        color = lerp(colors.surface, colors.primaryContainer, 0.68f),
+        contentColor = colors.onPrimaryContainer,
     ) {
-        Column(
-            modifier = Modifier.padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(56.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(MaterialTheme.colorScheme.surface),
-                    contentAlignment = Alignment.Center,
-                ) {
+        BoxWithConstraints {
+            // Keep the skyline below the badges when they need the full width.
+            val compact = maxWidth < 340.dp || LocalDensity.current.fontScale > 1.15f
+            CampusSkyline(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(if (compact) 64.dp else 88.dp))
+            Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = if (compact) 60.dp else 36.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // The adaptive asset includes the launcher safe zone on all four sides.
                     Image(
                         painter = painterResource(R.mipmap.ic_launcher_foreground),
                         contentDescription = null,
-                        modifier = Modifier.size(56.dp),
+                        modifier = Modifier.size(56.dp).scale(2f),
                     )
+                    Column {
+                        Text(stringResource(R.string.main_app_name), style = MaterialTheme.typography.headlineSmall)
+                        Text(stringResource(R.string.about_app_alt_name), style = MaterialTheme.typography.labelLarge)
+                    }
                 }
-                Spacer(modifier = Modifier.width(14.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.main_app_name),
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
-                    Text(
-                        text = stringResource(R.string.about_app_alt_name),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
+                Text(
+                    stringResource(R.string.about_tagline),
+                    modifier = Modifier.padding(vertical = 8.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                FlowRow(
+                    modifier = Modifier.padding(end = if (compact) 0.dp else 100.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    HeroChip(text = "v$versionName", modifier = Modifier.testTag("about-version"), version = true, onClick = onVersionTap)
+                    HeroChip(text = stringResource(releaseChannelLabel()))
                 }
-            }
-
-            Text(
-                text = stringResource(R.string.about_tagline),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-            )
-
-            FlowRow(
-                itemVerticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                HeroChip(text = "v$versionName", modifier = Modifier.testTag("about-version"), onClick = onVersionTap)
-                HeroChip(text = stringResource(releaseChannelLabel()))
             }
         }
     }
 }
 
 @Composable
-private fun HeroChip(text: String, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
+private fun HeroChip(text: String, modifier: Modifier = Modifier, version: Boolean = false, onClick: (() -> Unit)? = null) {
     val shape = RoundedCornerShape(50)
     val colors = MaterialTheme.colorScheme
     val pillModifier = modifier.minimumInteractiveComponentSize()
     val content: @Composable () -> Unit = {
         Box(Modifier.heightIn(min = 34.dp).padding(horizontal = 12.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
-            Text(text = text, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+            Text(
+                text = text,
+                style = if (version) MaterialTheme.typography.labelLarge else MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
         }
     }
     if (onClick != null) {
@@ -517,11 +571,15 @@ private fun HeroChip(text: String, modifier: Modifier = Modifier, onClick: (() -
             interactionSource = interaction,
             shape = shape,
             color = colors.surface,
-            border = BorderStroke(1.dp, colors.outlineVariant),
             content = content,
         )
     } else {
-        Surface(modifier = pillModifier, shape = shape, color = colors.surface, content = content)
+        Surface(
+            modifier = pillModifier, shape = shape,
+            color = if (version) colors.surface else lerp(colors.primaryContainer, colors.primary, 0.12f),
+            contentColor = if (version) colors.onSurface else colors.onPrimaryContainer,
+            content = content,
+        )
     }
 }
 
@@ -604,18 +662,21 @@ private fun LinkCard(
             icon = Icons.Rounded.Code,
             title = stringResource(R.string.about_link_repo),
             subtitle = GITHUB_URL.removePrefix("https://"),
+            external = true,
             onClick = onOpenRepo,
         )
         LinkRow(
             icon = Icons.Rounded.History,
             title = stringResource(R.string.about_link_releases),
             subtitle = stringResource(R.string.about_link_releases_desc),
+            external = true,
             onClick = onOpenReleases,
         )
         LinkRow(
             icon = Icons.Rounded.Storefront,
             title = stringResource(R.string.about_link_plugins),
             subtitle = stringResource(R.string.about_link_plugins_desc),
+            external = true,
             onClick = onOpenPlugins,
         )
     }
@@ -668,17 +729,15 @@ private fun TechStackCard() {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun KeyValueRow(label: String, value: String) {
-    Row(
+    FlowRow(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.weight(1f),
-        )
+        Text(label, Modifier.padding(end = 12.dp), style = MaterialTheme.typography.bodyMedium)
         Text(
             text = value,
             style = MaterialTheme.typography.bodySmall,
@@ -692,6 +751,7 @@ private fun LinkRow(
     icon: ImageVector,
     title: String,
     subtitle: String,
+    external: Boolean = false,
     onClick: () -> Unit,
 ) {
     val haptics = rememberAppHaptics()
@@ -705,26 +765,24 @@ private fun LinkRow(
         modifier = Modifier
             .fillMaxWidth()
             .pressFeedback(press),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(14.dp),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(20.dp),
             )
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.titleSmall,
                 )
                 Text(
                     text = subtitle,
@@ -732,11 +790,12 @@ private fun LinkRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            Spacer(Modifier.width(8.dp))
             Icon(
-                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                imageVector = if (external) Icons.AutoMirrored.Rounded.OpenInNew else Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(if (external) 17.dp else 20.dp),
             )
         }
     }

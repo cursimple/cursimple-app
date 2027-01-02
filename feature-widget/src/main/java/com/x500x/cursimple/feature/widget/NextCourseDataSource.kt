@@ -2,15 +2,15 @@ package com.x500x.cursimple.feature.widget
 
 import com.x500x.cursimple.core.kernel.mood.dayMoodLine
 import com.x500x.cursimple.core.kernel.mood.DayMood
-import com.x500x.cursimple.core.kernel.model.resolveScheduleDay
+import com.x500x.cursimple.core.kernel.model.ScheduleAdjustmentIndex
 import android.content.Context
-import com.x500x.cursimple.core.data.ThemeAccent
 import com.x500x.cursimple.core.data.widget.WidgetThemePreferences
-import com.x500x.cursimple.core.data.widget.courseSlotLabelText
+import com.x500x.cursimple.core.data.widget.slotLabelText
 import com.x500x.cursimple.core.kernel.model.CourseCategory
 import com.x500x.cursimple.core.kernel.model.CourseItem
 import com.x500x.cursimple.core.kernel.model.TermTimingProfile
 import com.x500x.cursimple.core.kernel.model.endLocalTimeOrNull
+import com.x500x.cursimple.core.kernel.model.slotsCovering
 import com.x500x.cursimple.core.kernel.model.startLocalTimeOrNull
 import com.x500x.cursimple.core.kernel.model.typedClock
 import java.time.LocalDate
@@ -44,18 +44,18 @@ internal data class NextCourseWidgetData(
     val rows: List<NextCourseRow>,
     val clock: WidgetClock,
     val countdownAtMillis: Long?,
-) {
-    val themeAccent: ThemeAccent = widgetTheme.themeAccent
-}
+)
 
 internal fun nextCourseDateTimes(
     course: CourseItem,
     timingProfile: TermTimingProfile?,
     targetDate: LocalDate,
+    slots: CourseSlotLookup? = null,
 ): Pair<LocalDateTime, LocalDateTime>? {
+    val resolved = slots ?: CourseSlotLookup(course, timingProfile)
     val typed = course.typedClock()
-    val start = typed?.first ?: timingProfile?.startSlotFor(course.time.startNode)?.startLocalTimeOrNull() ?: return null
-    val end = typed?.second ?: timingProfile?.endSlotFor(course.time.endNode)?.endLocalTimeOrNull() ?: return null
+    val start = typed?.first ?: resolved.startSlot?.startLocalTimeOrNull() ?: return null
+    val end = typed?.second ?: resolved.endSlot?.endLocalTimeOrNull() ?: return null
     if (start == end) return null
     val endDate = if (end < start) targetDate.plusDays(1) else targetDate
     return targetDate.atTime(start) to endDate.atTime(end)
@@ -86,12 +86,14 @@ internal object NextCourseDataSource {
         val now = clock.now.toLocalTime()
         val termStart = snapshot.termStart
         val courseIndex = snapshot.courseIndex
+        val adjustments = ScheduleAdjustmentIndex(userPrefs.temporaryScheduleOverrides)
         fun coursesForDate(targetDate: LocalDate): WidgetScheduleDay = resolveWidgetScheduleDay(
             targetDate = targetDate,
             termStart = termStart,
             temporaryScheduleOverrides = userPrefs.temporaryScheduleOverrides,
             holidayCalendar = userPrefs.holidayCalendar,
             courseIndex = courseIndex,
+            adjustments = adjustments,
         )
 
         val todayDay = coursesForDate(today)
@@ -169,11 +171,7 @@ internal object NextCourseDataSource {
                 today = today,
                 now = now,
                 holidayLabel = displayDay.holidayLabel,
-                tomorrowHoliday = resolveScheduleDay(
-                    today.plusDays(1),
-                    userPrefs.temporaryScheduleOverrides,
-                    userPrefs.holidayCalendar,
-                ).isHoliday,
+                tomorrowHoliday = adjustments.resolve(today.plusDays(1), userPrefs.holidayCalendar).isHoliday,
                 tomorrowHasClasses = coursesForDate(today.plusDays(1)).courses.isNotEmpty(),
                 totalCourses = displayCourses.size,
             )
@@ -204,6 +202,7 @@ internal object NextCourseDataSource {
                 .filter { it.isNotBlank() }
                 .joinToString(" ")
                 .ifBlank { appContext.getString(R.string.widget_course_subtitle_placeholder) }
+            val covering = timingProfile?.slotsCovering(course.time.startNode, course.time.endNode).orEmpty()
             NextCourseRow(
                 id = course.id,
                 label = label,
@@ -213,12 +212,8 @@ internal object NextCourseDataSource {
                 sub = sub,
                 isFocus = course === live || (live == null && course === firstUpcoming),
                 isPast = entry.status == CourseStatus.Past,
-                slotLabel = appContext.courseSlotLabelText(
-                    timingProfile,
-                    course.time.startNode,
-                    course.time.endNode,
-                ),
-                nodeNumbers = widgetNodeNumbersText(timingProfile, course.time.startNode, course.time.endNode),
+                slotLabel = appContext.slotLabelText(covering),
+                nodeNumbers = widgetNodeNumbersText(covering.isNotEmpty(), course.time.startNode, course.time.endNode),
                 startAt = dateTimes?.first,
                 endAt = dateTimes?.second,
             )

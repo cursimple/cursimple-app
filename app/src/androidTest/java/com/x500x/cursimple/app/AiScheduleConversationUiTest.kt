@@ -9,7 +9,6 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.LocaleList
 import androidx.activity.compose.LocalActivityResultRegistryOwner
@@ -68,7 +67,6 @@ import androidx.core.content.FileProvider
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import com.x500x.cursimple.R
-import com.x500x.cursimple.app.guide.firstRunGuideSteps
 import com.x500x.cursimple.app.ai.AiChatChannel
 import com.x500x.cursimple.app.ai.AiChatChannelControls
 import com.x500x.cursimple.app.ai.AiChatChannelPreferences
@@ -1223,6 +1221,49 @@ class AiScheduleConversationUiTest {
         }
     }
 
+    @Test fun rapidEditsAndDeletesKeepOnlyTheLatestLiveDraftAfterReopening() {
+        val root = File(context.noBackupFilesDir, "test-chats-${UUID.randomUUID()}")
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val store = AiChatStore(root)
+        val first = AiChatRecord(draft = "Old draft")
+        val other = AiChatRecord(draft = "Keep me")
+        try {
+            runBlocking {
+                store.save(first, emptyList())
+                store.save(other, emptyList())
+            }
+            val keptFile = File(root, "${other.id}/chat")
+            val earlierBytes = keptFile.readBytes()
+            val chats = AiChatSessions(store, scope)
+            compose.setContent { ClassScheduleTheme(ThemeMode.Light) { AiChatHistory(chats) } }
+            compose.waitUntil(5_000) { !chats.loading }
+            compose.runOnIdle {
+                val removed = chats.all.single { it.id == first.id }
+                val kept = chats.all.single { it.id == other.id }
+                repeat(80) {
+                    removed.message = "Removed $it"
+                    kept.message = "Saved $it"
+                }
+                chats.remove(removed)
+                removed.message = "Late callback"
+                kept.rename("Updated")
+                kept.togglePin()
+            }
+            compose.waitUntil(5_000) {
+                !File(root, first.id).exists() && keptFile.isFile && !keptFile.readBytes().contentEquals(earlierBytes)
+            }
+            val saved = runBlocking { AiChatStore(root).read() }
+            assertEquals(setOf(other.id), saved.keys)
+            assertEquals("Saved 79", saved[other.id]?.draft)
+            assertEquals("Updated", saved[other.id]?.name)
+            compose.runOnIdle { chats.remove(null) }
+            compose.waitUntil(5_000) { root.listFiles()?.isEmpty() == true }
+        } finally {
+            scope.cancel()
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun oneMissingAttachmentDoesNotBlockSavingAnotherChat() {
         val root = File(context.noBackupFilesDir, "test-chats-${UUID.randomUUID()}")
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -1962,35 +2003,6 @@ class AiScheduleConversationUiTest {
             .executeShellCommand("input keyevent 4").close()
         compose.waitUntil(5_000) {
             compose.onAllNodesWithText(composerContext.getString(R.string.update_section_title)).fetchSemanticsNodes().isNotEmpty()
-        }
-    }
-
-    @Test fun guideResourcesKeepTheirMovingFrames() {
-        val resources = context.resources
-        firstRunGuideSteps().forEach { step ->
-            val poster = BitmapFactory.decodeResource(resources, step.posterRes)
-            assertNotNull(poster)
-            poster?.recycle()
-            val player = MediaMetadataRetriever()
-            try {
-                resources.openRawResourceFd(step.animationRes).use { asset ->
-                    player.setDataSource(asset.fileDescriptor, asset.startOffset, asset.length)
-                }
-                val duration = player.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                assertTrue(duration >= 4_500)
-                val first = player.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST)
-                val later = player.getFrameAtTime(duration * 700, MediaMetadataRetriever.OPTION_CLOSEST)
-                try {
-                    assertNotNull(first)
-                    assertNotNull(later)
-                    assertTrue(first?.sameAs(later) == false)
-                } finally {
-                    first?.recycle()
-                    later?.recycle()
-                }
-            } finally {
-                player.release()
-            }
         }
     }
 

@@ -763,7 +763,7 @@ class AlarmRingingService : Service() {
             val time = java.time.Instant.ofEpochMilli(alarm.triggerAtMillis)
                 .atZone(BeijingTime.zone)
                 .toLocalTime()
-                .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+                .format(MISSED_TIME_FORMATTER)
             val notification = NotificationCompat.Builder(this, MISSED_CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle(getString(R.string.alarm_missed_title, time))
@@ -827,6 +827,7 @@ class AlarmRingingService : Service() {
         private const val DUCKED_VOLUME_FACTOR = 0.2f
         private const val MISSED_CHANNEL_ID = "course_alarm_missed"
         private const val MISSED_NOTIFICATION_ID = 7500
+        private val MISSED_TIME_FORMATTER = java.time.format.DateTimeFormatter.ofPattern("HH:mm")
         const val EXTRA_GENERATION = "com.x500x.cursimple.extra.ALARM_GENERATION"
         private const val SNOOZE_DELAY_MILLIS = 5 * 60 * 1000L
     }

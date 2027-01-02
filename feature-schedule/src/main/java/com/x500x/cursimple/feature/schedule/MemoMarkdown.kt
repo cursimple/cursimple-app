@@ -66,11 +66,16 @@ private val BULLET = Regex("""^(\s*)[-*•]\s+(.*)$""")
 private val NUMBERED = Regex("""^(\s*)(\d{1,3})[.)]\s+(.*)$""")
 private val QUOTE = Regex("""^>\s?(.*)$""")
 
+internal fun isMemoDivider(raw: String): Boolean {
+    val trimmed = raw.trim()
+    return trimmed == "---" || trimmed == "***" || trimmed == "___"
+}
+
 internal fun parseMemoBlocks(body: String): List<MemoBlock> =
     body.split('\n').mapIndexed { index, raw ->
         MemoImageRef.parse(raw)?.let { return@mapIndexed MemoBlock.Image(index, it) }
         MemoDocumentRef.parse(raw)?.let { return@mapIndexed MemoBlock.Document(index, it) }
-        if (raw.trim() in setOf("---", "***", "___")) return@mapIndexed MemoBlock.Divider(index)
+        if (isMemoDivider(raw)) return@mapIndexed MemoBlock.Divider(index)
         val indent = (raw.length - raw.trimStart().length) / 2
         parseChecklistLine(raw)?.let { (checked, text) -> return@mapIndexed MemoBlock.Check(index, indent, checked, text) }
         HEADING.matchEntire(raw)?.let { return@mapIndexed MemoBlock.Heading(index, it.groupValues[1].length, it.groupValues[2]) }
@@ -111,24 +116,41 @@ internal fun MemoBody(
 ) {
     val blocks = remember(body) { parseMemoBlocks(body) }
     if (blocks.isEmpty()) return
-    val shown = blocks.take(maxBlocks)
+    val shown = remember(blocks, maxBlocks) { if (maxBlocks >= blocks.size) blocks else blocks.take(maxBlocks) }
     val document = style == MemoBodyStyle.Document
-    val palette = MemoInlinePalette(
-        marker = contentColor.copy(alpha = 0.35f),
-        codeBackground = MaterialTheme.colorScheme.surfaceVariant,
-        link = MaterialTheme.colorScheme.primary,
-    )
+    val codeBackground = MaterialTheme.colorScheme.surfaceVariant
+    val linkColor = MaterialTheme.colorScheme.primary
+    val palette = remember(contentColor, codeBackground, linkColor) {
+        MemoInlinePalette(
+            marker = contentColor.copy(alpha = 0.35f),
+            codeBackground = codeBackground,
+            link = linkColor,
+        )
+    }
+    val inlines = remember(shown, palette, document) {
+        Array(shown.size) { index ->
+            val raw = when (val block = shown[index]) {
+                is MemoBlock.Heading -> block.text
+                is MemoBlock.Check -> block.text
+                is MemoBlock.Bullet -> block.text
+                is MemoBlock.Numbered -> block.text
+                is MemoBlock.Quote -> block.text
+                is MemoBlock.Paragraph -> block.text
+                else -> null
+            }
+            raw?.let { memoInline(it, palette, linkify = document) }
+        }
+    }
     val typography = MaterialTheme.typography
     val textStyle = if (document) typography.bodyLarge else typography.bodyMedium
     val muted = contentColor.copy(alpha = 0.62f)
-    fun inline(text: String) = memoInline(text, palette, linkify = document)
     val gallery = remember(blocks) { blocks.filterIsInstance<MemoBlock.Image>().map { it.ref }.distinctBy { it.id } }
     androidx.compose.runtime.CompositionLocalProvider(LocalMemoImageGallery provides gallery) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(if (document) 6.dp else 4.dp)) {
-        shown.forEach { block ->
+        shown.forEachIndexed { index, block ->
             when (block) {
                 is MemoBlock.Heading -> Text(
-                    text = inline(block.text),
+                    text = checkNotNull(inlines[index]),
                     style = when (block.level) {
                         1 -> if (document) typography.titleLarge else typography.titleMedium
                         2 -> if (document) typography.titleMedium else typography.titleSmall
@@ -141,7 +163,7 @@ internal fun MemoBody(
                 is MemoBlock.Check -> MemoCheckRow(
                     checked = block.checked,
                     indent = block.indent,
-                    text = inline(block.text),
+                    text = checkNotNull(inlines[index]),
                     textStyle = textStyle,
                     contentColor = contentColor,
                     boxOnly = document,
@@ -150,7 +172,7 @@ internal fun MemoBody(
                 is MemoBlock.Bullet -> MemoListRow(
                     marker = if (block.indent > 0) "◦" else "•",
                     indent = block.indent,
-                    text = inline(block.text),
+                    text = checkNotNull(inlines[index]),
                     textStyle = textStyle,
                     contentColor = contentColor,
                     markerWidth = if (document) 20.dp else 14.dp,
@@ -158,7 +180,7 @@ internal fun MemoBody(
                 is MemoBlock.Numbered -> MemoListRow(
                     marker = "${block.number}.",
                     indent = block.indent,
-                    text = inline(block.text),
+                    text = checkNotNull(inlines[index]),
                     textStyle = textStyle,
                     contentColor = contentColor,
                     markerWidth = if (document) 20.dp else 14.dp,
@@ -173,12 +195,12 @@ internal fun MemoBody(
                     )
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        text = inline(block.text),
+                        text = checkNotNull(inlines[index]),
                         style = if (document) textStyle else typography.bodySmall,
                         color = muted,
                     )
                 }
-                is MemoBlock.Paragraph -> Text(text = inline(block.text), style = textStyle, color = contentColor)
+                is MemoBlock.Paragraph -> Text(text = checkNotNull(inlines[index]), style = textStyle, color = contentColor)
                 is MemoBlock.Blank -> Spacer(Modifier.height(if (document) 6.dp else 2.dp))
                 is MemoBlock.Image -> MemoImageThumbnail(block.ref, Modifier.padding(vertical = 4.dp))
                 is MemoBlock.Document -> MemoDocumentCard(block.ref, Modifier.padding(vertical = 4.dp))
@@ -208,7 +230,6 @@ private fun MemoCheckRow(
     onClick: (() -> Unit)?,
 ) {
     // Dim checked items without automatic strikethrough so text remains easy to read.
-    val decorated = textStyle
     if (boxOnly) {
         Row(
             modifier = Modifier
@@ -233,13 +254,12 @@ private fun MemoCheckRow(
             ) {
                 MemoCheckBox(
                     checked = checked,
-                    contentColor = contentColor,
                     modifier = Modifier.alpha(if (onClick != null) 1f else 0.6f),
                 )
             }
             Text(
                 text = text,
-                style = decorated,
+                style = textStyle,
                 color = contentColor,
                 modifier = Modifier
                     .padding(top = 12.dp)
@@ -257,11 +277,11 @@ private fun MemoCheckRow(
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        MemoCheckBox(checked = checked, contentColor = contentColor, modifier = Modifier.padding(top = 1.dp))
+        MemoCheckBox(checked = checked, modifier = Modifier.padding(top = 1.dp))
         Spacer(Modifier.width(12.dp))
         Text(
             text = text,
-            style = decorated,
+            style = textStyle,
             color = contentColor,
             modifier = Modifier.alpha(if (checked) 0.5f else 1f),
         )
@@ -269,7 +289,7 @@ private fun MemoCheckRow(
 }
 
 @Composable
-internal fun MemoCheckBox(checked: Boolean, contentColor: Color, modifier: Modifier = Modifier) {
+internal fun MemoCheckBox(checked: Boolean, modifier: Modifier = Modifier) {
     val primary = MaterialTheme.colorScheme.primary
     Box(
         modifier = modifier

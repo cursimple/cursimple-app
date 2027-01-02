@@ -2,6 +2,8 @@ package com.x500x.cursimple.core.kernel.model
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
+import java.time.LocalDate
 import java.time.LocalDateTime
 
 /**
@@ -22,10 +24,12 @@ data class MemoNote(
     @SerialName("createdAt") val createdAt: Long = 0L,
     @SerialName("updatedAt") val updatedAt: Long = 0L,
     @SerialName("sharedOriginId") val sharedOriginId: String? = null,
+    /** Timetable this memo belongs to. Null keeps old backups readable and is assigned on save. */
+    @SerialName("termId") val termId: String? = null,
     @SerialName("reminders") val reminders: List<MemoReminder> = emptyList(),
 ) {
-    val dueDateTime: LocalDateTime?
-        get() = dueAt?.let { runCatching { LocalDateTime.parse(it) }.getOrNull() }
+    @Transient
+    val dueDateTime: LocalDateTime? = dueAt?.let { runCatching { LocalDateTime.parse(it) }.getOrNull() }
 
     val checklist: ChecklistProgress get() = checklistProgress(body)
 
@@ -54,12 +58,13 @@ fun parseChecklistLine(line: String): Pair<Boolean, String>? {
 }
 
 fun checklistProgress(body: String): ChecklistProgress {
+    if ('[' !in body) return ChecklistProgress(0, 0)
     var done = 0
     var total = 0
-    body.lineSequence().forEach { line ->
-        val parsed = parseChecklistLine(line) ?: return@forEach
+    for (line in body.lineSequence()) {
+        val match = CHECKBOX_LINE.matchEntire(line) ?: continue
         total++
-        if (parsed.first) done++
+        if (line[match.groups[2]!!.range.first] != ' ') done++
     }
     return ChecklistProgress(done, total)
 }
@@ -78,23 +83,28 @@ fun memoCourseKey(courseTitle: String): String = courseTitle.trim().lowercase()
 
 enum class MemoDueState { None, Overdue, Today, Soon, Later }
 
-fun MemoNote.dueState(now: LocalDateTime): MemoDueState {
+fun MemoNote.dueState(now: LocalDateTime): MemoDueState =
+    dueState(now, now.toLocalDate(), now.plusDays(3))
+
+private fun MemoNote.dueState(now: LocalDateTime, today: LocalDate, soonLimit: LocalDateTime): MemoDueState {
     val due = dueDateTime ?: return MemoDueState.None
     if (completed) return MemoDueState.Later
     return when {
         due.isBefore(now) -> MemoDueState.Overdue
-        due.toLocalDate() == now.toLocalDate() -> MemoDueState.Today
-        due.isBefore(now.plusDays(3)) -> MemoDueState.Soon
+        due.toLocalDate() == today -> MemoDueState.Today
+        due.isBefore(soonLimit) -> MemoDueState.Soon
         else -> MemoDueState.Later
     }
 }
 
 /** Pinned first, completed last; remaining notes sort by deadline, priority and latest edit. */
-fun memoComparator(now: LocalDateTime): Comparator<MemoNote> =
-    compareBy<MemoNote> { it.completed }
+fun memoComparator(now: LocalDateTime): Comparator<MemoNote> {
+    val today = now.toLocalDate()
+    val soonLimit = now.plusDays(3)
+    return compareBy<MemoNote> { it.completed }
         .thenByDescending { it.pinned && !it.completed }
         .thenBy { note ->
-            when (note.dueState(now)) {
+            when (note.dueState(now, today, soonLimit)) {
                 MemoDueState.Overdue -> 0
                 MemoDueState.Today -> 1
                 MemoDueState.Soon -> 2
@@ -104,3 +114,4 @@ fun memoComparator(now: LocalDateTime): Comparator<MemoNote> =
         .thenBy { if (it.completed) null else it.dueDateTime ?: LocalDateTime.MAX }
         .thenByDescending { it.priority.rank }
         .thenByDescending { it.updatedAt }
+}

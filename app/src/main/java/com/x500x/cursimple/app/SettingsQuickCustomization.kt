@@ -240,8 +240,8 @@ internal fun SettingsQuickSection(
     val byId = remember(items) { items.associateBy { it.id } }
     val shown = state.ids.mapNotNull { byId[it] }
     var showPicker by remember { mutableStateOf(false) }
-    val container = MaterialTheme.colorScheme.primary
-    val onContainer = MaterialTheme.colorScheme.onPrimary
+    val container = MaterialTheme.colorScheme.surfaceContainerLow
+    val onContainer = MaterialTheme.colorScheme.onSurface
     val addingFromBelow = state.draggingId != null && !state.fromQuick
     val removing = state.draggingId != null && state.fromQuick && !state.insideQuick
     val border by animateColorAsState(
@@ -250,7 +250,7 @@ internal fun SettingsQuickSection(
     )
 
     Surface(
-        shape = RoundedCornerShape(30.dp),
+        shape = RoundedCornerShape(24.dp),
         color = container,
         contentColor = onContainer,
         border = BorderStroke(if (addingFromBelow && state.insideQuick) 2.dp else 1.dp, border),
@@ -258,7 +258,7 @@ internal fun SettingsQuickSection(
             .fillMaxWidth()
             .onGloballyPositioned { state.quickBounds = it.boundsInRoot() },
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
@@ -268,15 +268,15 @@ internal fun SettingsQuickSection(
             ) {
                 Text(
                     text = stringResource(R.string.settings_group_quick),
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.5.sp, letterSpacing = 0.5.sp),
+                    style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f),
                 )
                 Surface(
                     onClick = { showPicker = true },
                     shape = RoundedCornerShape(17.dp),
-                    color = onContainer.copy(alpha = 0.22f),
-                    contentColor = onContainer,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.size(34.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -293,7 +293,7 @@ internal fun SettingsQuickSection(
                 Text(
                     text = stringResource(R.string.settings_quick_empty),
                     style = MaterialTheme.typography.bodySmall,
-                    color = onContainer.copy(alpha = 0.8f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 72.dp)
@@ -318,6 +318,7 @@ internal fun SettingsQuickSection(
                     ),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(top = 10.dp),
                 )
             }

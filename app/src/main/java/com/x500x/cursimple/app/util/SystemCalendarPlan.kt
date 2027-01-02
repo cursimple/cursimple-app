@@ -30,26 +30,18 @@ fun PlannedCourse.toCalendarDrafts(zone: ZoneId, description: String): List<Cale
     if (mainstream.isNotEmpty()) {
         val first = mainstream.first()
         val last = mainstream.last()
-        val present = mainstream.map { it.date }.toSet()
-        val grid = generateSequence(first.date) { it.plusDays(7) }
-            .takeWhile { !it.isAfter(last.date) }
-            .toList()
-        val missing = grid.filterNot { it in present }
-        val rrule: String?
-        val exdates: List<String>
-        when {
-            grid.size <= 1 -> {
-                rrule = null
-                exdates = emptyList()
+        val present = mainstream.mapTo(hashSetOf()) { it.date }
+        val gridSize = ((last.date.toEpochDay() - first.date.toEpochDay()) / 7).toInt() + 1
+        val exdates = buildList {
+            for (week in 1 until gridSize) {
+                val date = first.date.plusWeeks(week.toLong())
+                if (date !in present) add(date.atTime(first.start.toLocalTime()).toUtcBasic(zone))
             }
-            missing.isEmpty() -> {
-                rrule = "FREQ=WEEKLY;COUNT=${grid.size}"
-                exdates = emptyList()
-            }
-            else -> {
-                rrule = "FREQ=WEEKLY;UNTIL=${last.start.toUtcBasic(zone)}"
-                exdates = missing.map { it.atTime(first.start.toLocalTime()).toUtcBasic(zone) }
-            }
+        }
+        val rrule = when {
+            gridSize <= 1 -> null
+            exdates.isEmpty() -> "FREQ=WEEKLY;COUNT=$gridSize"
+            else -> "FREQ=WEEKLY;UNTIL=${last.start.toUtcBasic(zone)}"
         }
         drafts.add(
             CalendarEventDraft(

@@ -33,6 +33,9 @@ class SlotsCoveringTest {
         val result = scheduledCourseOccurrencesOn(date, listOf(course), timing, date, emptyList(), HolidayCalendarSettings.NONE).single()
         assertEquals(LocalTime.of(8, 45), result.start)
         assertEquals(LocalTime.of(13, 15), result.end)
+        assertEquals(" 08:45 ", timing.findSlot(1, 2)?.startTime)
+        assertEquals(" 08:45 ", timing.slotContaining(2)?.startTime)
+        assertEquals("11:00", timing.slotContaining(4)?.startTime)
     }
 
     private val profile = TermTimingProfile(

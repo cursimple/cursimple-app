@@ -58,7 +58,7 @@ class BlankLaneAddUiQaTest {
         // Thursday: a genuine triple in the first slot, then a lone course that must not be touched.
         course("t1", "数据结构", 4, 1, 2), course("t2", "操作系统", 4, 1, 4), course("t3", "编译原理", 4, 1, 6),
         course("t4", "计算机网络", 4, 7, 8),
-        // Friday: two courses in the same period share one stacked card.
+        // Friday: simultaneous courses have separate cards and share the long-press switcher.
         course("f-a", "近代史纲要", 5, 3, 4), course("f-b", "fff", 5, 3, 4),
     )
 
@@ -184,13 +184,12 @@ class BlankLaneAddUiQaTest {
         save("true-triple")
     }
 
-    /** Long-pressing a two-course card opens the bottom action sheet at once, with a switcher for the other course. */
-    @Test fun longPressOnAStackedCardOpensTheSheetWithASwitcher() {
+    @Test fun simultaneousCoursesShareOneCellWithCountBadgeAndSwitcher() {
         assumeTrue(args.getString("blankLaneQa") == "true")
         show()
-        val shown = listOf("f-a", "f-b").first { drawn(it) }
-        val other = if (shown == "f-a") "f-b" else "f-a"
-        val b = bounds(shown)
+        val b = bounds("f-a")
+        assertTrue("the duplicate cell keeps a usable width", b.width > 40f)
+        compose.onNodeWithTag("schedule-course-count-f-a", useUnmergedTree = true).assertExists()
         compose.onRoot().performTouchInput {
             longClick(Offset((b.left + b.right) / 2f, (b.top + b.bottom) / 2f))
         }
@@ -198,14 +197,10 @@ class BlankLaneAddUiQaTest {
         Thread.sleep(500)
         compose.onNodeWithText(context.getString(ScheduleR.string.schedule_action_edit)).assertIsDisplayed()
         compose.onNodeWithTag("course-action-switcher").assertIsDisplayed()
-        // The old centred picker must be gone.
-        compose.onAllNodesWithText(context.getString(ScheduleR.string.schedule_overlap_pick_title, 2)).assertCountEquals(1)
-        save("stack-sheet")
-        // Switching retargets the sheet in place instead of closing it.
-        compose.onNodeWithTag("course-action-switch-$other").performClick()
+        compose.onNodeWithTag("course-action-switch-f-b").performClick()
         compose.waitForIdle()
         compose.onNodeWithText(context.getString(ScheduleR.string.schedule_action_edit)).assertIsDisplayed()
         compose.onAllNodesWithTag("course-action-switcher").assertCountEquals(1)
-        save("stack-sheet-switched")
+        save("same-period-count-badge")
     }
 }

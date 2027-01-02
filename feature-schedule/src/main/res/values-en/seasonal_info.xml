@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="seasonal_info_open">About %1$s</string>
+    <string name="story_new_year">In the Chinese name Yuandan, yuan means “beginning” and dan means “dawn”. Once the first dawn of the traditional year, Yuandan now falls on January 1.</string>
+    <string name="story_spring_eve">On the last night of the lunar year, families gather for a reunion dinner. Many stay up together to welcome the new year, a custom called shousui.</string>
+    <string name="story_spring">On the first day of the lunar year, families visit relatives and exchange greetings. Red couplets on doorways and paper cutouts on windows carry wishes for the year ahead.</string>
+    <string name="story_lantern">The fifteenth night of the first lunar month brings the first full moon of the new year. Families admire lanterns, solve riddles and share round rice dumplings that symbolize reunion.</string>
+    <string name="story_qingming">Qingming is both a solar term and a day to remember loved ones. Families tend ancestral graves, then head out into the spring greenery to walk or fly kites.</string>
+    <string name="story_labour">May Day grew out of the nineteenth-century campaign for an eight-hour working day. People around the world mark it by celebrating workers and their rights.</string>
+    <string name="story_youth">Youth Day commemorates the May Fourth Movement of 1919. Students in Beijing took to the streets to defend Chinese sovereignty, inspiring young people across the country.</string>
+    <string name="story_children">June 1 celebrates children and their right to health, safety and education. In many schools, children take over the stage for a day of performances.</string>
+    <string name="story_dragon_boat">On the fifth day of the fifth lunar month, people race dragon boats, wrap sticky rice in leaves and hang mugwort. One widely told story connects the festival to the poet Qu Yuan.</string>
+    <string name="story_qixi">Legend says the Cowherd and the Weaver Girl meet on a bridge of magpies on the seventh night of the seventh lunar month. Girls once threaded needles by moonlight to wish for skill in needlework.</string>
+    <string name="story_teachers">China chose September 10 as Teachers\' Day in 1985. As the school year begins, many students give their teachers a handwritten note of thanks.</string>
+    <string name="story_mid_autumn">The fifteenth day of the eighth lunar month falls in the middle of autumn. Families share mooncakes and watch the moon, a sight they can share even when far apart.</string>
+    <string name="story_national">On October 1, 1949, a ceremony in Tiananmen Square in Beijing marked the founding of the People\'s Republic of China. National Day commemorates that event each year.</string>
+    <string name="story_double_ninth">Nine was traditionally a yang number. Two nines meet on the ninth day of the ninth lunar month, a time to climb hills, admire chrysanthemums and visit older relatives.</string>
+    <string name="story_christmas">Many Christians celebrate the birth of Jesus on December 25. Decorating evergreen trees, singing carols and exchanging gifts are traditions in many homes.</string>
+    <string name="story_laba">On the eighth day of the last lunar month, families simmer grains, beans and dried fruit into Laba porridge. Recipes vary by household, and a pot is often shared with neighbours.</string>
+    <string name="story_minor_cold">Minor Cold often falls during the coldest weeks in northern China. Farther south, the fragrant yellow flowers of wintersweet are already opening.</string>
+    <string name="story_major_cold">Major Cold closes the cycle of 24 solar terms. Even in the deep cold, daylight is gradually returning to the Northern Hemisphere. The Start of Spring comes next.</string>
+    <string name="story_start_of_spring">The first of the 24 solar terms brings signs of thawing ground and swelling buds. In parts of China, people eat spring pancakes to “bite into spring”.</string>
+    <string name="story_rain_water">As temperatures rise, rain begins to take the place of snow in many regions. Showers and melting snow moisten the roots of crops that survived the winter.</string>
+    <string name="story_awakening">Ancient observers linked the first spring thunder to insects emerging from hiding. Warming soil and air are what actually stir many of them into activity.</string>
+    <string name="story_spring_equinox">The sun is directly above the equator, and day and night are nearly equal in length across much of the world. Days now grow longer than nights in the Northern Hemisphere.</string>
+    <string name="story_pure_brightness">The name Qingming evokes the clear air and fresh growth of spring. Tea picked before this day in the lower Yangtze region is prized for its tender leaves.</string>
+    <string name="story_grain_rain">The final solar term of spring takes its name from the rain that nourishes grain. More frequent showers help newly planted seeds sprout.</string>
+    <string name="story_start_of_summer">Summer begins in the traditional calendar as the canopy of leaves thickens. In parts of southern China, children carry decorated eggs in colourful woven slings.</string>
+    <string name="story_grain_buds">In northern China, kernels of wheat are filling out but have yet to ripen. In southern farming sayings, the “fullness” of Xiaoman can also refer to water in the fields.</string>
+    <string name="story_grain_in_ear">The name refers to the fine bristles on ears of grain. In many regions, farmers hurry to harvest wheat and sow the next crop while the weather is right.</string>
+    <string name="story_summer_solstice">The sun is directly above the Tropic of Cancer. The Northern Hemisphere has its longest day, though the ground and oceans will keep storing heat for weeks to come.</string>
+    <string name="story_minor_heat">The summer heat builds. Cicadas grow louder and lotus ponds come into bloom after the rain.</string>
+    <string name="story_major_heat">Major Heat often overlaps the hottest stretch of summer. Warm, moist air rising from the sunlit ground can bring sudden afternoon thunderstorms.</string>
+    <string name="story_start_of_autumn">Autumn begins in the traditional calendar even as summer heat lingers. A single falling leaf inspired a Chinese saying about spotting the first signs of autumn.</string>
+    <string name="story_end_of_heat">Chushu means the heat is easing. Mornings and evenings turn cooler in much of northern China while summer warmth can linger farther south.</string>
+    <string name="story_white_dew">The gap between daytime and nighttime temperatures grows. When leaves cool to the dew point overnight, water vapour condenses into the beads visible at dawn.</string>
+    <string name="story_autumn_equinox">The sun crosses the equator again and day and night are nearly equal. In the Northern Hemisphere, nights grow longer as autumn crops ripen.</string>
+    <string name="story_cold_dew">In late autumn, the morning dew feels colder. Flocks of migrating birds head south and more trees begin to show their red leaves.</string>
+    <string name="story_frost">The last solar term of autumn takes its name from frost. On clear, still nights, water vapour can turn directly into ice crystals on blades of grass.</string>
+    <string name="story_start_of_winter">As the autumn harvest ended, families stored food for the winter. Dumplings are a traditional meal in parts of northern China, while many southern families prepare nourishing soups.</string>
+    <string name="story_minor_snow">Minor Snow marks a season when snow becomes more likely. The date of the first snowfall varies widely with local weather and elevation.</string>
+    <string name="story_major_snow">Snow begins to stay on the ground in much of northern China. Air trapped in the snow slows heat loss from the soil and helps protect young winter wheat.</string>
+    <string name="story_winter_solstice">The shortest day in the Northern Hemisphere begins a traditional countdown to spring. Starting today, people count nine sets of nine days as daylight gradually returns.</string>
+</resources>

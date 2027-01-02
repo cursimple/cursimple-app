@@ -71,7 +71,7 @@ internal data class CalendarMonthData(
     val days: List<CalendarDay>,
 ) {
     val rows: Int get() = days.size / 7
-    fun inMonth(day: CalendarDay): Boolean = YearMonth.from(day.date) == month
+    fun inMonth(day: CalendarDay): Boolean = day.date.year == month.year && day.date.monthValue == month.monthValue
 }
 
 internal fun weekStartOf(date: LocalDate): LocalDate = date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
@@ -79,14 +79,17 @@ internal fun weekStartOf(date: LocalDate): LocalDate = date.with(TemporalAdjuste
 internal fun monthGridDates(month: YearMonth): List<LocalDate> {
     val first = weekStartOf(month.atDay(1))
     val last = month.atEndOfMonth().with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY))
-    return generateSequence(first) { it.plusDays(1) }.takeWhile { !it.isAfter(last) }.toList()
+    return List((last.toEpochDay() - first.toEpochDay()).toInt() + 1) { first.plusDays(it.toLong()) }
 }
 
 /** Hide empty weekends only when no classes, events or workday overrides require them. */
 internal fun visibleWeekDays(days: List<CalendarDay>, weekendVisible: Boolean): List<CalendarDay> {
     if (weekendVisible) return days
-    val weekendBusy = days.drop(5).any { it.courses.isNotEmpty() || it.eventCount > 0 || it.makeUpWorkday }
-    return if (weekendBusy) days else days.take(5)
+    for (index in 5 until days.size) {
+        val day = days[index]
+        if (day.courses.isNotEmpty() || day.eventCount > 0 || day.makeUpWorkday) return days
+    }
+    return days.take(5)
 }
 
 /**
@@ -100,7 +103,7 @@ internal fun calendarRows(
     fallbackLabel: (node: Int) -> String,
     maxDefaultRows: Int = 10,
 ): List<CalendarRow> {
-    val lastCourseNode = days.flatMap { it.courses }.maxOfOrNull { it.time.endNode } ?: 0
+    val lastCourseNode = days.maxOfOrNull { day -> day.courses.maxOfOrNull { it.time.endNode } ?: 0 } ?: 0
     val sorted = profileSlots.sortedWith(
         compareBy({ looseClock(it.startTime) ?: LocalTime.MAX }, { it.startNode }, { it.endNode }),
     )
@@ -180,19 +183,33 @@ internal data class CalendarWeekLegend(
     val isEmpty: Boolean get() = !events && !exam && !holiday && !makeUp && !endFinal && !endNear
 }
 
-internal fun CalendarWeekData.legend(): CalendarWeekLegend = CalendarWeekLegend(
-    events = days.any { it.eventCount > 0 },
-    exam = blocks.any { day -> day.any { it.isExam && !it.inactive } },
-    holiday = days.any { it.onHoliday },
-    makeUp = days.any { it.makeUpWorkday },
-    endFinal = blocks.any { day -> day.any { !it.inactive && it.endWarning == CourseEndWarning.FinalWeek } },
-    endNear = blocks.any { day -> day.any { !it.inactive && it.endWarning == CourseEndWarning.NearEnd } },
-)
+internal fun CalendarWeekData.legend(): CalendarWeekLegend {
+    var events = false
+    var holiday = false
+    var makeUp = false
+    for (day in days) {
+        if (day.eventCount > 0) events = true
+        if (day.onHoliday) holiday = true
+        if (day.makeUpWorkday) makeUp = true
+    }
+    var exam = false
+    var endFinal = false
+    var endNear = false
+    for (dayBlocks in blocks) {
+        for (block in dayBlocks) {
+            if (block.inactive) continue
+            if (block.isExam) exam = true
+            if (block.endWarning == CourseEndWarning.FinalWeek) endFinal = true
+            else if (block.endWarning == CourseEndWarning.NearEnd) endNear = true
+        }
+    }
+    return CalendarWeekLegend(events, exam, holiday, makeUp, endFinal, endNear)
+}
 
 internal fun looseClock(raw: String): LocalTime? {
-    val parts = raw.trim().split(':')
-    if (parts.size != 2) return null
-    val hour = parts[0].trim().toIntOrNull() ?: return null
-    val minute = parts[1].trim().toIntOrNull() ?: return null
+    val colon = raw.indexOf(':')
+    if (colon <= 0 || raw.indexOf(':', colon + 1) >= 0) return null
+    val hour = raw.substring(0, colon).trim().toIntOrNull() ?: return null
+    val minute = raw.substring(colon + 1).trim().toIntOrNull() ?: return null
     return if (hour in 0..23 && minute in 0..59) LocalTime.of(hour, minute) else null
 }

@@ -524,11 +524,13 @@ class ScheduleViewModel(
 
     fun saveMemo(note: MemoNote) {
         val repository = memoRepository ?: return
-        viewModelScope.launch(ioDispatcher) { repository.upsert(note) }
+        val scoped = note.copy(termId = note.termId ?: _uiState.value.termId.takeIf(String::isNotBlank))
+        viewModelScope.launch(ioDispatcher) { repository.upsert(scoped) }
     }
 
     suspend fun importMemos(notes: List<MemoNote>): Int =
-        memoRepository?.importNotes(notes) ?: error("memo_repository_unavailable")
+        memoRepository?.importNotes(notes.map { it.copy(termId = it.termId ?: _uiState.value.termId.takeIf(String::isNotBlank)) })
+            ?: error("memo_repository_unavailable")
 
     fun removeMemo(noteId: String) {
         val repository = memoRepository ?: return
@@ -1811,8 +1813,10 @@ private fun courseTitleById(state: ScheduleUiState, courseId: String): String? =
         .firstOrNull { it.id == courseId }
         ?.title
 
+private val PLACEHOLDER_GROUP_SUFFIX = Regex("""(?:-[1-7])+$""")
+
 internal fun String.placeholderGroupId(): String =
-    replace(Regex("""(?:-[1-7])+$"""), "").lowercase(Locale.ROOT)
+    replace(PLACEHOLDER_GROUP_SUFFIX, "").lowercase(Locale.ROOT)
 
 internal const val EXAM_RULE_PREFIX = "考试提醒："
 

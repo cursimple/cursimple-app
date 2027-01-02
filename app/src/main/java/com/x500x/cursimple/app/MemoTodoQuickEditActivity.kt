@@ -154,8 +154,11 @@ class MemoTodoQuickEditActivity : ComponentActivity() {
                             .allCoursesWith(container.manualCourseRepository.manualCoursesFlow.first()).visibleScheduleCourses()
                         val choices = buildMemoNotebooks(courses, notes,
                             getString(com.x500x.cursimple.feature.schedule.R.string.memo_notebook_other))
-                        val selected = note ?: if (isNew) MemoNote(UUID.randomUUID().toString(), createdAt = System.currentTimeMillis())
-                            else notes.firstOrNull { it.id == noteId }
+                        val selected = note ?: if (isNew) MemoNote(
+                            UUID.randomUUID().toString(),
+                            createdAt = System.currentTimeMillis(),
+                            termId = container.termProfileRepository.activeTermId(),
+                        ) else notes.firstOrNull { it.id == noteId }
                         Triple(selected, choices, notes.filter { !it.completed && !it.isBlank &&
                             (!it.checklist.hasItems || it.checklist.done < it.checklist.total) }.groupingBy { it.courseKey }.eachCount())
                     } }.getOrNull()
@@ -193,7 +196,8 @@ class MemoTodoQuickEditActivity : ComponentActivity() {
                                                 priority = draft.priority, pinned = draft.pinned, dueAt = draft.dueAt,
                                                 reminders = draft.reminders,
                                                 courseKey = draft.courseKey, courseTitle = draft.courseTitle, updatedAt = System.currentTimeMillis())
-                                            if (repo.importNotes(listOf(created)) == 1) MemoTodoEditResult.Saved else MemoTodoEditResult.Conflict
+                                            val scoped = created.copy(termId = created.termId ?: container.termProfileRepository.activeTermId())
+                                            if (repo.importNotes(listOf(scoped)) == 1) MemoTodoEditResult.Saved else MemoTodoEditResult.Conflict
                                         } else repo.saveTodoEdit(current, null, draft)
                                     }
                                     result

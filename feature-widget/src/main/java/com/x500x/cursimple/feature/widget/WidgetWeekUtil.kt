@@ -67,7 +67,8 @@ internal fun resolveCourseStatus(
     targetDate: LocalDate,
     now: LocalTime,
     timingProfile: TermTimingProfile?,
-): CourseStatus = courseStatusAt(nextCourseDateTimes(course, timingProfile, targetDate), targetDate, today.atTime(now))
+    slots: CourseSlotLookup? = null,
+): CourseStatus = courseStatusAt(nextCourseDateTimes(course, timingProfile, targetDate, slots), targetDate, today.atTime(now))
 
 private fun courseStatusAt(
     times: Pair<LocalDateTime, LocalDateTime>?,
@@ -90,20 +91,40 @@ internal fun TermTimingProfile.startSlotFor(startNode: Int): ClassSlotTime? =
 internal fun TermTimingProfile.endSlotFor(endNode: Int): ClassSlotTime? =
     slotTimes.firstOrNull { it.startNode <= endNode && endNode <= it.endNode }
 
+/** First matching start/end periods in [TermTimingProfile.slotTimes] for one course binding. */
+internal class CourseSlotLookup(course: CourseItem, profile: TermTimingProfile?) {
+    val startSlot: ClassSlotTime? = if (course.typedClock() == null) profile?.startSlotFor(course.time.startNode) else null
+    val endSlot: ClassSlotTime? = when {
+        course.typedClock() != null || profile == null -> null
+        course.time.endNode == course.time.startNode -> startSlot
+        else -> profile.endSlotFor(course.time.endNode)
+    }
+}
+
 /** Real-clock start of a course: its typed time, else the configured node range. */
-internal fun TermTimingProfile?.courseStartTime(course: CourseItem): LocalTime? =
-    course.typedClock()?.first ?: this?.startSlotFor(course.time.startNode)?.startLocalTimeOrNull()
+internal fun TermTimingProfile?.courseStartTime(course: CourseItem, slots: CourseSlotLookup? = null): LocalTime? =
+    course.typedClock()?.first ?: (if (slots != null) slots.startSlot else this?.startSlotFor(course.time.startNode))?.startLocalTimeOrNull()
 
 /** Real-clock end of a course: its typed time, else the configured node range. */
-internal fun TermTimingProfile?.courseEndTime(course: CourseItem): LocalTime? =
-    course.typedClock()?.second ?: this?.endSlotFor(course.time.endNode)?.endLocalTimeOrNull()
+internal fun TermTimingProfile?.courseEndTime(course: CourseItem, slots: CourseSlotLookup? = null): LocalTime? =
+    course.typedClock()?.second ?: (if (slots != null) slots.endSlot else this?.endSlotFor(course.time.endNode))?.endLocalTimeOrNull()
 
 /** "08:00 – 09:35" formatted clock range for a course, or null if timing data is missing. */
-internal fun TermTimingProfile?.courseClockRange(course: CourseItem, separator: String = "–"): String? {
+internal fun TermTimingProfile?.courseClockRange(
+    course: CourseItem,
+    separator: String = "–",
+    slots: CourseSlotLookup? = null,
+): String? {
     course.typedClock()?.let { (start, end) -> return "$start$separator$end" }
     if (this == null) return null
-    val start = startSlotFor(course.time.startNode)?.startTime ?: return null
-    val end = endSlotFor(course.time.endNode)?.endTime ?: return null
+    val first = if (slots != null) slots.startSlot else startSlotFor(course.time.startNode)
+    val start = first?.startTime ?: return null
+    val last = when {
+        slots != null -> slots.endSlot
+        course.time.endNode == course.time.startNode -> first
+        else -> endSlotFor(course.time.endNode)
+    }
+    val end = last?.endTime ?: return null
     return "$start$separator$end"
 }
 

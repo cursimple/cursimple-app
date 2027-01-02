@@ -398,17 +398,8 @@ data class SystemAlarmSyncSummary(
 }
 
 fun ReminderPlan.systemAlarmKey(): String =
-    listOf(
-        pluginId,
-        triggerAtMillis.toString(),
-        title,
-        message,
-        ringtoneUri.orEmpty(),
-        alertMode?.name.orEmpty(),
-        ringDurationSeconds?.toString().orEmpty(),
-        repeatIntervalSeconds?.toString().orEmpty(),
-        repeatCount?.toString().orEmpty(),
-    ).joinToString("|")
+    "$pluginId|$triggerAtMillis|$title|$message|${ringtoneUri.orEmpty()}|${alertMode?.name.orEmpty()}|" +
+        "${ringDurationSeconds ?: ""}|${repeatIntervalSeconds ?: ""}|${repeatCount ?: ""}"
 
 fun ReminderPlan.appAlarmRequestCode(): Int = systemAlarmKey().hashCode() and Int.MAX_VALUE
 
@@ -416,9 +407,10 @@ fun ReminderPlan.toAppAlarmRecord(
     operationMode: AppAlarmOperationMode,
     createdAtMillis: Long = System.currentTimeMillis(),
 ): SystemAlarmRecord {
+    val key = systemAlarmKey()
     val label = systemAlarmLabel()
     return SystemAlarmRecord(
-        alarmKey = systemAlarmKey(),
+        alarmKey = key,
         ruleId = ruleId,
         pluginId = pluginId,
         planId = planId,
@@ -427,7 +419,7 @@ fun ReminderPlan.toAppAlarmRecord(
         message = label,
         alarmLabel = label,
         backend = ReminderAlarmBackend.AppAlarmClock,
-        requestCode = appAlarmRequestCode(),
+        requestCode = key.hashCode() and Int.MAX_VALUE,
         operationMode = operationMode,
         displayTitle = title,
         displayMessage = message,

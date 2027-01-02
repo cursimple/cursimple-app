@@ -207,14 +207,7 @@ class CourseLibraryTest {
     }
 
     @Test
-    fun `sorting by source puts plugin courses first`() {
-        val entries = buildCourseLibrary(listOf(course("p", dayOfWeek = 7)), listOf(course("m", dayOfWeek = 1)))
-
-        assertEquals(listOf("p", "m"), sortCourseLibrary(entries, CourseSortMode.BySource).map { it.course.id })
-    }
-
-    @Test
-    fun `source filtering and sorting use the same origin as the course badge`() {
+    fun `source filtering uses the same origin as the course badge`() {
         val entries = buildCourseLibrary(
             listOf(course("sync"), course("changed")),
             listOf(
@@ -235,8 +228,6 @@ class CourseLibraryTest {
             ),
             entries.map { it.sourceKind },
         )
-        val sorted = sortCourseLibrary(entries, CourseSortMode.BySource)
-        assertEquals(4, sorted.map { it.sourceKind }.zipWithNext().count { it.first != it.second } + 1)
         val filters = CourseLibraryFilters(sources = setOf(CourseDetailSourceKind.AiRecognized, CourseDetailSourceKind.ManualEdited))
         assertEquals(listOf("ai", "changed"), entries.filter(filters::matches).map { it.course.id })
         assertEquals(
@@ -353,6 +344,29 @@ class CourseLibraryTest {
 
         assertEquals(listOf(emptyList<Int>(), listOf(5)), variants.map { it.weeks })
         assertEquals("B202", variants[1].location)
+    }
+
+    @Test fun `duplicate imports tombstones and manual edits preserve the first visible entry and restore state`() {
+        val hidden = course("a").copy(hidden = true)
+        val entries = buildCourseLibrary(
+            listOf(hidden, course("a"), course("b"), course("b", "second"), course("c"), course("d")),
+            listOf(course("c", "edited"), course("c", "again"), course("d").copy(purged = true), hidden, course("a", "new")),
+        )
+        assertEquals(listOf("b", "edited", "new"), entries.map { it.course.title })
+        assertEquals(listOf(false, true, false), entries.map { it.restorable })
+    }
+
+    @Test fun `main arrangement counts original slots and breaks ties by unedited source before weekday`() {
+        val early = course("manual", "Math", dayOfWeek = 1, location = "A")
+        val late = course("plugin", "Math", dayOfWeek = 4, location = "B")
+        val edit = early.copy(id = "renamed", variantOf = "Math")
+        val entries = buildCourseLibrary(listOf(early, late), listOf(early, edit))
+        val groups = groupCourseLibrary(entries)
+        assertEquals("B", groups.single { !it.isVariant }.main.course.location)
+        val renamed = listOf(early.copy(variantOf = "Other"), late.copy(variantOf = " Math "))
+        assertEquals("B", groupCourseLibrary(buildCourseLibrary(emptyList(), renamed)).single { !it.isVariant }.main.course.location)
+        val visible = filterCourseCards(groups, CourseLibraryFilters(), "A", emptySet(), true, setOf("renamed"))
+        assertEquals(listOf(edit), visible.single().editTarget.courses)
     }
 
     @Test fun `only the remaining slot is editable and its time is no longer a change`() {

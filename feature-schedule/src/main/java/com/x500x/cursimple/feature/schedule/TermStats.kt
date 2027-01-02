@@ -3,12 +3,12 @@ package com.x500x.cursimple.feature.schedule
 import com.x500x.cursimple.core.data.attendance.AttendanceData
 import com.x500x.cursimple.core.data.attendance.AttendanceStatus
 import com.x500x.cursimple.core.kernel.model.CourseItem
+import com.x500x.cursimple.core.kernel.model.CourseOccurrenceIndex
 import com.x500x.cursimple.core.kernel.model.HolidayCalendarSettings
 import com.x500x.cursimple.core.kernel.model.ScheduledCourseOccurrence
 import com.x500x.cursimple.core.kernel.model.TemporaryScheduleOverride
 import com.x500x.cursimple.core.kernel.model.TermTimingProfile
 import com.x500x.cursimple.core.kernel.model.memoCourseKey
-import com.x500x.cursimple.core.kernel.model.scheduledCourseOccurrencesOn
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
@@ -67,8 +67,9 @@ class TermStats internal constructor(
     init {
         val weeks = IntArray(weekCount)
         val days = IntArray(7)
-        val totals = mutableMapOf<String, Int>()
-        val done = mutableMapOf<String, Int>()
+        class Counts(var total: Int = 0, var done: Int = 0)
+        val totals = mutableMapOf<String, Counts>()
+        var completed = 0
         var early = 0
         var evening = 0
         var periods = 0
@@ -77,6 +78,7 @@ class TermStats internal constructor(
         var absent = 0
         var onLeave = 0
         var lastDate: LocalDate? = null
+        var attendanceDate: String? = null
         // Marks have one key per base title and calendar day, even for two lessons on that day.
         val marked = if (attendance.records.isEmpty()) null else mutableSetOf<String>()
         for (session in sessions) {
@@ -85,19 +87,23 @@ class TermStats internal constructor(
                 lastDate = occurrence.date
                 teachingDays++
                 marked?.clear()
+                attendanceDate = if (marked != null && occurrence.date <= today) occurrence.date.toString() else null
             }
             weeks[session.week - 1]++
             days[session.weekday]++
             periods += session.periods
             if (session.early) early++
             if (session.evening) evening++
-            val name = session.title
-            totals[name] = (totals[name] ?: 0) + 1
-            if (session.done) done[name] = (done[name] ?: 0) + 1
-            if (marked != null && occurrence.date <= today) {
+            val counts = totals.getOrPut(session.title) { Counts() }
+            counts.total++
+            if (session.done) {
+                counts.done++
+                completed++
+            }
+            if (marked != null && attendanceDate != null) {
                 val key = memoCourseKey(occurrence.course.title)
                 if (marked.add(key)) {
-                    when (attendance.marks[key to occurrence.date.toString()]) {
+                    when (attendance.marks[key to attendanceDate]) {
                         AttendanceStatus.Present -> present++
                         AttendanceStatus.Absent -> absent++
                         AttendanceStatus.Leave -> onLeave++
@@ -113,8 +119,8 @@ class TermStats internal constructor(
         weekendSessions = days[5] + days[6]
         classDays = teachingDays
         totalPeriods = periods
-        doneSessions = done.values.sum()
-        courses = totals.map { (title, total) -> CourseTermStat(title, total, done[title] ?: 0) }
+        doneSessions = completed
+        courses = totals.map { (title, counts) -> CourseTermStat(title, counts.total, counts.done) }
             .sortedWith(compareByDescending<CourseTermStat> { it.total }.thenBy { it.title })
         attended = present
         missed = absent
@@ -152,9 +158,10 @@ fun computeTermStats(
     val firstDay = termStart.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
     val sessions = buildList {
         if (active.isEmpty()) return@buildList
+        val index = CourseOccurrenceIndex(active, timing, termStart, overrides, holidayCalendar)
         for (day in 0 until lastWeek * 7) {
             val date = firstDay.plusDays(day.toLong())
-            for (lesson in scheduledCourseOccurrencesOn(date, active, timing, termStart, overrides, holidayCalendar)) {
+            for (lesson in index.on(date)) {
                 val done = date < today || (date == today && (lesson.end ?: LocalTime.MAX) <= time)
                 add(StatSession(lesson, day / 7 + 1, done))
             }

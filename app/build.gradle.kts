@@ -1,7 +1,18 @@
+import com.android.build.gradle.tasks.PackageApplication
+import com.android.zipflinger.BytesSource
+import com.android.zipflinger.ZipArchive
+import com.android.zipflinger.ZipSource
+import java.io.OutputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import org.gradle.api.GradleException
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile
 import java.util.Properties
+import java.util.zip.CRC32
+import java.util.zip.CheckedInputStream
+import java.util.zip.Deflater
+import java.util.zip.ZipFile
 
 plugins {
     alias(libs.plugins.android.application)
@@ -103,7 +114,8 @@ android {
                 storePassword = releaseSigningValue("CLASS_VIEWER_KEYSTORE_PASSWORD")
                 keyAlias = releaseSigningValue("CLASS_VIEWER_KEY_ALIAS")
                 keyPassword = releaseSigningValue("CLASS_VIEWER_KEY_PASSWORD")
-                enableV1Signing = true
+                // All supported devices (API 24+) verify APK Signature Scheme v2.
+                enableV1Signing = false
                 enableV2Signing = true
             }
         }
@@ -141,6 +153,9 @@ android {
     }
 
     packaging {
+        // These two small JNI libraries otherwise cost extra 16 KiB alignment padding per ABI.
+        // Android extracts only the device ABI on install.
+        jniLibs.useLegacyPackaging = true
         resources {
             excludes += listOf(
                 "/META-INF/{AL2.0,LGPL2.1}",
@@ -171,6 +186,144 @@ composeCompiler {
     includeSourceInformation = false
 }
 
+androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
+    // JVM tooling resources. The Android runtime uses generated serializers and no kotlin-reflect.
+    variant.packaging.resources.excludes.addAll(
+        "/kotlin/*.kotlin_builtins", "/kotlin/**/*.kotlin_builtins", "/DebugProbesKt.bin", "/META-INF/native-image/**",
+    )
+}
+
+// Preserve each distinct license verbatim and list every module sharing that exact text.
+fun compactJavaResources(input: File, output: File) {
+    val source = ZipSource(input.toPath())
+    val licenses = sortedMapOf<String, MutableList<String>>()
+    ZipFile(input).use { jar ->
+        for (name in source.entries().keys.sorted()) {
+            if (name.startsWith("META-INF/androidx/") && name.endsWith("/LICENSE.txt")) {
+                val text = jar.getInputStream(jar.getEntry(name)).bufferedReader().use { it.readText() }
+                licenses.getOrPut(text) { mutableListOf() }.add(name)
+            } else source.select(name, name)
+        }
+    }
+    Files.deleteIfExists(output.toPath())
+    ZipArchive(output.toPath()).use { archive ->
+        archive.add(source)
+        for ((text, names) in licenses) {
+            if (names.size == 1) {
+                archive.add(BytesSource(text.toByteArray(), names.single(), Deflater.BEST_COMPRESSION))
+            } else {
+                val modules = names.joinToString("\n") { it.removePrefix("META-INF/").removeSuffix("/LICENSE.txt") }
+                val path = names.first().removeSuffix("LICENSE.txt") + "SHARED-LICENSE.txt"
+                archive.add(BytesSource("$modules\n\n$text".toByteArray(), path, Deflater.BEST_COMPRESSION))
+            }
+        }
+    }
+}
+
+// Compress the unsigned inputs once, then let AGP package and sign each ABI normally.
+val toolsVersion = android.buildToolsVersion
+val sdkTools = androidComponents.sdkComponents.sdkDirectory.map { it.dir("build-tools/$toolsVersion") }
+fun sdkTool(name: String) = sdkTools.map { it.file(if (File.separatorChar == '\\') "$name.exe" else name) }
+val releaseDexZip = tasks.register<Zip>("archiveReleaseDex") {
+    from(tasks.named("minifyReleaseWithR8"), tasks.named("l8DexDesugarLibRelease"))
+    include("**/*.dex")
+    includeEmptyDirs = false
+    eachFile { path = name }
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+    destinationDirectory.set(layout.buildDirectory.dir("intermediates/releaseDex"))
+    archiveFileName.set("original.zip")
+}
+val compressedDex = layout.buildDirectory.file("intermediates/releaseDex/compressed.zip")
+val compressReleaseDex = tasks.register<Exec>("compressReleaseDex") {
+    val original = releaseDexZip.flatMap { it.archiveFile }
+    val zipalign = sdkTool("zipalign")
+    inputs.files(original, zipalign)
+    outputs.file(compressedDex)
+    doFirst {
+        commandLine(zipalign.get().asFile, "-f", "-z", "4", original.get().asFile, compressedDex.get().asFile)
+    }
+}
+
+// AGP 8.13 copies deflated entries from its unsigned resource archives without recompressing them.
+// A ZIP supplied as a dex folder would itself become classes.dex, so merge its entries here.
+afterEvaluate {
+    // Process R8's output, leaving the incremental Java resource merger's state intact.
+    tasks.named("minifyReleaseWithR8") {
+        doLast {
+            val jar = outputs.files.files.single { it.name == "base.jar" }
+            val compact = temporaryDir.resolve("compact.jar")
+            compactJavaResources(jar, compact)
+            Files.move(compact.toPath(), jar.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+    tasks.named("optimizeReleaseResources") {
+        val aapt = sdkTool("aapt2")
+        inputs.file(aapt)
+        inputs.files(compressReleaseDex)
+        doLast {
+            val tool = aapt.get().asFile.absolutePath
+            val rules = temporaryDir.resolve("keep-names.cfg")
+            val compact = temporaryDir.resolve("compact.ap_")
+            val entries = outputs.files.asFileTree.matching { include("**/*.ap_") }.files
+            check(entries.isNotEmpty()) { "No optimized release resource tables found" }
+            val dexPath = compressedDex.get().asFile.toPath()
+            val dexFiles = ZipArchive.listEntries(dexPath).keys.sortedBy(::dexIndex)
+            check(dexFiles.first() == "classes.dex") { "Missing main DEX" }
+            val textTypes = setOf("string", "array", "plurals")
+            val resource = Regex("""\s*resource 0x\w+ (\w+/\S+).*""")
+            for (archive in entries) {
+                // Preserve names used by launchers, widgets, notifications and platform lookups.
+                val dump = ProcessBuilder(tool, "dump", "resources", "--no-values", archive.path)
+                    .redirectError(ProcessBuilder.Redirect.INHERIT).start()
+                val names = dump.inputStream.bufferedReader().useLines { lines ->
+                    lines.mapNotNull { resource.matchEntire(it)?.groupValues?.get(1) }.toList()
+                }
+                check(dump.waitFor() == 0 && "string/app_name" in names) { "Unexpected AAPT2 listing for $archive" }
+                rules.printWriter().use { out ->
+                    for (name in names) {
+                        if (name.substringBefore('/') !in textTypes || name == "string/app_name" || name.startsWith("string/androidx_")) {
+                            out.println("$name#no_collapse")
+                        }
+                    }
+                }
+                val optimize = ProcessBuilder(tool, "optimize", "--collapse-resource-names", "--deduplicate-entry-values",
+                    "--resources-config-path", rules.path, "-o", compact.path, archive.path)
+                check(optimize.inheritIO().start().waitFor() == 0) { "AAPT2 failed to optimize $archive" }
+                // L8 reserves high numbers for desugared libraries. Android requires consecutive names.
+                val source = ZipSource(dexPath)
+                dexFiles.forEachIndexed { index, name -> source.select(name, dexEntryName(index)) }
+                ZipArchive(compact.toPath()).use { it.add(source) }
+                Files.move(compact.toPath(), archive.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+        }
+    }
+    tasks.named<PackageApplication>("packageRelease") {
+        val originals = files(dexFolders.from.toList()).asFileTree.matching { include("**/*.dex") }
+        inputs.files(originals)
+        dexFolders.setFrom(emptyList<File>())
+        doLast {
+            val expected = originals.files.sortedBy { dexIndex(it.name) }.map { file ->
+                CheckedInputStream(file.inputStream(), CRC32()).use {
+                    it.transferTo(OutputStream.nullOutputStream())
+                    it.checksum.value.toInt()
+                }
+            }
+            val packages = outputDirectory.get().asFileTree.matching { include("**/*.apk") }.files
+            check(packages.isNotEmpty() && expected.isNotEmpty())
+            for (apk in packages) {
+                val contents = ZipArchive.listEntries(apk.toPath()).filterKeys { it.endsWith(".dex") }
+                check(contents.size == expected.size && expected.indices.all { i ->
+                    contents[dexEntryName(i)]?.crc == expected[i]
+                }) { "Packaged DEX files differ from the compiler outputs in $apk" }
+            }
+        }
+    }
+}
+
+fun dexIndex(name: String) = name.removePrefix("classes").removeSuffix(".dex").ifEmpty { "1" }.toInt()
+fun dexEntryName(index: Int) = if (index == 0) "classes.dex" else "classes${index + 1}.dex"
 
 gradle.taskGraph.whenReady {
     val releasePackagingTasks = allTasks.filter {
@@ -216,19 +369,13 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.material3)
-    implementation(libs.androidx.compose.material.icons.extended)
-    implementation(libs.zxing.core)
-    implementation(libs.androidx.camera.core)
-    implementation(libs.androidx.camera.camera2)
-    implementation(libs.androidx.camera.lifecycle)
-    implementation(libs.androidx.camera.view)
     implementation(libs.glide.gif.decoder)
 
     testImplementation(libs.junit4)
+    testImplementation(libs.zxing.core)
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.espresso.core)
     androidTestImplementation(libs.androidx.webkit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
-    androidTestImplementation(libs.androidx.compose.material.icons.extended)
 }

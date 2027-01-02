@@ -18,11 +18,16 @@ class CourseWeekPreview internal constructor(val firstCourseWeek: Int) {
 }
 
 fun courseWeekPreview(courses: List<CourseItem>): CourseWeekPreview {
-    val first = courses.asSequence()
-        .filterNot { it.hidden || it.purged || it.reminderOnly }
-        .mapNotNull { course ->
-            if (course.weeks.isEmpty()) 1 else course.weeks.filter { it > 0 }.minOrNull()
+    var first = Int.MAX_VALUE
+    for (course in courses) {
+        if (course.hidden || course.purged || course.reminderOnly) continue
+        if (course.weeks.isEmpty()) return CourseWeekPreview(1)
+        for (week in course.weeks) {
+            if (week in 1 until first) {
+                first = week
+                if (first == 1) return CourseWeekPreview(1)
+            }
         }
-        .minOrNull()
-    return CourseWeekPreview(first ?: 1)
+    }
+    return CourseWeekPreview(if (first == Int.MAX_VALUE) 1 else first)
 }

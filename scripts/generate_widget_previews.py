@@ -287,7 +287,7 @@ def main() -> None:
         }
         for name, image in previews.items():
             path = out_dir / name
-            image.save(path, format="WEBP", lossless=True, method=6, exact=True)
+            image.save(path, format="WEBP", lossless=True, quality=100, method=6, exact=True)
             print(f"wrote {out_dir.name}/{name} ({image.width}x{image.height})")
 
 

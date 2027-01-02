@@ -141,13 +141,12 @@ class AiScheduleImportClient(
             (schedule.lookup.clarification != null || schedule.context.length > MAX_AI_TOOL_RESULT_CHARS)
         ) return@withContext localLookupReply(schedule)
         if (schedule != null) aiImportRequire(schedule.context.length <= MAX_AI_TOOL_RESULT_CHARS, R.string.ai_chat_schedule_unavailable)
-        val history = turns.chatContext(prompt, intent, newAttachment, schedule != null)
         fun initialBody(tools: Set<String>) = buildAiConversationRequest(
-            endpoint, config.model, source?.dataUrl, history, prompt, if (intent.needsTiming) termContext else "",
+            endpoint, config.model, source?.dataUrl, turns, prompt, if (intent.needsTiming) termContext else "",
             newAttachment, source?.previousDataUrl,
             stream = streaming, streamUsage = streaming, reasoningSummary = streaming,
             documentName = source?.documentName, documentText = source?.documentText,
-            extraImageUrls = source?.extraImageUrls.orEmpty(), tools = tools, allowDraft = intent.canDraft,
+            extraImageUrls = source?.extraImageUrls.orEmpty(), tools = tools, intent = intent,
             scheduleSource = schedule, replyLanguage = replyLanguage, position = position,
         )
         val exposedTools = if (executor == null || schedule != null) emptySet()

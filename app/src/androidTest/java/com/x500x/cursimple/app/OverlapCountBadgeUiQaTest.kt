@@ -47,7 +47,7 @@ class OverlapCountBadgeUiQaTest {
         fun course(id: String, title: String, day: Int, node: Int, weeks: List<Int> = all) =
             CourseItem(id, title, location = "教学楼101", weeks = weeks, time = CourseTimeSlot(day, node, node))
         val courses = listOf(
-            course("badge-main", "学术英语阅读与写作", 4, 2),
+            course("badge-main", "学术英语阅读与写作", 4, 2, listOf(11, 12)),
             course("badge-hidden", "高级编程实验", 4, 2, listOf(14, 15)),
             course("badge-left", "数据库原理", 3, 2),
             course("badge-above", "计算机组成", 4, 1),

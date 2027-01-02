@@ -215,7 +215,7 @@ open class ScheduleGlanceWidgetReceiver : AppWidgetProvider() {
                 listId = R.id.widget_course_list,
                 rows = dayData.rows,
                 stableId = { it.stableId },
-                buildRow = { buildScheduleCourseRow(context, it, dayData.themeAccent, dayData.widgetTheme) },
+                buildRow = { buildScheduleCourseRow(context, it, dayData.widgetTheme) },
                 fallbackAdapter = {
                     views.setRemoteAdapter(
                         R.id.widget_course_list,

@@ -49,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,7 +87,8 @@ fun PluginLogScreen(
     modifier: Modifier = Modifier,
     buffer: PluginLogBuffer = PluginLogBuffer.instance,
 ) {
-    val entries by buffer.snapshots.collectAsStateWithLifecycle()
+    val revision by buffer.revision.collectAsStateWithLifecycle()
+    val entries = remember(buffer, revision) { buffer.snapshot() }
     var levelFilter by rememberSaveable { mutableStateOf<PluginLogLevel?>(null) }
     var sourceFilter by rememberSaveable { mutableStateOf<PluginLogSource?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -224,6 +226,13 @@ fun PluginLogScreen(
                     )
                 }
             } else {
+                // Override the keyed anchor only when following the newest event at the top.
+                SideEffect {
+                    if (!listState.isScrollInProgress && !listState.canScrollBackward) {
+                        val top = listState.layoutInfo.visibleItemsInfo.firstOrNull()?.key
+                        if (top != null && top != filtered.first().sequence) listState.requestScrollToItem(0)
+                    }
+                }
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),

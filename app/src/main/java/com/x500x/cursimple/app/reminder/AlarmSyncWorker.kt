@@ -3,7 +3,7 @@ package com.x500x.cursimple.app.reminder
 import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
-import com.x500x.cursimple.app.AppContainer
+import com.x500x.cursimple.app.ClassScheduleApplication
 import com.x500x.cursimple.app.notice.ClassNoticeGateway
 import com.x500x.cursimple.core.reminder.logging.ReminderLogger
 import com.x500x.cursimple.core.reminder.model.ReminderSyncReason
@@ -28,7 +28,7 @@ class AlarmSyncWorker(
                 mapOf("worker" to WORKER_NAME),
             )
 
-            val appContainer = getAppContainer()
+            val appContainer = (applicationContext as ClassScheduleApplication).appContainer
 
             val summaries = appContainer.runSharedAlarmIntegrityCheck(
                 reason = ReminderSyncReason.WorkerBackgroundSync,
@@ -74,13 +74,6 @@ class AlarmSyncWorker(
             )
             Result.retry()
         }
-    }
-
-    private fun getAppContainer(): AppContainer {
-        val application = applicationContext.applicationContext
-        val appField = application.javaClass.getDeclaredField("appContainer")
-        appField.isAccessible = true
-        return appField.get(application) as AppContainer
     }
 
     companion object {

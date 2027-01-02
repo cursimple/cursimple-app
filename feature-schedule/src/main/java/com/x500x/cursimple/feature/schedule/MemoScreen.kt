@@ -81,6 +81,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.x500x.cursimple.core.data.term.TermProfile
 import com.x500x.cursimple.core.kernel.model.CourseItem
 import com.x500x.cursimple.core.kernel.model.MemoDueState
 import com.x500x.cursimple.core.kernel.model.MemoNote
@@ -122,6 +123,13 @@ private enum class MemoQuickFilter { Todo, Today, Overdue }
  * One notebook per course name, including archived note associations and a general notebook.
  */
 fun buildMemoNotebooks(courses: List<CourseItem>, memos: List<MemoNote>, otherTitle: String): List<MemoNotebook> {
+    val openByKey = HashMap<String?, Int>()
+    val totalByKey = HashMap<String?, Int>()
+    for (memo in memos) {
+        val key = memo.courseKey
+        totalByKey[key] = (totalByKey[key] ?: 0) + 1
+        if (!memo.completed) openByKey[key] = (openByKey[key] ?: 0) + 1
+    }
     val fromCourses = courses
         .groupBy { memoCourseKey(it.title) }
         .map { (key, same) ->
@@ -134,8 +142,8 @@ fun buildMemoNotebooks(courses: List<CourseItem>, memos: List<MemoNote>, otherTi
             )
         }
         .sortedWith(
-            compareByDescending<MemoNotebook> { nb -> memos.count { it.courseKey == nb.key && !it.completed } }
-                .thenByDescending { nb -> memos.count { it.courseKey == nb.key } }
+            compareByDescending<MemoNotebook> { nb -> openByKey[nb.key] ?: 0 }
+                .thenByDescending { nb -> totalByKey[nb.key] ?: 0 }
                 .thenBy { it.title },
         )
     val known = fromCourses.mapTo(mutableSetOf()) { it.key }
@@ -174,6 +182,8 @@ internal fun memoPriorityLabel(priority: MemoPriority): String = stringResource(
 @Composable
 fun MemoRoute(
     viewModel: ScheduleViewModel,
+    terms: List<TermProfile> = emptyList(),
+    activeTermId: String = "",
     modifier: Modifier = Modifier,
     searchOpen: Boolean = false,
     onCloseSearch: () -> Unit = {},
@@ -205,6 +215,8 @@ fun MemoRoute(
         importCode = importCode,
         onCloseImport = onCloseImport,
         onImportNotes = viewModel::importMemos,
+        terms = terms,
+        activeTermId = activeTermId,
     )
 }
 
@@ -212,6 +224,8 @@ fun MemoRoute(
 internal fun MemoScreen(
     courses: List<CourseItem>,
     memos: List<MemoNote>,
+    terms: List<TermProfile> = emptyList(),
+    activeTermId: String = "",
     onSave: (MemoNote) -> Unit,
     onRemove: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -229,7 +243,19 @@ internal fun MemoScreen(
     val zone = LocalAppZone.current
     val now = remember(memos, zone) { BeijingTime.nowDateTimeIn(zone) }
     val otherTitle = stringResource(R.string.memo_notebook_other)
+    val currentTermTitle = stringResource(R.string.memo_term_current)
     val notebooks = remember(courses, memos, otherTitle) { buildMemoNotebooks(courses, memos, otherTitle) }
+    val termChoices = remember(terms, activeTermId, currentTermTitle) {
+        terms.filterNot { it.archived && it.id != activeTermId }.map { term ->
+            MemoNotebook(key = term.id, title = term.name, subtitle = "", orphan = false)
+        }.ifEmpty {
+            listOf(MemoNotebook(activeTermId.takeIf(String::isNotBlank), currentTermTitle, "", false))
+        }
+    }
+    var selectedTermId by rememberSaveable(activeTermId) { mutableStateOf(activeTermId) }
+    LaunchedEffect(activeTermId, termChoices) {
+        if (selectedTermId.isBlank() || termChoices.none { it.key == selectedTermId }) selectedTermId = activeTermId
+    }
     var selection by remember { mutableStateOf<MemoSelection>(MemoSelection.All) }
     var quickFilter by rememberSaveable { mutableStateOf<MemoQuickFilter?>(null) }
     val haptics = rememberAppHaptics()
@@ -281,8 +307,11 @@ internal fun MemoScreen(
     val selectedKey = (selection as? MemoSelection.Notebook)?.key
     val inAll = selection == MemoSelection.All
     val notebookOf = remember(notebooks) { notebooks.associateBy { it.key } }
-    val currentMemos = remember(memos, selection, quickFilter, now) {
-        memos
+    val termMemos = remember(memos, selectedTermId, activeTermId) {
+        memos.filter { it.termId == selectedTermId || (it.termId == null && selectedTermId == activeTermId) }
+    }
+    val currentMemos = remember(termMemos, selection, quickFilter, now) {
+        termMemos
             .filter { inAll || it.courseKey == selectedKey }
             .filter { note ->
                 when (quickFilter.takeIf { inAll }) {
@@ -296,15 +325,15 @@ internal fun MemoScreen(
     val courseSearchText = remember(notebooks) {
         notebooks.associate { it.key to listOf(it.title, it.subtitle).filter(String::isNotBlank).joinToString("  ") }
     }
-    val visible = remember(memos, currentMemos, searchOpen, searchQuery, courseSearchText, now) {
+    val visible = remember(termMemos, currentMemos, searchOpen, searchQuery, courseSearchText, now) {
         searchMemoNotes(
-            memos = memos,
+            memos = termMemos,
             query = searchQuery.takeIf { searchOpen }.orEmpty(),
             currentMemos = currentMemos,
             courseSearchText = courseSearchText,
         ).sortedWith(memoComparator(now))
     }
-    val (active, done) = visible.partition { !it.completed }
+    val (active, done) = remember(visible) { visible.partition { !it.completed } }
 
     // The global action always includes all notebooks and completed notes.
     if (shareOpen) {
@@ -365,6 +394,7 @@ internal fun MemoScreen(
             id = "memo-${java.util.UUID.randomUUID()}",
             courseKey = notebook?.key,
             courseTitle = notebook?.takeIf { it.key != null }?.title.orEmpty(),
+            termId = selectedTermId.takeIf(String::isNotBlank),
         )
     }
 
@@ -397,10 +427,19 @@ internal fun MemoScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (!searching) {
+                    item(key = "term-selector") {
+                        MemoNotebookDropdown(
+                            notebooks = termChoices,
+                            openCounts = emptyMap(),
+                            selectedKey = selectedTermId,
+                            onSelect = { selectedTermId = it.orEmpty(); selection = MemoSelection.All; quickFilter = null },
+                            modifier = Modifier.fillMaxWidth().testTag("memo-term-selector"),
+                        )
+                    }
                     item(key = "selector") {
                         MemoNotebookSelector(
                             notebooks = notebooks,
-                            memos = memos,
+                            memos = termMemos,
                             selection = selection,
                             onSelect = {
                                 selection = it
@@ -410,13 +449,13 @@ internal fun MemoScreen(
                     }
                     if (inAll) {
                         item(key = "stats") {
-                            MemoStatsRow(memos = memos, now = now, selected = quickFilter, onSelect = { quickFilter = it })
+                            MemoStatsRow(memos = termMemos, now = now, selected = quickFilter, onSelect = { quickFilter = it })
                         }
                     } else {
                         item(key = "header") {
                             MemoNotebookHeader(
                                 notebook = notebookOf[selectedKey],
-                                memos = memos.filter { it.courseKey == selectedKey },
+                                memos = termMemos.filter { it.courseKey == selectedKey },
                             )
                         }
                     }
@@ -559,14 +598,24 @@ private fun MemoNotebookSelector(
     selection: MemoSelection,
     onSelect: (MemoSelection) -> Unit,
 ) {
-    val openCounts = remember(memos) { memos.filter { !it.completed }.groupingBy { it.courseKey }.eachCount() }
+    val (openCounts, allOpenCount) = remember(memos) {
+        val counts = HashMap<String?, Int>()
+        var total = 0
+        for (memo in memos) {
+            if (!memo.completed) {
+                total++
+                counts[memo.courseKey] = (counts[memo.courseKey] ?: 0) + 1
+            }
+        }
+        counts to total
+    }
     MemoNotebookDropdown(
         notebooks = notebooks,
         openCounts = openCounts,
         selectedKey = (selection as? MemoSelection.Notebook)?.key,
         includeAll = true,
         allSelected = selection == MemoSelection.All,
-        allCount = memos.count { !it.completed },
+        allCount = allOpenCount,
         onSelect = { key ->
             onSelect(if (key == ALL_NOTEBOOKS) MemoSelection.All else MemoSelection.Notebook(key))
         },
@@ -582,9 +631,20 @@ private fun MemoStatsRow(
     onSelect: (MemoQuickFilter?) -> Unit,
 ) {
     val haptics = rememberAppHaptics()
-    val todo = memos.count { !it.completed }
-    val today = memos.count { it.dueState(now) == MemoDueState.Today }
-    val overdue = memos.count { it.dueState(now) == MemoDueState.Overdue }
+    val (todo, today, overdue) = remember(memos, now) {
+        var openCount = 0
+        var todayCount = 0
+        var overdueCount = 0
+        for (memo in memos) {
+            if (!memo.completed) openCount++
+            when (memo.dueState(now)) {
+                MemoDueState.Today -> todayCount++
+                MemoDueState.Overdue -> overdueCount++
+                else -> Unit
+            }
+        }
+        Triple(openCount, todayCount, overdueCount)
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         MemoStatCard(
             label = stringResource(R.string.memo_stat_todo),
@@ -1033,7 +1093,9 @@ internal fun memoDueText(due: LocalDateTime, now: LocalDateTime): String {
     } else {
         stringResource(R.string.memo_due_pattern_year)
     }
-    return due.format(DateTimeFormatter.ofPattern(pattern, LocalConfiguration.current.locales[0]))
+    val locale = LocalConfiguration.current.locales[0]
+    val formatter = remember(pattern, locale) { DateTimeFormatter.ofPattern(pattern, locale) }
+    return due.format(formatter)
 }
 
 @Composable

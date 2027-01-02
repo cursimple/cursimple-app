@@ -93,15 +93,17 @@ open class MemoTodoWidgetReceiver : AppWidgetProvider() {
             val data = runCatching { loadMemoTodos(app) }
                 .onFailure { ReminderLogger.warn("widget.memo.load.failure", emptyMap(), it) }.getOrNull() ?: return
             widgetIds.forEach { id ->
+                val options = manager.getAppWidgetOptions(id)
+                val maxHeightDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 148)
                 val views = RemoteViews(app.packageName, R.layout.widget_memo_surface)
                 views.applyWidgetBackground(app, data.theme)
                 views.applyOpenAppClick(app, R.id.memo_root, id, data.theme, Intent().putExtra(WidgetDeepLinks.EXTRA_OPEN_MEMO, ""))
                 views.setTextViewText(R.id.memo_title, app.getString(R.string.widget_label_memo))
-                val compact = manager.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 148) < 160
-                if (compact && manager.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 330) < 240) {
+                val compact = maxHeightDp < 160
+                if (compact && options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 330) < 240) {
                     views.setTextViewText(R.id.memo_title, app.getString(R.string.widget_memo_pending))
                 }
-                val minimal = manager.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 148) < 128
+                val minimal = maxHeightDp < 128
                 val density = app.resources.displayMetrics.density
                 val padding = ((if (minimal) 6 else 8) * density).toInt()
                 val endPadding = if (minimal) (64 * density).toInt() else padding
@@ -121,7 +123,7 @@ open class MemoTodoWidgetReceiver : AppWidgetProvider() {
                 views.setViewVisibility(R.id.memo_subtitle, if (compact) View.GONE else View.VISIBLE)
                 views.setViewVisibility(R.id.memo_header_rule, if (compact) View.GONE else View.VISIBLE)
                 views.setInt(R.id.memo_header_rule, "setBackgroundColor", (accent and 0x00FFFFFF) or 0x26000000)
-                val layout = withContext(Dispatchers.Main) { memoWidgetLayout(app, manager, id, data, views, compact) }
+                val layout = withContext(Dispatchers.Main) { memoWidgetLayout(app, options, data, views, compact, minimal) }
                 // Fitted rows can end exactly at the bottom edge; say that more tasks wait below.
                 // The launcher keeps the scroll position, so the hint names no count.
                 if (data.rows.size > layout.rows && layout.rows < MEMO_WIDGET_FIT_PROBE_ROWS) {
@@ -160,9 +162,14 @@ private const val MEMO_WIDGET_FIT_PROBE_ROWS = 8
 internal data class MemoWidgetLayout(val rows: Int, val rowHeightDp: Int, val compact: Boolean, val minimal: Boolean)
 
 /** Widget options already exclude launcher padding. Measure fonts before choosing rows. */
-private fun memoWidgetLayout(context: Context, manager: AppWidgetManager, id: Int,
-    data: MemoTodoData, header: RemoteViews, compact: Boolean): MemoWidgetLayout {
-    val options = manager.getAppWidgetOptions(id)
+private fun memoWidgetLayout(
+    context: Context,
+    options: Bundle,
+    data: MemoTodoData,
+    header: RemoteViews,
+    compact: Boolean,
+    minimal: Boolean,
+): MemoWidgetLayout {
     val density = context.resources.displayMetrics.density
     val width = (options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 330) * density).toInt()
     val height = (options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 148) * density).toInt()
@@ -173,7 +180,6 @@ private fun memoWidgetLayout(context: Context, manager: AppWidgetManager, id: In
     root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
         View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
     val available = height - root.measuredHeight
-    val minimal = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 148) < 128
     fun fit(prototype: MemoWidgetLayout): MemoWidgetLayout {
         var remaining = available
         var count = 0
@@ -245,8 +251,8 @@ internal fun memoTodoView(
         val overdue = due?.isBefore(data.now) == true
         val dueText = when {
             due == null -> ""
-            overdue -> context.getString(R.string.widget_memo_overdue) + "\n" + due.format(DateTimeFormatter.ofPattern("M/d HH:mm"))
-            else -> due.format(DateTimeFormatter.ofPattern("M/d\nHH:mm"))
+            overdue -> context.getString(R.string.widget_memo_overdue) + "\n" + due.format(MEMO_DUE_OVERDUE_FORMAT)
+            else -> due.format(MEMO_DUE_FORMAT)
         }
         setViewVisibility(R.id.memo_row_due, if (due == null || layout.rowHeightDp < 36 || layout.minimal) View.GONE else View.VISIBLE)
         setTextViewText(R.id.memo_row_due, dueText)
@@ -264,6 +270,8 @@ internal fun memoTodoView(
         }
     }
 
+private val MEMO_DUE_OVERDUE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("M/d HH:mm")
+private val MEMO_DUE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("M/d\nHH:mm")
 private const val MEMO_PRIORITY_HIGH = 0xFFBA1A1A.toInt()
 private const val MEMO_PRIORITY_MEDIUM = 0xFFE39A2D.toInt()
 

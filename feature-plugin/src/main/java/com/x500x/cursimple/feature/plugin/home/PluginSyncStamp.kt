@@ -9,7 +9,7 @@ import android.content.Context
 object PluginSyncStamp {
     private const val PREFS = "plugin_sync_stamp"
 
-    private fun baseId(pluginId: String): String = pluginId.substringBefore(":local")
+    private fun baseId(pluginId: String): String = pluginId.substringBefore(':')
 
     fun record(context: Context, pluginId: String, at: Long = System.currentTimeMillis()) {
         if (pluginId.isBlank()) return

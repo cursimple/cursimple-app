@@ -8,10 +8,9 @@ import com.x500x.cursimple.core.kernel.model.HolidayCalendarSettings
 import com.x500x.cursimple.core.kernel.model.TemporaryScheduleOverride
 import com.x500x.cursimple.core.kernel.model.TermTimingProfile
 import com.x500x.cursimple.core.data.ScheduleDisplayPreferences
+import com.x500x.cursimple.core.kernel.model.CourseOccurrenceIndex
 import com.x500x.cursimple.core.kernel.model.ScheduledCourseOccurrence
-import com.x500x.cursimple.core.kernel.model.scheduledCourseOccurrencesOn
 import com.x500x.cursimple.core.kernel.model.nodeRange
-import com.x500x.cursimple.core.kernel.model.resolveScheduleDay
 import com.x500x.cursimple.core.kernel.model.holidayNameResOfName
 import com.x500x.cursimple.core.kernel.mood.dayMood
 import com.x500x.cursimple.core.kernel.mood.dayMoodLine
@@ -116,17 +115,87 @@ internal fun buildTodayOverview(
     termStartDate: LocalDate?,
     overrides: List<TemporaryScheduleOverride>,
     holidayCalendar: HolidayCalendarSettings,
-): TodayOverviewState {
-    val date = now.toLocalDate()
-    val coursesToday = scheduledCourseOccurrencesOn(date, courses, timingProfile, termStartDate, overrides, holidayCalendar)
-    val timed = coursesToday.filter { it.hasTime }
-    val current = timed.firstOrNull { !now.toLocalTime().isBefore(it.start) && now.toLocalTime().isBefore(it.end) }
-    val next = timed.firstOrNull { it.start!!.isAfter(now.toLocalTime()) }
-    val progress = current?.let {
-        val totalSeconds = java.time.Duration.between(it.start, it.end).seconds.coerceAtLeast(1L)
-        val passedSeconds = java.time.Duration.between(it.start, now.toLocalTime()).seconds
-        (passedSeconds.toFloat() / totalSeconds).coerceIn(0f, 1f)
-    } ?: 0f
+): TodayOverviewState = todayScheduleSnapshot(
+    date = now.toLocalDate(),
+    courses = courses,
+    timingProfile = timingProfile,
+    termStartDate = termStartDate,
+    overrides = overrides,
+    holidayCalendar = holidayCalendar,
+).at(now)
+
+/**
+ * Date-stable half of the overview. The clock fields in [at] are the only part that changes
+ * during a minute tick, so the schedule screen can keep this across those ticks.
+ */
+internal class TodayScheduleSnapshot(
+    val date: LocalDate,
+    val courses: List<TodayOverviewItem>,
+    val holiday: Boolean,
+    val holidayNameRes: Int?,
+    val tomorrowHoliday: Boolean,
+    val tomorrowHasClasses: Boolean,
+    val weekKnown: Boolean,
+    val makeUpWeekdayRes: Int?,
+    val freeSlots: List<TodayFreeSlot>,
+    val conflicts: List<TodayCourseConflict>,
+) {
+    fun at(now: LocalDateTime): TodayOverviewState {
+        val time = now.toLocalTime()
+        var current: TodayOverviewItem? = null
+        var next: TodayOverviewItem? = null
+        var remaining = 0
+        for (item in courses) {
+            if (!item.hasTime) continue
+            val start = item.start ?: continue
+            val end = item.end ?: continue
+            if (current == null && !time.isBefore(start) && time.isBefore(end)) current = item
+            if (start.isAfter(time)) {
+                if (next == null) next = item
+                remaining++
+            }
+        }
+        val progress = current?.let {
+            val totalSeconds = Duration.between(it.start, it.end).seconds.coerceAtLeast(1L)
+            val passedSeconds = Duration.between(it.start, time).seconds
+            (passedSeconds.toFloat() / totalSeconds).coerceIn(0f, 1f)
+        } ?: 0f
+        fun minutesLeft(until: LocalTime?) = until?.let {
+            (Duration.between(time, it).seconds.coerceAtLeast(0L) + 59L) / 60L
+        }
+        return TodayOverviewState(
+            date = date,
+            current = current,
+            next = next,
+            remaining = remaining,
+            total = courses.size,
+            holiday = holiday,
+            holidayNameRes = holidayNameRes,
+            tomorrowHoliday = tomorrowHoliday,
+            tomorrowHasClasses = tomorrowHasClasses,
+            currentProgress = progress,
+            courses = courses,
+            conflicts = conflicts,
+            minutesUntilNext = minutesLeft(next?.start),
+            currentMinutesLeft = minutesLeft(current?.end),
+            weekKnown = weekKnown,
+            now = time,
+            makeUpWeekdayRes = makeUpWeekdayRes,
+            freeSlots = freeSlots,
+        )
+    }
+}
+
+internal fun todayScheduleSnapshot(
+    date: LocalDate,
+    courses: List<CourseItem>,
+    timingProfile: TermTimingProfile?,
+    termStartDate: LocalDate?,
+    overrides: List<TemporaryScheduleOverride>,
+    holidayCalendar: HolidayCalendarSettings,
+): TodayScheduleSnapshot {
+    val occurrences = CourseOccurrenceIndex(courses, timingProfile, termStartDate, overrides, holidayCalendar)
+    val coursesToday = occurrences.on(date)
     val conflicts = buildList {
         for (i in coursesToday.indices) for (j in i + 1 until coursesToday.size) {
             val a = coursesToday[i]
@@ -142,10 +211,8 @@ internal fun buildTodayOverview(
             if (overlaps) add(TodayCourseConflict(a, b))
         }
     }
-    fun minutesLeft(until: LocalTime?) = until?.let {
-        (Duration.between(now.toLocalTime(), it).seconds.coerceAtLeast(0L) + 59L) / 60L
-    }
-    val day = resolveScheduleDay(date, overrides, holidayCalendar)
+    val day = occurrences.resolve(date)
+    val tomorrow = date.plusDays(1)
     val makeUpWeekdayRes = if (!day.isHoliday && day.sourceDate.dayOfWeek != day.date.dayOfWeek) {
         scheduleWeekdayFullRes(day.sourceDate.dayOfWeek.value)
     } else null
@@ -153,34 +220,22 @@ internal fun buildTodayOverview(
     val slotLabels = timingProfile?.slotTimes.orEmpty().associate {
         it.startNode..it.endNode to it.label.ifBlank { "第${it.startNode}节" }
     }
-    val freeSlots = computeTodayFreeSlots(
-        courses = coursesToday,
-        maxNode = slotRanges.maxOfOrNull { it.last } ?: 12,
-        slotRanges = slotRanges,
-        slotLabels = slotLabels,
-    )
-
-    return TodayOverviewState(
+    return TodayScheduleSnapshot(
         date = date,
-        current = current,
-        next = next,
-        remaining = timed.count { it.start!!.isAfter(now.toLocalTime()) },
-        total = coursesToday.size,
+        courses = coursesToday,
         holiday = day.isHoliday,
         holidayNameRes = day.holidayNameRes ?: day.holidayName?.let(::holidayNameResOfName),
-        tomorrowHoliday = resolveScheduleDay(date.plusDays(1), overrides, holidayCalendar).isHoliday,
-        tomorrowHasClasses = scheduledCourseOccurrencesOn(
-            date.plusDays(1), courses, timingProfile, termStartDate, overrides, holidayCalendar,
-        ).isNotEmpty(),
-        currentProgress = progress,
-        courses = coursesToday,
-        conflicts = conflicts,
-        minutesUntilNext = minutesLeft(next?.start),
-        currentMinutesLeft = minutesLeft(current?.end),
+        tomorrowHoliday = occurrences.resolve(tomorrow).isHoliday,
+        tomorrowHasClasses = occurrences.on(tomorrow).isNotEmpty(),
         weekKnown = termStartDate != null,
-        now = now.toLocalTime(),
         makeUpWeekdayRes = makeUpWeekdayRes,
-        freeSlots = freeSlots,
+        freeSlots = computeTodayFreeSlots(
+            courses = coursesToday,
+            maxNode = slotRanges.maxOfOrNull { it.last } ?: 12,
+            slotRanges = slotRanges,
+            slotLabels = slotLabels,
+        ),
+        conflicts = conflicts,
     )
 }
 

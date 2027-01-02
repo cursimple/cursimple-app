@@ -184,6 +184,28 @@ class DiagnosticSettingsUiTest {
         compose.onNodeWithText("Copy").assertIsDisplayed()
     }
 
+    @Test fun liveLogFollowsOnlyAtTheTopAndKeepsOlderEventsAnchored() {
+        val buffer = PluginLogBuffer()
+        fun append(index: Long) = buffer.add(PluginLogEntry(
+            index, 123456789L, PluginLogLevel.INFO, "sync.$index", PluginLogSource.Host,
+            null, "sample", null, emptyMap(), null,
+        ))
+        for (index in 1L..24L) append(index)
+        show { PluginLogScreen(onBack = {}, buffer = buffer) }
+        compose.onNodeWithText("sync.24").assertIsDisplayed()
+        compose.runOnIdle { append(25) }
+        compose.onNodeWithText("sync.25").assertIsDisplayed()
+        val list = compose.onNode(hasScrollToIndexAction())
+        list.performScrollToKey(12L)
+        val anchor = compose.onNodeWithText("sync.12").assertIsDisplayed()
+        val before = anchor.fetchSemanticsNode().boundsInRoot.top
+        compose.runOnIdle { append(26) }
+        assertEquals(before, anchor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 1f)
+        list.performScrollToIndex(0)
+        compose.runOnIdle { append(27) }
+        compose.onNodeWithText("sync.27").assertIsDisplayed()
+    }
+
     @Test fun liveLogFiltersAndClearConfirmationUseOnlyTheSelectedBuffer() {
         val buffer = PluginLogBuffer()
         val entry = PluginLogEntry(
@@ -193,6 +215,8 @@ class DiagnosticSettingsUiTest {
         buffer.add(entry.copy(sequence = 2L, event = "plugin.render", source = PluginLogSource.PluginJs, level = PluginLogLevel.WARN))
         buffer.add(entry)
         show { PluginLogScreen(onBack = {}, buffer = buffer) }
+        compose.runOnIdle { buffer.add(entry.copy(sequence = 3L, event = "new.live.event")) }
+        compose.onNodeWithText("new.live.event").assertIsDisplayed()
         capture("plugin")
         text(PluginR.string.plugin_log_filter_all_sources).performClick()
         compose.onNode(hasText("host") and hasAnyAncestor(isPopup())).performClick()
@@ -205,7 +229,7 @@ class DiagnosticSettingsUiTest {
         text(PluginR.string.plugin_log_action_clear).performClick()
         text(PluginR.string.plugin_log_clear_confirm).assertIsDisplayed()
         text(PluginR.string.plugin_action_cancel).performClick()
-        assertEquals(2, buffer.snapshot().size)
+        assertEquals(3, buffer.snapshot().size)
         more.performClick()
         text(PluginR.string.plugin_log_action_clear).performClick()
         compose.onNode(hasText(resources.getString(PluginR.string.plugin_log_action_clear)) and hasClickAction()).performClick()

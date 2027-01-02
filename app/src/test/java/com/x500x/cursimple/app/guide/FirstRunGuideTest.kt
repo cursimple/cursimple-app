@@ -98,9 +98,9 @@ class GuideNavigationTest {
 class GuideStepsTest {
     @Test
     fun `every tour page has a distinct demo and explanation`() {
-        val pages = firstRunGuideSteps()
-        assertEquals(4, pages.size)
-        assertEquals(pages.size, pages.map { it.animationRes }.toSet().size)
+        val pages = GuideStep.entries
+        assertEquals(pages.size, pages.map { it.tabRes }.toSet().size)
+        assertEquals(pages.size, pages.map { it.titleRes }.toSet().size)
         assertEquals(pages.size, pages.map { it.bodyRes }.toSet().size)
     }
 

@@ -5,7 +5,6 @@ import com.x500x.cursimple.core.kernel.model.CourseTimeSlot
 import com.x500x.cursimple.core.kernel.model.locationForWeek
 import com.x500x.cursimple.core.kernel.model.teacherForWeek
 import com.x500x.cursimple.core.kernel.model.titleForWeek
-import com.x500x.cursimple.core.kernel.model.visibleScheduleCourses
 
 internal enum class CourseSource { Plugin, Manual }
 
@@ -21,7 +20,7 @@ internal data class CourseLibraryEntry(
         aiRecognized = course.aiRecognized,
         importOrigin = importOrigin,
     )
-    val titles = buildSet {
+    val titles = if (course.weekTitles.isEmpty()) setOf(course.title.trim()) else buildSet {
         add(course.title.trim())
         course.weekTitles.keys.forEach { week ->
             if (course.weeks.isEmpty() || week in course.weeks) add(course.titleForWeek(week).trim())
@@ -38,7 +37,7 @@ internal data class CourseLibraryEntry(
     val restorable: Boolean get() = overridesPlugin
 }
 
-internal enum class CourseSortMode { ByWeekday, ByTitle, BySource }
+internal enum class CourseSortMode { ByWeekday, ByTitle }
 
 internal data class CourseLibraryFilters(
     val weekdays: Set<Int> = emptySet(),
@@ -62,16 +61,24 @@ internal fun buildCourseLibrary(
     manualCourses: List<CourseItem>,
     importOrigin: ScheduleImportOrigin = ScheduleImportOrigin.Generic,
 ): List<CourseLibraryEntry> {
-    val hiddenIds = manualCourses.filter { it.hidden || it.purged || it.reminderOnly }.mapTo(hashSetOf()) { it.id }
-    val manual = manualCourses.visibleScheduleCourses().filterNot { it.hidden || it.purged }.distinctBy { it.id }
-    val visiblePluginCourses = pluginCourses.visibleScheduleCourses()
-        .filterNot { it.hidden || it.purged || it.id in hiddenIds }
-        .distinctBy { it.id }
-    val pluginIds = visiblePluginCourses.mapTo(mutableSetOf()) { it.id }
-    val manualIds = manual.mapTo(mutableSetOf()) { it.id }
-    val plugin = visiblePluginCourses.filterNot { it.id in manualIds }
-    return plugin.map { CourseLibraryEntry(it, CourseSource.Plugin, importOrigin = importOrigin) } +
-        manual.map { CourseLibraryEntry(it, CourseSource.Manual, overridesPlugin = it.id in pluginIds) }
+    val hiddenIds = hashSetOf<String>()
+    val manual = linkedMapOf<String, CourseItem>()
+    for (course in manualCourses) {
+        if (course.hidden || course.purged || course.reminderOnly) hiddenIds.add(course.id)
+        else manual.putIfAbsent(course.id, course)
+    }
+    val pluginIds = HashSet<String>(pluginCourses.size)
+    return buildList(pluginCourses.size + manual.size) {
+        for (course in pluginCourses) {
+            if (course.hidden || course.purged || course.reminderOnly || course.id in hiddenIds) continue
+            if (pluginIds.add(course.id) && course.id !in manual) {
+                add(CourseLibraryEntry(course, CourseSource.Plugin, importOrigin = importOrigin))
+            }
+        }
+        for ((id, course) in manual) {
+            add(CourseLibraryEntry(course, CourseSource.Manual, overridesPlugin = id in pluginIds))
+        }
+    }
 }
 
 internal fun matchesCourseQuery(course: CourseItem, query: String): Boolean {
@@ -122,18 +129,24 @@ internal fun filterCourseCards(
             if (matches(card.variants.first())) result.add(card)
             continue
         }
-        val visible = card.variants.filter(::matches)
-        if (visible.isEmpty()) continue
-        if (visible.size == card.variants.size) {
+        val firstHidden = card.variants.indexOfFirst { !matches(it) }
+        if (firstHidden < 0) {
             result.add(card)
-        } else {
-            val base = visible.first().entry.course
-            val variants = if (base === card.main.course) visible else {
-                moved = true
-                visible.map { it.copy(changed = changedFields(base, it.title, it.time, it.location, it.teacher)) }
-            }
-            result.add(card.copy(key = "slot|${visible.minOf { it.entry.course.id }}", variants = variants, hasOtherSlots = true))
+            continue
         }
+        val visible = ArrayList<CourseVariant>()
+        for (i in 0 until firstHidden) visible.add(card.variants[i])
+        for (i in firstHidden + 1 until card.variants.size) {
+            val variant = card.variants[i]
+            if (matches(variant)) visible.add(variant)
+        }
+        if (visible.isEmpty()) continue
+        val base = visible.first().entry.course
+        if (base !== card.main.course) {
+            moved = true
+            visible.replaceAll { it.copy(changed = changedFields(base, it.title, it.time, it.location, it.teacher)) }
+        }
+        result.add(card.copy(key = "slot|${visible.minOf { it.entry.course.id }}", variants = visible, hasOtherSlots = true))
     }
     if (moved) result.sortBy { it.variants.first().order }
     return result
@@ -144,27 +157,13 @@ internal fun sortCourseLibrary(
     entries: List<CourseLibraryEntry>,
     mode: CourseSortMode,
 ): List<CourseLibraryEntry> {
-    val fallback = compareBy<CourseLibraryEntry>(
-        { it.course.time.dayOfWeek },
-        { it.course.time.startNode },
-        { it.course.title },
-        { it.course.id },
-    )
+    val fallback = compareBy<CourseLibraryEntry> { it.course.time.dayOfWeek }
+        .thenBy { it.course.time.startNode }.thenBy { it.course.title }.thenBy { it.course.id }
     return when (mode) {
         CourseSortMode.ByWeekday -> entries.sortedWith(fallback)
         CourseSortMode.ByTitle -> entries.sortedWith(compareBy<CourseLibraryEntry> { it.course.title }.then(fallback))
-        CourseSortMode.BySource -> entries.sortedWith(compareBy<CourseLibraryEntry>(
-            { it.sourceKind in manualSourceKinds },
-            { it.sourceKind },
-        ).then(fallback))
     }
 }
-
-private val manualSourceKinds = setOf(
-    CourseDetailSourceKind.Manual,
-    CourseDetailSourceKind.ManualEdited,
-    CourseDetailSourceKind.AiRecognized,
-)
 
 internal fun libraryWeekdayOrder(columnDayOfWeeks: List<Int>) =
     columnDayOfWeeks + (1..7).filterNot { it in columnDayOfWeeks }
@@ -219,7 +218,7 @@ internal data class CourseLibraryGroup(
     val weekOverride: Boolean,
     val hasOtherSlots: Boolean,
 ) {
-    val entries = variants.map { it.entry }
+    val entries = if (variants.size == 1) listOf(variants.first().entry) else variants.map { it.entry }
     val main get() = entries.first()
     val hasVariants get() = variants.size > 1
     val editTarget get() = CourseEditTarget(
@@ -240,12 +239,33 @@ private fun CourseItem.sharedFields() = SharedFields(
 )
 
 /** Decide the main arrangement before filtering or sorting. Prefer unedited imports in a tie. */
-private fun mainFields(entries: List<CourseLibraryEntry>): SharedFields? =
-    entries.filter { it.course.variantOf == null }
-        .ifEmpty { entries.filter { it.course.variantOf?.trim() == it.course.title.trim() } }
-        .sortedWith(compareBy({ it.overridesPlugin }, { it.course.time.dayOfWeek }, { it.course.time.startNode }, { it.course.id }))
-        .groupBy { it.course.sharedFields() }
-        .maxByOrNull { it.value.size }?.key
+private val mainOrder = compareBy<CourseLibraryEntry> { it.overridesPlugin }
+    .thenBy { it.course.time.dayOfWeek }.thenBy { it.course.time.startNode }.thenBy { it.course.id }
+
+private fun mainFields(slots: Map<SharedFields, List<CourseLibraryEntry>>): SharedFields? {
+    val preferOriginal = slots.values.any { batch -> batch.any { it.course.variantOf == null } }
+    var primary: SharedFields? = null
+    var best: CourseLibraryEntry? = null
+    var bestCount = 0
+    for ((fields, batch) in slots) {
+        var first: CourseLibraryEntry? = null
+        var count = 0
+        for (entry in batch) {
+            val course = entry.course
+            val eligible = if (preferOriginal) course.variantOf == null else course.variantOf?.trim() == course.title.trim()
+            if (!eligible) continue
+            count++
+            if (first == null || mainOrder.compare(entry, first) < 0) first = entry
+        }
+        if (first == null || count < bestCount) continue
+        if (count > bestCount || best == null || mainOrder.compare(first, best) < 0) {
+            primary = fields
+            best = first
+            bestCount = count
+        }
+    }
+    return primary
+}
 
 /** Group matching defaults again when edits are reverted. Each weekly override keeps its own card. */
 internal fun groupCourseLibrary(entries: List<CourseLibraryEntry>): List<CourseLibraryGroup> {
@@ -254,12 +274,17 @@ internal fun groupCourseLibrary(entries: List<CourseLibraryEntry>): List<CourseL
     val byName = entries.groupBy { it.course.title.trim() to it.course.category }
     val cards = mutableListOf<CourseLibraryGroup>()
     byName.values.forEach { allSlots ->
-        val primary = mainFields(allSlots)
         val slots = allSlots.groupBy { it.course.sharedFields() }
+        val primary = mainFields(slots)
         slots.forEach { (fields, batch) ->
             val base = batch.first().course
-            val arrangements = batch.flatMap { courseVariants(it, base, order.getValue(it.course.id)) }
-            val (overrides, defaults) = arrangements.partition { it.isWeekOverride }
+            val defaults = ArrayList<CourseVariant>(batch.size)
+            val overrides = ArrayList<CourseVariant>()
+            for (entry in batch) {
+                for (variant in courseVariants(entry, base, order.getValue(entry.course.id))) {
+                    if (variant.isWeekOverride) overrides.add(variant) else defaults.add(variant)
+                }
+            }
             if (defaults.isNotEmpty()) {
                 cards += CourseLibraryGroup(
                     key = "slot|" + defaults.minOf { it.entry.course.id },
@@ -303,18 +328,15 @@ private fun courseVariants(entry: CourseLibraryEntry, base: CourseItem, order: I
         val changed = if (course === base && week == null) emptySet() else changedFields(base, title, course.time, location, teacher)
         return CourseVariant(entry, weeks, title, location, teacher, changed, order)
     }
-    if (!course.hasWeekSettings()) {
-        val weeks = course.weeks
-        val ordered = if ((1 until weeks.size).all { weeks[it - 1] < weeks[it] }) weeks else weeks.distinct().sorted()
-        return listOf(variant(ordered, null))
-    }
-    val overridden = (course.weekTitles.keys + course.weekLocations.keys + course.weekTeachers.keys)
+    val listed = course.weeks
+    val ordered = if ((1 until listed.size).all { listed[it - 1] < listed[it] }) listed else listed.distinct().sorted()
+    if (!course.hasWeekSettings()) return listOf(variant(ordered, null))
     // Without listed weeks the course runs every week; overrides then carve out their own weeks.
-    val weeks = course.weeks.ifEmpty { overridden.sorted() }
-    val byArrangement = weeks.distinct().sorted().groupBy { week ->
+    val weeks = ordered.ifEmpty { (course.weekTitles.keys + course.weekLocations.keys + course.weekTeachers.keys).sorted() }
+    val byArrangement = weeks.groupBy { week ->
         Triple(course.titleForWeek(week), course.locationForWeek(week), course.teacherForWeek(week))
     }
-    val variants = byArrangement.values.map { group -> variant(group, group.first()) }.toMutableList()
+    val variants = byArrangement.values.mapTo(ArrayList(byArrangement.size + 1)) { group -> variant(group, group.first()) }
     if (course.weeks.isEmpty()) {
         // The remaining weeks keep the defaults; merge with an override that matches them.
         val defaults = variants.indexOfFirst { it.title == course.title && it.location == course.location && it.teacher == course.teacher }

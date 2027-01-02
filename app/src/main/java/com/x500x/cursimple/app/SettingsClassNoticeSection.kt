@@ -104,6 +104,7 @@ internal fun ClassNoticeSettingsSection(
     onEveningBriefingChange: (Boolean) -> Unit = {},
     onTransitReminderChange: (Boolean) -> Unit = {},
     onExamAlertChange: (Boolean) -> Unit = {},
+    compact: Boolean = false,
 ) {
     val context = LocalContext.current
     // Create the notification channel before opening its system settings page.
@@ -130,6 +131,91 @@ internal fun ClassNoticeSettingsSection(
     var guideAutoShown by rememberSaveable { mutableStateOf(false) }
     var showDiagnostics by remember { mutableStateOf(false) }
     var advancedExpanded by rememberSaveable { mutableStateOf(false) }
+
+    if (compact) {
+        SettingsCardGroup(stringResource(R.string.settings_class_notice_group_basic)) {
+            SettingsSwitchRow(
+                icon = Icons.Rounded.NotificationsActive,
+                title = stringResource(R.string.settings_class_notice_enable_title),
+                subtitle = stringResource(R.string.settings_class_notice_enable_subtitle),
+                checked = preferences.enabled,
+                onCheckedChange = { enabled ->
+                    onEnabledChange(enabled)
+                    if (enabled) enableGate {}
+                    if (enabled && !guideAutoShown && hasPendingNoticeGuideStep(context.applicationContext, preferences)) {
+                        guideAutoShown = true
+                        showGuide = true
+                    }
+                },
+            )
+            SettingsReveal(preferences.enabled) {
+                AlarmNumberSettingRow(
+                    title = stringResource(R.string.settings_class_notice_advance),
+                    value = preferences.advanceMinutes,
+                    unit = stringResource(R.string.settings_class_notice_minute_unit),
+                    min = ClassNoticePreferences.MIN_ADVANCE_MINUTES,
+                    max = ClassNoticePreferences.MAX_ADVANCE_MINUTES,
+                    step = 1,
+                    onValueChange = onAdvanceMinutesChange,
+                    editable = true,
+                    icon = Icons.Rounded.Schedule,
+                )
+                SettingsActionRow(
+                    icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                    title = stringResource(R.string.settings_class_notice_open_system),
+                    subtitle = if (blocked) stringResource(R.string.settings_class_notice_permission_off)
+                    else stringResource(R.string.settings_class_notice_permission_on),
+                    onClick = { context.openClassNoticeSettings(ClassNoticeNotifier.channelIdFor(preferences)) },
+                )
+            }
+        }
+        SettingsReveal(preferences.enabled) {
+            var detailsExpanded by rememberSaveable { mutableStateOf(false) }
+            ReminderExpandableSection(
+                title = stringResource(R.string.settings_class_notice_details_title),
+                summary = stringResource(R.string.settings_class_notice_details_summary),
+                expanded = detailsExpanded,
+                onExpandedChange = { detailsExpanded = it },
+            ) {
+                SettingsCardGroup(stringResource(R.string.settings_class_notice_group_display)) {
+                    SettingsSwitchRow(Icons.Rounded.VerticalAlignTop, stringResource(R.string.settings_class_notice_heads_up_title), stringResource(R.string.settings_class_notice_heads_up_subtitle), preferences.headsUpEnabled, onHeadsUpChange)
+                    SettingsSwitchRow(Icons.Rounded.Lock, stringResource(R.string.settings_class_notice_lock_title), stringResource(R.string.settings_class_notice_lock_subtitle), preferences.lockScreenEnabled, onLockScreenChange)
+                    SettingsSwitchRow(Icons.Rounded.Vibration, stringResource(R.string.settings_class_notice_vibration_title), stringResource(R.string.settings_class_notice_vibration_subtitle), preferences.vibrationEnabled, onVibrationChange)
+                    SettingsSwitchRow(Icons.Rounded.Star, stringResource(R.string.settings_class_notice_focus_title), stringResource(R.string.settings_class_notice_focus_subtitle), preferences.focusNotificationEnabled, onFocusChange)
+                    SettingsSwitchRow(Icons.Rounded.Brightness4, stringResource(R.string.settings_evening_briefing_title), stringResource(R.string.settings_evening_briefing_subtitle), preferences.eveningBriefingEnabled, onEveningBriefingChange)
+                    SettingsSwitchRow(Icons.Rounded.DirectionsWalk, stringResource(R.string.settings_transit_reminder_title), stringResource(R.string.settings_transit_reminder_subtitle), preferences.transitReminderEnabled, onTransitReminderChange)
+                    SettingsSwitchRow(Icons.Rounded.School, stringResource(R.string.settings_exam_alert_title), stringResource(R.string.settings_exam_alert_subtitle), preferences.examAlertEnabled, onExamAlertChange)
+                }
+                ClassNoticeSkinSettings(
+                    preferences = preferences,
+                    onSkinChange = onSkinChange,
+                    onAnimationChange = onAnimationChange,
+                    onBlurChange = onBlurChange,
+                    onBlurStrengthChange = onBlurStrengthChange,
+                    onBannerDurationChange = onBannerDurationChange,
+                )
+            }
+        }
+        if (showGuide) NotificationGuideDialog(preferences = preferences, onDismiss = { showGuide = false })
+        AlarmPreNoticeSettings(noticePreferences = preferences)
+        ReminderExpandableSection(
+            title = stringResource(R.string.settings_class_notice_advanced_title),
+            summary = stringResource(R.string.settings_class_notice_advanced_summary),
+            expanded = advancedExpanded,
+            onExpandedChange = { advancedExpanded = it },
+        ) {
+            AlarmKeepAliveRow()
+            VendorCourseSettingsSection()
+            SettingsActionRow(
+                icon = Icons.Rounded.NotificationsActive,
+                title = stringResource(R.string.settings_dev_notice_diagnostics_title),
+                subtitle = stringResource(R.string.settings_dev_notice_diagnostics_subtitle),
+                onClick = { showDiagnostics = true },
+            )
+        }
+        if (showDiagnostics) ClassNoticeDiagnosticsDialog(preferences, onDismiss = { showDiagnostics = false })
+        return
+    }
 
     // Blocked delivery is the most important status; keep it above all controls.
     if (preferences.enabled && blocked) {

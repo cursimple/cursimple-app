@@ -22,12 +22,3 @@ internal fun SpannableStringBuilder.appendEndWarningEntry(context: Context, fina
     append(" ").append(context.getString(if (final) R.string.widget_legend_end_final_short else R.string.widget_legend_end_near_short))
 }
 
-/** Legend explaining the course-ending markers; null when none is on screen. */
-internal fun endWarningLegendText(context: Context, final: Boolean, near: Boolean): CharSequence? {
-    if (!final && !near) return null
-    return SpannableStringBuilder().apply {
-        if (final) appendEndWarningEntry(context, true)
-        if (final && near) append("   ")
-        if (near) appendEndWarningEntry(context, false)
-    }
-}

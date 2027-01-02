@@ -10,11 +10,8 @@ import com.x500x.cursimple.core.kernel.model.TermSchedule
 import com.x500x.cursimple.core.kernel.model.TermTimingProfile
 import com.x500x.cursimple.core.kernel.model.coursesOfDay
 import com.x500x.cursimple.core.kernel.model.endLocalTimeOrNull
-import com.x500x.cursimple.core.kernel.model.isCourseTemporarilyCancelled
-import com.x500x.cursimple.core.kernel.model.coursesMovedToWithOrigin
-import com.x500x.cursimple.core.kernel.model.isCourseMovedAwayFrom
-import com.x500x.cursimple.core.kernel.model.isTermWeekNumberActive
-import com.x500x.cursimple.core.kernel.model.resolveScheduleDay
+import com.x500x.cursimple.core.kernel.model.ScheduledCourseQuery
+import com.x500x.cursimple.core.kernel.model.isActiveInTermWeekNumber
 import com.x500x.cursimple.core.kernel.model.resolveTermWeekNumber
 import com.x500x.cursimple.core.kernel.model.startLocalTimeOrNull
 import com.x500x.cursimple.core.kernel.model.visibleScheduleCourses
@@ -83,8 +80,12 @@ fun planScheduleOccurrences(
     }
 
     val termStartMonday = termStartDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-    val weekCount = (planningCourses.mapNotNull { it.weeks.maxOrNull() }.maxOrNull() ?: defaultWeekCount)
-        .coerceAtLeast(1)
+    var declaredWeeks: Int? = null
+    for (course in planningCourses) {
+        val last = course.weeks.maxOrNull() ?: continue
+        declaredWeeks = maxOf(declaredWeeks ?: last, last)
+    }
+    val weekCount = (declaredWeeks ?: defaultWeekCount).coerceAtLeast(1)
     val termEnd = termStartMonday.plusDays(weekCount.toLong() * 7 - 1)
 
     val iterationStart = overrides.fold(termStartMonday) { first, rule -> minOf(first, rule.firstTarget ?: first) }
@@ -93,17 +94,20 @@ fun planScheduleOccurrences(
     val groups = LinkedHashMap<String, ExportGroup>()
     val timings = IdentityHashMap<CourseItem, ExportTiming>()
     val skippedKeys = LinkedHashMap<String, IcsSkippedCourse>()
+    val query = ScheduledCourseQuery(planningCourses, overrides, termStartDate)
     val coursesByDay = (1..7).associateWith { day ->
         (importedByDay[day].orEmpty() + visibleManual.filter { it.time.dayOfWeek == day }).distinct()
     }
+    val partialPools = HashMap<Long, List<CourseItem>>()
     fun record(course: CourseItem, date: LocalDate, source: LocalDate) {
         val timing = timings.getOrPut(course) {
             val first = timingProfile?.coveringSlot(course.time.startNode)
+            val last = if (course.time.endNode == course.time.startNode) first else timingProfile?.coveringSlot(course.time.endNode)
             val typed = course.typedClock()
             ExportTiming(
                 courseKey(course), first?.label?.takeIf { it.isNotBlank() },
                 typed?.first ?: first?.startLocalTimeOrNull(),
-                typed?.second ?: timingProfile?.coveringSlot(course.time.endNode)?.endLocalTimeOrNull(),
+                typed?.second ?: last?.endLocalTimeOrNull(),
             )
         }
         if (timing.start == null || timing.end == null) {
@@ -119,30 +123,25 @@ fun planScheduleOccurrences(
 
     var date = iterationStart
     while (!date.isAfter(iterationEnd)) {
-        val dayResolution = resolveScheduleDay(date, overrides, holidayCalendar)
-        val movedIn = coursesMovedToWithOrigin(
-            date = date,
-            overrides = overrides,
-            courseById = { id -> planningCourses.firstOrNull { it.id == id } },
-            isOriginallyActive = { course, from ->
-                isTermWeekNumberActive(resolveTermWeekNumber(termStartDate, from), course.weeks)
-            },
-        )
+        val dayResolution = query.resolve(date, holidayCalendar)
+        val movedIn = query.coursesMovedIn(date)
         if (!dayResolution.isHoliday) {
             val sourceDay = dayResolution.sourceDate.dayOfWeek.value
             val ownDay = date.dayOfWeek.value
             val pool = if (dayResolution.makeUpNodeRange == null || sourceDay == ownDay) {
                 coursesByDay[sourceDay].orEmpty()
             } else {
-                (importedByDay[sourceDay].orEmpty() + importedByDay[ownDay].orEmpty() +
-                    visibleManual.filter { it.time.dayOfWeek == sourceDay || it.time.dayOfWeek == ownDay }).distinct()
+                partialPools.getOrPut(sourceDay.toLong().shl(3) or ownDay.toLong()) {
+                    (importedByDay[sourceDay].orEmpty() + importedByDay[ownDay].orEmpty() +
+                        visibleManual.filter { it.time.dayOfWeek == sourceDay || it.time.dayOfWeek == ownDay }).distinct()
+                }
             }
             val sourceWeek = resolveTermWeekNumber(termStartDate, dayResolution.sourceDate)
             for (course in pool) {
                 val source = dayResolution.sourceDateFor(course) ?: continue
                 val week = if (source == dayResolution.sourceDate) sourceWeek else resolveTermWeekNumber(termStartDate, source)
-                if (!isTermWeekNumberActive(week, course.weeks)) continue
-                if (isCourseMovedAwayFrom(date, course, overrides) || isCourseTemporarilyCancelled(date, course, overrides)) continue
+                if (!course.isActiveInTermWeekNumber(week)) continue
+                if (query.isMovedAway(date, course.id) || query.isCancelled(date, course)) continue
                 record(course, date, source)
             }
         }

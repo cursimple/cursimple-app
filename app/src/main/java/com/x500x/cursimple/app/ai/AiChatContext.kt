@@ -8,24 +8,41 @@ internal data class AiAttachmentPosition(val batchId: String, val index: Int, va
 private const val HISTORY_BUDGET = 24_000
 private const val MAX_CONTEXT_TURNS = 40
 
-// Keep whole question/answer pairs. The current structured draft is included separately, once.
-internal fun List<AiScheduleTurn>.withinChatBudget(allowDraft: Boolean): List<AiScheduleTurn> {
-    val lastDraft = if (allowDraft) indexOfLast(AiScheduleTurn::updatesDraft) else -1
+private fun AiScheduleTurn.contextSize() = prompt.length + reply.length + (question?.text?.length ?: 0) +
+    question?.options.orEmpty().sumOf { it.length } + 64
+
+// Keep complete pairs. If the current draft is older than the window, make room for it
+// by removing the oldest regular pairs, without reviving any superseded draft.
+internal fun List<AiScheduleTurn>.withinChatBudget(
+    allowDraft: Boolean,
+    include: (AiScheduleTurn) -> Boolean = { true },
+): List<AiScheduleTurn> {
+    var needDraft = allowDraft
     var remaining = HISTORY_BUDGET
+    var full = false
     val recent = mutableListOf<AiScheduleTurn>()
     for (index in indices.reversed()) {
         val turn = this[index]
-        if (index < lastDraft && turn.updatesDraft) continue
-        val size = turn.prompt.length + turn.reply.length + (turn.question?.text?.length ?: 0) +
-            turn.question?.options.orEmpty().sumOf { it.length } + 64
-        if (recent.size >= MAX_CONTEXT_TURNS || size > remaining) {
-            if (index >= lastDraft && lastDraft >= 0) recent.add(this[lastDraft])
-            break
+        if (!include(turn)) continue
+        val draft = allowDraft && turn.updatesDraft
+        if ((draft && !needDraft) || (full && !draft)) continue
+        val size = turn.contextSize()
+        if (draft) {
+            needDraft = false
+            if (size > HISTORY_BUDGET) break
+            while (recent.isNotEmpty() && (recent.size == MAX_CONTEXT_TURNS || size > remaining)) {
+                remaining += recent.removeAt(recent.lastIndex).contextSize()
+            }
         }
-        recent.add(turn)
-        remaining -= size
+        if (size <= remaining) {
+            recent.add(turn)
+            remaining -= size
+        } else full = true
+        if (recent.size == MAX_CONTEXT_TURNS) full = true
+        if (full && !needDraft) break
     }
-    return recent.asReversed()
+    recent.reverse()
+    return recent
 }
 
 private val continuation = Regex(
@@ -47,18 +64,22 @@ internal fun List<AiScheduleTurn>.chatContext(
 ): List<AiScheduleTurn> {
     val followUp = !newAttachment && (continuation.containsMatchIn(prompt) || detailFollowUp.matches(prompt) ||
         intent.revisitAttachment || lastOrNull()?.question != null)
-    val recentRead = indexOfLast { it.mcpCalls.isNotEmpty() }
-    val latestSource = lastOrNull { it.sourceKey != null }?.sourceKey
-    val useDraft = intent.canDraft && (!newAttachment || explicitlyReferencesEarlierAttachment.containsMatchIn(prompt))
-    return filterIndexed { index, turn ->
+    val earlierAttachment = explicitlyReferencesEarlierAttachment.containsMatchIn(prompt)
+    val useDraft = intent.canDraft && (!newAttachment || earlierAttachment)
+    var latestSource: String? = null
+    var sawToolCall = false
+    return withinChatBudget(useDraft) { turn ->
+        // Even a private or failed turn supersedes the previous lookup or attachment.
+        if (latestSource == null) latestSource = turn.sourceKey
+        val latestCall = !sawToolCall
+        if (turn.mcpCalls.isNotEmpty()) sawToolCall = true
         when {
             turn.attachmentFailed || turn.localSchedule || turn.settings.isNotEmpty() -> false
             turn.mcpCalls.any { it in aiPrivateReads || aiInternalTools[it]?.write == true && it !in aiImportTools } -> false
-            turn.sourceKey != null && turn.sourceKey != latestSource &&
-                !explicitlyReferencesEarlierAttachment.containsMatchIn(prompt) -> false
+            turn.sourceKey != null && turn.sourceKey != latestSource && !earlierAttachment -> false
             turn.updatesDraft || turn.sourceKey != null || turn.draftQuestion ->
                 useDraft || followUp && !freshRead && intent.tools.isEmpty()
-            turn.mcpCalls.isNotEmpty() -> !freshRead && followUp && index == recentRead && turn.mcpCalls.all { it in scheduleReads }
+            turn.mcpCalls.isNotEmpty() -> !freshRead && followUp && latestCall && turn.mcpCalls.all { it in scheduleReads }
             else -> true
         }
     }
@@ -90,7 +111,7 @@ internal fun List<AiScheduleTurn>.attachmentAt(ordinal: Int): AiScheduleTurn? {
 internal fun List<AiScheduleTurn>.forAttachment(key: String): List<AiScheduleTurn> {
     val last = indexOfLast { it.sourceKey == key }
     if (last < 0) return emptyList()
-    return take(last + 1).filter { it.sourceKey == key || it.isOrdinaryMessage() }
+    return subList(0, last + 1).filter { it.sourceKey == key || it.isOrdinaryMessage() }
 }
 
 internal fun AiScheduleTurn.isOrdinaryMessage() = sourceKey == null && !updatesDraft && mcpCalls.isEmpty() &&

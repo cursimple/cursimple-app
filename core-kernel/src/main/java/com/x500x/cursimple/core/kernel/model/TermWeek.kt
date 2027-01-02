@@ -1,18 +1,16 @@
 package com.x500x.cursimple.core.kernel.model
 
-import java.time.DayOfWeek
 import java.time.LocalDate
-import java.time.temporal.ChronoUnit
-import java.time.temporal.TemporalAdjusters
 
 /**
  * Teaching weeks use the persisted Monday anchor, independent of display order; pre-term weeks
  * are nonpositive.
  */
 fun resolveTermWeekNumber(termStart: LocalDate, date: LocalDate): Int {
-    val termStartMonday = termStart.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-    val dateMonday = date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-    return ChronoUnit.WEEKS.between(termStartMonday, dateMonday).toInt() + 1
+    // Subtract Monday anchors so the difference is an exact number of weeks even before the term.
+    val startMonday = termStart.toEpochDay() - termStart.dayOfWeek.ordinal
+    val dateMonday = date.toEpochDay() - date.dayOfWeek.ordinal
+    return ((dateMonday - startMonday) / 7).toInt() + 1
 }
 
 fun isTermWeekNumberStarted(weekNumber: Int): Boolean = weekNumber >= 1
@@ -22,8 +20,11 @@ fun isTermWeekNumberActive(weekNumber: Int, weeks: List<Int>): Boolean {
     return weeks.isEmpty() || weekNumber in weeks
 }
 
-fun CourseItem.isActiveInTermWeekNumber(weekNumber: Int): Boolean =
-    isTermWeekNumberActive(weekNumber, weeks)
+fun CourseItem.isActiveInTermWeekNumber(weekNumber: Int): Boolean {
+    if (!isTermWeekNumberStarted(weekNumber)) return false
+    if (weeks.isEmpty()) return true
+    return weekNumber in (activeWeekSet ?: weeks)
+}
 
 enum class CourseEndWarning { None, NearEnd, FinalWeek }
 
@@ -35,7 +36,7 @@ fun courseEndWarning(
     mode: CourseEndWarningMode = CourseEndWarningMode.TwoWeeks,
 ): CourseEndWarning {
     if (mode == CourseEndWarningMode.Off) return CourseEndWarning.None
-    val endWeek = courseWeeks.filter { it > 0 }.maxOrNull() ?: return CourseEndWarning.None
+    val endWeek = courseWeeks.maxOrNull()?.takeIf { it > 0 } ?: return CourseEndWarning.None
     return when (currentWeek) {
         endWeek -> CourseEndWarning.FinalWeek
         endWeek - 1 -> if (mode == CourseEndWarningMode.TwoWeeks) CourseEndWarning.NearEnd else CourseEndWarning.None

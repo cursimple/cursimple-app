@@ -4,7 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -13,8 +13,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,7 +27,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.BorderStroke
@@ -46,6 +43,7 @@ import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.material3.Surface
@@ -63,11 +61,17 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -86,10 +90,8 @@ import com.x500x.cursimple.app.extensionEntryItems
 import com.x500x.cursimple.core.data.navigation.BottomBarSize
 import com.x500x.cursimple.core.data.navigation.NavDestination
 import com.x500x.cursimple.feature.plugin.ui.AppAtomicText
-import com.x500x.cursimple.feature.plugin.ui.AppCircleIconButton
 import com.x500x.cursimple.feature.plugin.ui.AppOutlinedButton
 import com.x500x.cursimple.feature.plugin.ui.AppMotion
-import com.x500x.cursimple.feature.plugin.ui.appItemMotion
 import com.x500x.cursimple.feature.plugin.ui.pressFeedback
 import com.x500x.cursimple.feature.plugin.ui.rememberAppHaptics
 
@@ -329,12 +331,17 @@ private val meShortcuts = listOf(
     MeShortcut("action.update", Icons.Rounded.SystemUpdate, R.string.main_drawer_update_shortcut),
 )
 
+/** An undated timetable has a preview week, but no current teaching week. */
+internal fun isExamPrepWeek(currentWeek: Int?, totalWeeks: Int): Boolean =
+    currentWeek != null && currentWeek > 0 && totalWeeks - currentWeek in 0..1
+
 /** "Me" tab: app summary, shortcuts and every destination that is not on the bar. */
 @Composable
 fun MeScreen(
     overflow: List<NavDestination>,
     weekLabel: String,
     termLabel: String,
+    examPrep: Boolean,
     versionName: String,
     updateBadge: Boolean,
     badgeFor: (NavDestination) -> Boolean,
@@ -344,107 +351,92 @@ fun MeScreen(
     modifier: Modifier = Modifier,
 ) {
     val haptics = rememberAppHaptics()
+    val colors = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
     LazyColumn(
         modifier = modifier.fillMaxSize().testTag("me-screen"),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item(key = "summary") {
-            MeSummaryCard(weekLabel, termLabel, versionName, updateBadge, onOpenUpdate)
-        }
+        item(key = "summary") { MeTermCard(weekLabel, termLabel, examPrep) }
         item(key = "shortcuts") {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-            ) {
-                meShortcuts.forEach { shortcut ->
-                    val label = stringResource(shortcut.labelRes)
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Box {
-                            AppCircleIconButton(
-                                onClick = {
-                                    haptics.click()
-                                    onShortcut(shortcut.id)
-                                },
-                                modifier = Modifier.semantics { contentDescription = label },
-                            ) {
-                                Icon(shortcut.icon, contentDescription = null, modifier = Modifier.size(22.dp))
-                            }
-                            if (updateBadge && shortcut.id == "action.update") {
-                                UpdateBadgeDot(modifier = Modifier.align(Alignment.TopEnd))
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val shortLabels = meShortcuts.all { stringResource(it.labelRes).length <= 4 }
+                val columns = if (maxWidth / LocalDensity.current.fontScale < (if (shortLabels) 216.dp else 312.dp)) 2 else 4
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    meShortcuts.chunked(columns).forEach { group ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            group.forEach { shortcut ->
+                                val label = stringResource(shortcut.labelRes)
+                                val press = remember { MutableInteractionSource() }
+                                Surface(
+                                    onClick = { haptics.click(); onShortcut(shortcut.id) },
+                                    interactionSource = press,
+                                    color = colors.surface,
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.weight(1f).pressFeedback(press)
+                                        .semantics { contentDescription = label }.testTag("me-${shortcut.id}"),
+                                ) {
+                                    Column(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 10.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Box {
+                                            Icon(shortcut.icon, null, Modifier.size(24.dp), tint = colors.primary)
+                                            if (updateBadge && shortcut.id == "action.update") {
+                                                UpdateBadgeDot(Modifier.align(Alignment.TopEnd))
+                                            }
+                                        }
+                                        AppAtomicText(label, style = type.labelMedium, color = colors.onSurface)
+                                    }
+                                }
                             }
                         }
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
                     }
                 }
             }
         }
-        items(overflow, key = { it.id }) { destination ->
-            Box(appItemMotion()) {
-                val press = remember { MutableInteractionSource() }
+        overflow.groupBy { it == NavDestination.Settings || it == NavDestination.About }.values.forEach { section ->
+            item(key = "group-${section.first().id}") {
+                Surface(color = colors.surface, shape = RoundedCornerShape(20.dp)) {
+                    Column {
+                        section.forEachIndexed { index, destination ->
+                            if (index > 0) HorizontalDivider(Modifier.padding(start = 54.dp, end = 16.dp),
+                                color = colors.outlineVariant.copy(alpha = 0.48f))
+                            Surface(
+                                onClick = { haptics.click(); onOpen(destination) },
+                                color = Color.Transparent,
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("me-item-${destination.id}"),
+                            ) {
+                                Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(destination.icon, null, Modifier.size(22.dp), tint = colors.primary)
+                                    Spacer(Modifier.width(16.dp))
+                                    Text(stringResource(destination.labelRes), Modifier.weight(1f), style = type.bodyLarge,
+                                        fontWeight = FontWeight.Medium)
+                                    if (badgeFor(destination) && !(updateBadge && destination == NavDestination.About)) {
+                                        UpdateBadgeDot()
+                                        Spacer(Modifier.width(8.dp))
+                                    }
+                                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null,
+                                        Modifier.size(20.dp), tint = colors.onSurfaceVariant.copy(alpha = 0.72f))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        item(key = "version") {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Surface(
-                    onClick = {
-                        haptics.click()
-                        onOpen(destination)
-                    },
-                    interactionSource = press,
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 56.dp)
-                        .pressFeedback(press)
-                        .testTag("me-item-${destination.id}"),
+                    onClick = { haptics.click(); onOpenUpdate() }, shape = MaterialTheme.shapes.large,
+                    color = Color.Transparent, modifier = Modifier.heightIn(min = 48.dp).testTag("me-version"),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = destination.icon,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                        Spacer(Modifier.width(14.dp))
-                        Text(
-                            text = stringResource(destination.labelRes),
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (badgeFor(destination)) {
-                            UpdateBadgeDot()
-                            Spacer(Modifier.width(8.dp))
-                        }
-                        Icon(
-                            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                            modifier = Modifier.size(20.dp),
-                        )
+                    Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("${stringResource(R.string.main_app_name)}  ${stringResource(R.string.me_version, versionName)}",
+                            Modifier.weight(1f, fill = false), style = type.bodySmall, color = colors.onSurfaceVariant,
+                            textAlign = TextAlign.Center)
+                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(16.dp), tint = colors.onSurfaceVariant)
                     }
                 }
             }
@@ -452,98 +444,98 @@ fun MeScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun MeSummaryCard(
-    weekLabel: String,
-    termLabel: String,
-    versionName: String,
-    updateBadge: Boolean,
-    onOpenUpdate: () -> Unit,
-) {
-    val haptics = rememberAppHaptics()
-    Surface(
-        shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.primaryContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier.padding(20.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(MaterialTheme.colorScheme.surface),
-                contentAlignment = Alignment.Center,
-            ) {
-                Image(
-                    painter = painterResource(R.mipmap.ic_launcher_foreground),
-                    contentDescription = null,
-                    modifier = Modifier.size(56.dp),
-                )
-            }
-            Spacer(Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                // The version chip shares the name row so week and term keep the full width; it wraps when narrow.
-                FlowRow(
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = stringResource(R.string.main_app_name),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        maxLines = 1,
-                        modifier = Modifier.padding(end = 8.dp),
-                    )
-                    val versionPress = remember { MutableInteractionSource() }
-                    Surface(
-                        onClick = {
-                            haptics.click()
-                            onOpenUpdate()
-                        },
-                        interactionSource = versionPress,
-                        shape = RoundedCornerShape(50),
-                        color = if (updateBadge) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                        modifier = Modifier.heightIn(min = 48.dp).pressFeedback(versionPress),
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.me_version, versionName),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (updateBadge) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                }
-                if (weekLabel.isNotBlank()) {
-                    Text(
-                        text = weekLabel,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
-                }
+private fun MeTermCard(weekLabel: String, termLabel: String, examPrep: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
+        color = lerp(colors.surface, colors.primaryContainer, 0.72f)) {
+        Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(weekLabel.ifBlank { stringResource(R.string.main_app_name) },
+                    style = if (weekLabel.length > 10) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold, color = colors.onPrimaryContainer)
                 if (termLabel.isNotBlank()) {
-                    Text(
-                        text = termLabel,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
-                    )
+                    Text(termLabel, style = MaterialTheme.typography.bodyMedium, color = colors.onPrimaryContainer)
+                }
+            }
+            val compact = LocalDensity.current.fontScale > 1.15f
+            val illustration = Modifier.size(if (compact) 84.dp else 112.dp, if (compact) 80.dp else 96.dp)
+            val examLabel = if (examPrep) stringResource(R.string.me_exam_prep) else null
+            Canvas(if (examLabel == null) illustration else illustration.semantics { contentDescription = examLabel }) {
+                val ink = colors.primary
+                val paper = colors.surface
+                val binding = lerp(colors.primary, colors.primaryContainer, 0.44f)
+                scale(minOf(size.width / 112f, size.height / 96f), pivot = Offset.Zero) {
+                    drawCircle(ink.copy(alpha = 0.08f), 43f, Offset(58f, 49f))
+                    drawOval(ink.copy(alpha = 0.14f), Offset(12f, 80f), Size(88f, 7f))
+                    if (examPrep) {
+                        drawExamPrep(ink, paper, binding, colors.tertiary)
+                        return@scale
+                    }
+                    fun book(x: Float, y: Float, width: Float, color: Color, reverse: Boolean) {
+                        drawRoundRect(color, Offset(x, y), Size(width, 16f), CornerRadius(6f))
+                        drawRoundRect(paper, Offset(x + if (reverse) 1f else 6f, y + 3f), Size(width - 7f, 10f), CornerRadius(4f))
+                        drawLine(color.copy(alpha = 0.42f), Offset(x + 11f, y + 8f), Offset(x + width - 12f, y + 8f), 1.2f)
+                    }
+                    book(18f, 65f, 77f, ink, false)
+                    book(25f, 49f, 71f, binding, true)
+                    rotate(-8f, Offset(84f, 49f)) { book(15f, 33f, 72f, ink, false) }
+                    drawPath(Path().apply {
+                        moveTo(68f, 56f); lineTo(77f, 56f); lineTo(77f, 72f); lineTo(72.5f, 68f); lineTo(68f, 72f); close()
+                    }, colors.tertiary)
+                    drawLine(ink, Offset(52f, 36f), Offset(52f, 23f), 2.5f, StrokeCap.Round)
+                    rotate(28f, Offset(44f, 23f)) { drawOval(ink, Offset(34f, 18f), Size(20f, 10f)) }
+                    rotate(-38f, Offset(61f, 16f)) { drawOval(ink, Offset(49f, 10f), Size(24f, 12f)) }
+                    drawCircle(ink, 3f, Offset(21f, 27f), style = Stroke(1.6f))
+                    drawLine(ink, Offset(90f, 18f), Offset(90f, 30f), 2f, StrokeCap.Round)
+                    drawLine(ink, Offset(84f, 24f), Offset(96f, 24f), 2f, StrokeCap.Round)
                 }
             }
         }
     }
+}
+
+private fun DrawScope.drawExamPrep(ink: Color, paper: Color, binding: Color, accent: Color) {
+    // A spiral-bound practice sheet, with one exercise left to do.
+    rotate(-9f, Offset(45f, 48f)) {
+        drawRoundRect(ink, Offset(18f, 15f), Size(54f, 65f), CornerRadius(7f))
+        drawRoundRect(paper, Offset(21f, 18f), Size(48f, 58f), CornerRadius(5f))
+        repeat(4) { index ->
+            drawRoundRect(binding, Offset(27f + index * 11f, 11f), Size(4f, 11f), CornerRadius(2f))
+        }
+        drawRoundRect(ink, Offset(28f, 27f), Size(26f, 4f), CornerRadius(2f))
+        repeat(3) { index ->
+            val y = 40f + index * 12f
+            drawLine(binding, Offset(42f, y), Offset(if (index == 1) 55f else 60f, y), 3f, StrokeCap.Round)
+            if (index < 2) {
+                drawLine(ink, Offset(28f, y), Offset(31f, y + 3f), 2.6f, StrokeCap.Round)
+                drawLine(ink, Offset(31f, y + 3f), Offset(36f, y - 3f), 2.6f, StrokeCap.Round)
+            } else {
+                drawRoundRect(binding, Offset(29f, y - 3f), Size(6f, 6f), CornerRadius(1.5f), style = Stroke(1.6f))
+            }
+        }
+    }
+    // Pencil resting diagonally across the page.
+    rotate(32f, Offset(62f, 56f)) {
+        drawRoundRect(accent, Offset(57f, 4f), Size(10f, 44f), CornerRadius(3f))
+        drawRect(paper, Offset(57f, 10f), Size(10f, 2.5f))
+        drawLine(paper.copy(alpha = 0.5f), Offset(60f, 16f), Offset(60f, 43f), 1.5f, StrokeCap.Round)
+        drawPath(Path().apply { moveTo(57f, 46f); lineTo(67f, 46f); lineTo(62f, 56f); close() }, accent)
+    }
+    val center = Offset(82f, 65f)
+    for (side in -1..1 step 2) {
+        val dx = 12f * side
+        drawLine(ink, center + Offset(dx * 0.7f, 12f), center + Offset(dx, 18f), 4f, StrokeCap.Round)
+        rotate(36f * side, center + Offset(dx, -15f)) {
+            drawRoundRect(binding, center + Offset(dx - 7f, -20f), Size(14f, 9f), CornerRadius(4.5f))
+        }
+    }
+    drawCircle(ink, 18f, center)
+    drawCircle(paper, 14.5f, center)
+    drawLine(ink, center, center + Offset(0f, -9f), 2.6f, StrokeCap.Round)
+    drawLine(ink, center, center + Offset(7f, 4f), 2.6f, StrokeCap.Round)
+    drawCircle(accent, 2.4f, center)
 }
 
 /** Components tab: enabled components shown in navigation, plus the component market. */

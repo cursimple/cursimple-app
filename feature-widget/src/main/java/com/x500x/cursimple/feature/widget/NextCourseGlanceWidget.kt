@@ -114,7 +114,7 @@ open class NextCourseGlanceWidgetReceiver : AppWidgetProvider() {
                 listId = R.id.next_course_list,
                 rows = visibleRows,
                 stableId = { it.stableId },
-                buildRow = { buildNextCourseRow(context, it, data.themeAccent, data.widgetTheme) },
+                buildRow = { buildNextCourseRow(context, it, data.widgetTheme) },
                 fallbackAdapter = {
                     views.setRemoteAdapter(
                         R.id.next_course_list,

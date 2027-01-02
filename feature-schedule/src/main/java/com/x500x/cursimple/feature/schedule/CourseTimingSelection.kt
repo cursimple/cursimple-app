@@ -58,14 +58,6 @@ internal fun courseWeeksByDate(
     return byDay
 }
 
-internal fun dateTimeOverridesWithDefault(
-    dates: List<LocalDate>,
-    overrides: Map<Long, CourseTimeSlot>,
-    defaultTime: CourseTimeSlot,
-): Map<Long, CourseTimeSlot> = dates.distinct().associate { date ->
-    date.toEpochDay() to (overrides[date.toEpochDay()] ?: defaultTime)
-}
-
 internal fun coursePeriodSlots(slots: List<ClassSlotTime>, fallbackCount: Int): List<ClassSlotTime> =
     if (slots.isNotEmpty()) {
         slots.sortedWith(compareBy<ClassSlotTime> { it.startLocalTimeOrNull() }.thenBy { it.startNode }.thenBy { it.endNode })
@@ -212,10 +204,11 @@ internal fun CoursePeriodRangeFields(
         node = startNode,
         onSelect = { onRangeChange(it.startNode, maxOf(endNode, it.endNode)) },
     )
+    val endChoices = remember(slots, startNode) { slots.filter { it.endNode >= startNode } }
     CoursePeriodField(
         label = stringResource(R.string.schedule_node_end_label),
         slots = slots,
-        choices = slots.filter { it.endNode >= startNode },
+        choices = endChoices,
         node = endNode,
         onSelect = { onRangeChange(startNode, it.endNode) },
     )
@@ -229,7 +222,8 @@ fun TimingProfilePeriodNumberField(
     onSelect: (Int) -> Unit,
 ) {
     val slots = remember { coursePeriodSlots(emptyList(), MAX_SLOT_NODE) }
-    CoursePeriodField(label, slots, slots.filter { it.startNode >= minimum }, value) { onSelect(it.startNode) }
+    val choices = remember(slots, minimum) { slots.filter { it.startNode >= minimum } }
+    CoursePeriodField(label, slots, choices, value) { onSelect(it.startNode) }
 }
 
 @Composable
@@ -241,7 +235,9 @@ internal fun CoursePeriodField(
     onSelect: (ClassSlotTime) -> Unit,
 ) {
     val context = LocalContext.current
-    val names = slots.mapIndexed { index, slot -> slot to context.classSlotLabelText(slot, index + 1) }.toMap()
+    val names = remember(slots, context) {
+        slots.mapIndexed { index, slot -> slot to context.classSlotLabelText(slot, index + 1) }.toMap()
+    }
     val selected = node?.let { current -> slots.firstOrNull { current in it.startNode..it.endNode } }
     var open by remember { mutableStateOf(false) }
     AlarmValueRow(

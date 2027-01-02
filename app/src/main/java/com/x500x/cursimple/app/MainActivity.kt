@@ -1,5 +1,9 @@
 package com.x500x.cursimple.app
 
+import androidx.lifecycle.lifecycleScope
+import com.x500x.cursimple.core.data.toLocale
+import com.x500x.cursimple.core.plugin.install.isPluginInstallEnabled
+import com.x500x.cursimple.feature.plugin.home.PluginHomeRefresh
 import com.x500x.cursimple.feature.plugin.home.PluginSyncStamp
 import com.x500x.cursimple.feature.plugin.ui.AppOutlinedTextField
 import com.x500x.cursimple.feature.plugin.ui.AppAtomicText
@@ -52,6 +56,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -65,6 +71,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -76,6 +83,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.EventBusy
+import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.automirrored.rounded.ListAlt
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Apps
@@ -195,6 +203,7 @@ import com.x500x.cursimple.app.ai.recognizedTerm
 import com.x500x.cursimple.app.mcp.ScheduleMcpDialog
 import com.x500x.cursimple.app.term.TermStartReminderDialog
 import com.x500x.cursimple.app.term.shouldPromptForTermStart
+import com.x500x.cursimple.app.term.suggestedTermStartDate
 import com.x500x.cursimple.app.ai.AiSchedulePreviewContext
 import com.x500x.cursimple.app.ai.AiScheduleImportClient
 import com.x500x.cursimple.app.util.ScheduleMetadataExportSnapshot
@@ -206,6 +215,10 @@ import com.x500x.cursimple.BuildConfig
 import com.x500x.cursimple.app.update.UpdateNoticeState
 import com.x500x.cursimple.app.update.shouldShowAutomaticUpdateDialog
 import com.x500x.cursimple.app.navigation.AnimatedRoutes
+import com.x500x.cursimple.app.navigation.NavigationSwitchButton
+import com.x500x.cursimple.app.navigation.NavigationSwitchDialog
+import com.x500x.cursimple.app.navigation.NavigationTarget
+import com.x500x.cursimple.app.navigation.isExamPrepWeek
 import com.x500x.cursimple.app.update.shouldShowUpdateBadge
 import com.x500x.cursimple.core.data.AppLanguage
 import com.x500x.cursimple.core.data.AppLocale
@@ -253,6 +266,7 @@ import com.x500x.cursimple.app.navigation.toAppScreen
 import com.x500x.cursimple.app.navigation.currentEffectiveLayout
 import com.x500x.cursimple.app.navigation.rememberEffectiveLayout
 import com.x500x.cursimple.core.data.navigation.NavDestination
+import com.x500x.cursimple.core.data.navigation.BUILT_IN_BOTTOM_BAR
 import com.x500x.cursimple.feature.plugin.ui.AppCircleIconButton
 import kotlinx.coroutines.withContext
 import java.time.DayOfWeek
@@ -418,10 +432,8 @@ class MainActivity : ComponentActivity() {
                     fun openScreen(screen: AppScreen, clearReturn: Boolean = true) {
                         if (clearReturn) {
                             aiPage = null
-                            val wasReturningFromSettings = screen == AppScreen.Settings && currentScreen == AppScreen.Settings &&
-                                (screenReturnTarget != null || openSettingsDestination != null)
                             screenReturnTarget = null
-                            if (wasReturningFromSettings) {
+                            if (screen == AppScreen.Settings) {
                                 openSettingsDestination = null
                                 settingsResetNonce += 1
                             }
@@ -499,6 +511,17 @@ class MainActivity : ComponentActivity() {
                         prefs.appLayout, activeExtensions.takeIf { registry != null },
                     )
                     val barItems = effectiveLayout?.items
+                    var pendingLayout by rememberSaveable { mutableStateOf<NavigationTarget?>(null) }
+                    pendingLayout?.let { target ->
+                        NavigationSwitchDialog(
+                            target = target,
+                            onConfirm = {
+                                pendingLayout = null
+                                prefsViewModel.setAppLayout(if (target == NavigationTarget.BottomBar) BUILT_IN_BOTTOM_BAR else null)
+                            },
+                            onDismiss = { pendingLayout = null },
+                        )
+                    }
                     // A component page that switched back to the drawer stays open until the user leaves it.
                     LaunchedEffect(barItems == null, currentExtension == null, currentScreen) {
                         if (barItems == null && currentExtension == null &&
@@ -577,9 +600,7 @@ class MainActivity : ComponentActivity() {
 
                             override suspend fun debugLogs(record: com.x500x.cursimple.core.plugin.install.InstalledPluginRecord): kotlinx.serialization.json.JsonElement =
                                 buildJsonArray {
-                                    PluginLogBuffer.instance.snapshot()
-                                        .filter { it.pluginId == record.pluginId }
-                                        .takeLast(80)
+                                    PluginLogBuffer.instance.recentForPlugin(record.pluginId, limit = 80)
                                         .forEach { entry ->
                                             add(buildJsonObject {
                                                 put("time", entry.timestampMs)
@@ -668,7 +689,21 @@ class MainActivity : ComponentActivity() {
                                 container.normalizeTimingProfileForActiveTerm(profile)
                             },
                             onSyncCompleted = { profile -> container.refreshWidgets(profile) },
-                            onSyncSucceeded = { pluginId -> PluginSyncStamp.record(this@MainActivity, pluginId) },
+                            onSyncSucceeded = { pluginId ->
+                                PluginSyncStamp.record(this@MainActivity, pluginId)
+                                lifecycleScope.launch {
+                                    val installed = container.pluginManager.getInstalledPlugins()
+                                    val record = installed.firstOrNull { (it.installKey == pluginId || it.pluginId == pluginId) && !it.isExtension }
+                                        ?: return@launch
+                                    val language = (AppLocale.current(this@MainActivity).toLocale()
+                                        ?: resources.configuration.locales[0]).toLanguageTag()
+                                    PluginHomeRefresh.refreshAfterLogin(this@MainActivity, record, language) {
+                                        val current = container.pluginManager.getInstalledPlugins()
+                                        val enabled = container.userPreferencesRepository.preferencesFlow.first().enabledPluginIds
+                                        current.any { it.packageRevision == record.packageRevision && isPluginInstallEnabled(it, enabled, current) }
+                                    }
+                                }
+                            },
                             onSchoolTimingImported = { name, profile ->
                                 container.widgetPreferencesRepository.selectImportedTimingProfile(name, profile)
                             },
@@ -1003,6 +1038,7 @@ class MainActivity : ComponentActivity() {
 
                     val effectiveTermStart = prefs.termStartDate
                     val today = prefs.debugForcedDateTime?.toLocalDate() ?: LocalDate.now(appZone)
+                    val settingsLocale = LocalConfiguration.current.locales[0]
                     val pendingScheduleOpen by scheduleOpenRequest
                     LaunchedEffect(pendingScheduleOpen, today, prefs.scheduleDisplay.weekStartDay) {
                         val request = pendingScheduleOpen ?: return@LaunchedEffect
@@ -1264,6 +1300,7 @@ class MainActivity : ComponentActivity() {
                                 onOpenUpdateCheck = {
                                     navigateFromDrawer(waitForClose = true) { showUpdateCheckDialog = true }
                                 },
+                                onToggleNavigationLayout = { pendingLayout = NavigationTarget.BottomBar },
                                 onPickScheduleBackground = {
                                     navigateFromDrawer(waitForClose = true) { drawerAppearance = DrawerAppearance.Background }
                                 },
@@ -1561,6 +1598,13 @@ class MainActivity : ComponentActivity() {
                                                 }
                                             }
                                         }
+                                        if (currentExtension == null && currentScreen == AppScreen.Me && barItems != null) {
+                                            NavigationSwitchButton(
+                                                target = NavigationTarget.Sidebar,
+                                                onClick = { pendingLayout = NavigationTarget.Sidebar },
+                                                modifier = Modifier.padding(end = 12.dp).testTag("me-layout-toggle"),
+                                            )
+                                        }
                                         if (onScheduleScreen) {
                                             ScheduleToolbarButton(
                                                 label = stringResource(
@@ -1659,7 +1703,7 @@ class MainActivity : ComponentActivity() {
                                                         text = { Text(stringResource(R.string.main_import_export)) },
                                                         leadingIcon = {
                                                             Icon(
-                                                                Icons.Rounded.SwapHoriz,
+                                                                Icons.Rounded.Archive,
                                                                 contentDescription = null,
                                                             )
                                                         },
@@ -1751,6 +1795,7 @@ class MainActivity : ComponentActivity() {
                                             else termWeekLabel(effectiveTermStart, currentWeekIndex),
                                         ),
                                         termLabel = formatTermLabel(effectiveTermStart),
+                                        examPrep = isExamPrepWeek(effectiveTermStart?.let { currentWeekIndex }, weekPickerTotalWeeks),
                                         versionName = BuildConfig.VERSION_NAME,
                                         updateBadge = updateBadgeVisible,
                                         badgeFor = { destination ->
@@ -1813,6 +1858,7 @@ class MainActivity : ComponentActivity() {
                                         scheduleBackground = prefs.scheduleBackground,
                                         scheduleDisplay = prefs.scheduleDisplay,
                                         scheduleEventReminder = prefs.scheduleEventReminder,
+                                        scheduleBanner = prefs.scheduleBanner,
                                         detailState = scheduleDetails,
                                         customColorsAdaptToTheme = prefs.scheduleCustomColorsAdaptToTheme,
                                         temporaryScheduleOverrides = prefs.temporaryScheduleOverrides,
@@ -1880,6 +1926,8 @@ class MainActivity : ComponentActivity() {
 
                                     AppScreen.Memos -> MemoRoute(
                                         viewModel = scheduleViewModel,
+                                        terms = termProfileState.terms,
+                                        activeTermId = termProfileState.activeTermId,
                                         modifier = Modifier.fillMaxSize(),
                                         searchOpen = memoSearchOpen,
                                         onCloseSearch = { memoSearchOpen = false },
@@ -2449,7 +2497,7 @@ class MainActivity : ComponentActivity() {
 
                     if (showDatePicker) {
                         TermStartDatePicker(
-                            initial = prefs.termStartDate,
+                            initial = prefs.termStartDate ?: suggestedTermStartDate(today, appZone, settingsLocale),
                             onDismiss = { showDatePicker = false },
                             onConfirm = { date ->
                                 setActiveTermStartDate(date)
@@ -2615,6 +2663,16 @@ class MainActivity : ComponentActivity() {
                             termStartDate = effectiveTermStart,
                             maxWeekCount = weekPickerTotalWeeks,
                             slotTimes = scheduleState.timingProfile?.slotTimes.orEmpty(),
+                            contextWeek = currentWeekIndex,
+                            contextDate = today,
+                            onPreviewSchedule = {
+                                showAddCourseDialog = false
+                                openScreen(AppScreen.Schedule)
+                                subScreen = null
+                                weekOffset = 0
+                                dayOffset = 0
+                                scheduleViewMode = ScheduleViewMode.Week
+                            },
                         )
                     }
 
@@ -2937,6 +2995,7 @@ internal fun AppDrawerMenuButton(badge: Boolean, enabled: Boolean = true, onClic
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AppDrawer(
     drawerLayout: com.x500x.cursimple.core.data.navigation.DrawerLayout,
@@ -2955,6 +3014,7 @@ private fun AppDrawer(
     onPickScheduleBackground: () -> Unit,
     onOpenTemporaryOverrides: () -> Unit,
     onOpenUpdateCheck: () -> Unit,
+    onToggleNavigationLayout: () -> Unit,
 ) {
     val visibleScreens = remember(drawerLayout) { drawerLayout.visible.map { it.toAppScreen() } }
     val overflowScreens = remember(drawerLayout) { drawerLayout.overflow.map { it.toAppScreen() } }
@@ -2974,50 +3034,54 @@ private fun AppDrawer(
             modifier = Modifier
                 .weight(1f)
                 .verticalScroll(scrollState)
-                .padding(start = 14.dp, end = 20.dp, top = 16.dp, bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
-            Text(
-                text = stringResource(R.string.main_app_name),
-                style = MaterialTheme.typography.titleLarge.copy(
-                    fontSize = 19.sp,
-                    letterSpacing = 1.sp,
-                ),
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(start = 10.dp),
-            )
             Row(
-                modifier = Modifier.padding(start = 10.dp, top = 2.dp),
+                modifier = Modifier.fillMaxWidth().padding(start = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (termStartDate != null && currentWeekIndex >= 1) {
-                    Surface(color = MaterialTheme.colorScheme.primary, shape = RoundedCornerShape(9.dp)) {
-                        Text(
-                            text = stringResource(R.string.main_this_week),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                            ),
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
+                FlowRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    AppAtomicText(
+                        text = stringResource(R.string.main_app_name),
+                        modifier = Modifier.align(Alignment.CenterVertically),
+                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 19.sp, fontWeight = FontWeight.Bold),
+                    )
+                    if (termStartDate != null && currentWeekIndex >= 1) {
+                        Surface(
+                            modifier = Modifier.align(Alignment.CenterVertically),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = CircleShape,
+                        ) {
+                            AppAtomicText(
+                                text = stringResource(R.string.ie_week_label, currentWeekIndex),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                            )
+                        }
                     }
                 }
-                Text(
-                    text = when {
-                        termStartDate == null -> stringResource(R.string.main_drawer_term_start_unset)
-                        currentWeekIndex >= 1 ->
-                            stringResource(R.string.main_drawer_current_week, currentWeekIndex)
-                        else ->
-                            pluralStringResource(R.plurals.main_drawer_before_term, 1 - currentWeekIndex, 1 - currentWeekIndex)
-                    },
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                NavigationSwitchButton(
+                    target = NavigationTarget.BottomBar,
+                    onClick = onToggleNavigationLayout,
+                    modifier = Modifier.testTag("drawer-layout-toggle"),
                 )
             }
-
-            Spacer(modifier = Modifier.height(12.dp))
+            if (termStartDate == null || currentWeekIndex < 1) {
+                Text(
+                    text = if (termStartDate == null) stringResource(R.string.main_drawer_term_start_unset)
+                        else pluralStringResource(R.plurals.main_drawer_before_term, 1 - currentWeekIndex, 1 - currentWeekIndex),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 12.dp, bottom = 4.dp),
+                )
+            }
+            Spacer(Modifier.height(8.dp))
 
             val badgeFor = { screen: MainActivity.AppScreen ->
                 (updateBadgeVisible && screen == MainActivity.AppScreen.About) ||
@@ -3025,72 +3089,23 @@ private fun AppDrawer(
             }
             visibleScreens.forEach { screen ->
                 val selected = screen == currentScreen && currentExtension == null
-                NavigationDrawerItem(
-                    label = {
-                        Text(
-                            text = stringResource(screen.labelRes),
-                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        )
-                    },
-                    icon = {
-                        Icon(
-                            imageVector = if (selected) screen.icon else screen.outlinedIcon,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    },
-                    badge = if (badgeFor(screen)) {
-                        { UpdateBadgeDot() }
-                    } else null,
+                DrawerMenuRow(
+                    label = stringResource(screen.labelRes),
+                    icon = if (selected) screen.icon else screen.outlinedIcon,
                     selected = selected,
+                    badge = badgeFor(screen),
+                    modifier = Modifier.testTag("drawer-${screen.toDestination()?.id}"),
                     onClick = { onSelectScreen(screen) },
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("drawer-${screen.toDestination()?.id}"),
-                    shape = RoundedCornerShape(24.dp),
-                    colors = NavigationDrawerItemDefaults.colors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        unselectedContainerColor = Color.Transparent,
-                        selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        unselectedTextColor = MaterialTheme.colorScheme.onSurface,
-                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    ),
                 )
             }
-
             if (extensionEntries.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(4.dp))
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Spacer(modifier = Modifier.height(4.dp))
+                DrawerDivider()
                 sidebarExtensionPreview(extensionEntries, currentExtension).forEach { (pluginId, title) ->
-                    val selected = pluginId == currentExtension
-                    NavigationDrawerItem(
-                        label = {
-                            Text(
-                                text = title,
-                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            )
-                        },
-                        icon = {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.EventNote,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        },
-                        selected = selected,
+                    DrawerMenuRow(
+                        label = title,
+                        icon = Icons.AutoMirrored.Rounded.EventNote,
+                        selected = pluginId == currentExtension,
                         onClick = { onSelectExtension(pluginId) },
-                        modifier = Modifier.height(44.dp),
-                        shape = RoundedCornerShape(22.dp),
-                        colors = NavigationDrawerItemDefaults.colors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            unselectedContainerColor = Color.Transparent,
-                            selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            unselectedTextColor = MaterialTheme.colorScheme.onSurface,
-                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        ),
                     )
                 }
                 if (extensionEntries.size > SIDEBAR_EXTENSION_LIMIT) {
@@ -3110,10 +3125,7 @@ private fun AppDrawer(
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-            Spacer(modifier = Modifier.height(8.dp))
+            DrawerDivider()
 
             if (drawerLayout.shortcutsVisible) {
                 val shortcuts = listOf(
@@ -3122,18 +3134,20 @@ private fun AppDrawer(
                     DrawerShortcut(Icons.Rounded.SwapHoriz, R.string.main_drawer_overrides_shortcut, onOpenTemporaryOverrides, false),
                     DrawerShortcut(Icons.Rounded.SystemUpdate, R.string.main_drawer_update_shortcut, onOpenUpdateCheck, updateBadgeVisible),
                 )
-                // Two columns match the design; narrow drawers or large text fall back to full-width chips so labels stay whole.
                 BoxWithConstraints {
-                    val columns = if (maxWidth < 248.dp || LocalDensity.current.fontScale > 1.2f) 1 else 2
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val fontScale = LocalDensity.current.fontScale
+                    val columns = if (maxWidth < 192.dp || fontScale > 1.35f) 1 else 2
+                    val stacked = columns == 2 && (maxWidth < 232.dp || fontScale > 1.15f)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         shortcuts.chunked(columns).forEach { row ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 row.forEach { shortcut ->
                                     DrawerAppearanceShortcut(
+                                        stacked = stacked,
                                         icon = shortcut.icon,
                                         label = stringResource(shortcut.labelRes),
                                         onClick = shortcut.onClick,
@@ -3150,7 +3164,7 @@ private fun AppDrawer(
             val hiddenShortcuts = !drawerLayout.shortcutsVisible
             var moreOpen by remember { mutableStateOf(false) }
             if (overflowScreens.isNotEmpty() || hiddenShortcuts) {
-                Spacer(modifier = Modifier.height(4.dp))
+                if (!hiddenShortcuts) Spacer(Modifier.height(8.dp))
                 AppOutlinedButton(
                     onClick = { moreOpen = true },
                     modifier = Modifier.padding(start = 8.dp).testTag("drawer-more"),
@@ -3197,13 +3211,57 @@ private fun AppDrawer(
                     MaterialTheme.colorScheme.onSurfaceVariant
                 },
                 modifier = Modifier
-                    .padding(start = 20.dp, bottom = 20.dp)
-                    .clip(RoundedCornerShape(6.dp))
+                    .padding(start = 12.dp)
+                    .clip(RoundedCornerShape(12.dp))
                     .clickable(onClick = onOpenUpdateCheck)
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                    .heightIn(min = 48.dp)
+                    .wrapContentHeight()
+                    .padding(horizontal = 12.dp),
             )
         }
     }
+}
+
+@Composable
+private fun DrawerDivider() {
+    HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+}
+
+@Composable
+private fun DrawerMenuRow(
+    label: String,
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    badge: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    NavigationDrawerItem(
+        modifier = modifier.height(48.dp),
+        label = {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        icon = { Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp)) },
+        badge = if (badge) { { UpdateBadgeDot() } } else null,
+        selected = selected,
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        colors = NavigationDrawerItemDefaults.colors(
+            selectedContainerColor = colors.primaryContainer,
+            unselectedContainerColor = Color.Transparent,
+            selectedTextColor = colors.onPrimaryContainer,
+            selectedIconColor = colors.onPrimaryContainer,
+            unselectedTextColor = colors.onSurface,
+            unselectedIconColor = colors.onSurfaceVariant,
+        ),
+    )
 }
 
 /** Sidebar items and shortcuts the user hid; they stay one tap away. */
@@ -3232,7 +3290,6 @@ private fun DrawerMoreSheet(
                 .navigationBarsPadding()
                 .padding(start = 16.dp, end = 16.dp, bottom = 24.dp)
                 .testTag("drawer-more-sheet"),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
                 text = stringResource(R.string.main_drawer_more_title),
@@ -3240,41 +3297,27 @@ private fun DrawerMoreSheet(
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(start = 8.dp, bottom = 8.dp),
             )
-            val rowColors = NavigationDrawerItemDefaults.colors(unselectedContainerColor = Color.Transparent)
             screens.forEach { screen ->
-                NavigationDrawerItem(
-                    label = { Text(stringResource(screen.labelRes), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium) },
-                    icon = { Icon(screen.outlinedIcon, contentDescription = null, modifier = Modifier.size(22.dp)) },
-                    badge = if (badgeFor(screen)) {
-                        { UpdateBadgeDot() }
-                    } else null,
-                    selected = false,
+                DrawerMenuRow(
+                    label = stringResource(screen.labelRes),
+                    icon = screen.outlinedIcon,
+                    badge = badgeFor(screen),
                     onClick = { onSelectScreen(screen) },
-                    colors = rowColors,
                 )
             }
             if (showShortcuts) {
-                if (screens.isNotEmpty()) {
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                        modifier = Modifier.padding(vertical = 4.dp),
-                    )
-                }
+                if (screens.isNotEmpty()) DrawerDivider()
                 listOf(
                     Triple(Icons.Rounded.Style, R.string.main_drawer_theme_shortcut, onPickThemeAccent),
                     Triple(Icons.Rounded.Wallpaper, R.string.main_drawer_background_shortcut, onPickScheduleBackground),
                     Triple(Icons.Rounded.SwapHoriz, R.string.main_drawer_overrides_shortcut, onOpenTemporaryOverrides),
                     Triple(Icons.Rounded.SystemUpdate, R.string.main_drawer_update_shortcut, onOpenUpdateCheck),
                 ).forEach { (icon, label, action) ->
-                    NavigationDrawerItem(
-                        label = { Text(stringResource(label), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium) },
-                        icon = { Icon(icon, contentDescription = null, modifier = Modifier.size(22.dp)) },
-                        badge = if (updateBadgeVisible && label == R.string.main_drawer_update_shortcut) {
-                            { UpdateBadgeDot() }
-                        } else null,
-                        selected = false,
+                    DrawerMenuRow(
+                        label = stringResource(label),
+                        icon = icon,
+                        badge = updateBadgeVisible && label == R.string.main_drawer_update_shortcut,
                         onClick = { onShortcut(action) },
-                        colors = rowColors,
                     )
                 }
             }
@@ -3284,8 +3327,9 @@ private fun DrawerMoreSheet(
 
 @Composable
 private fun DrawerAppearanceShortcut(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     label: String,
+    stacked: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     badge: Boolean = false,
@@ -3297,39 +3341,38 @@ private fun DrawerAppearanceShortcut(
         color = MaterialTheme.colorScheme.surfaceVariant,
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-        ) {
+        val symbol = @Composable {
             Box {
-                Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(17.dp))
-                if (badge) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .offset(x = 3.dp, y = (-2).dp)
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.error),
-                    )
-                }
+                Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+                if (badge) UpdateBadgeDot(Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-2).dp))
             }
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
-                fontWeight = FontWeight.Medium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+        }
+        if (stacked) {
+            Column(
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+            ) {
+                symbol()
+                AppAtomicText(label, style = MaterialTheme.typography.labelMedium)
+            }
+        } else {
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                symbol()
+                Spacer(Modifier.width(6.dp))
+                Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }
 
 /** Drawer appearance shortcut rendered as a filled chip. */
 private data class DrawerShortcut(
-    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val icon: ImageVector,
     val labelRes: Int,
     val onClick: () -> Unit,
     val badge: Boolean,

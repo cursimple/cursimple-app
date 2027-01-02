@@ -5,6 +5,8 @@ import com.x500x.cursimple.core.kernel.model.CourseCategory
 import com.x500x.cursimple.core.kernel.model.CourseEndWarning
 import com.x500x.cursimple.core.kernel.model.CourseItem
 import com.x500x.cursimple.core.kernel.model.CourseTimeSlot
+import com.x500x.cursimple.core.kernel.model.ScheduleEvent
+import com.x500x.cursimple.core.kernel.model.occurrenceCounts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -62,6 +64,24 @@ class CalendarWidgetModelTest {
         val february = monthGridDates(YearMonth.of(2026, 2))
         assertEquals(LocalDate.of(2026, 1, 26), february.first())
         assertTrue(february.size / 7 in 5..6)
+    }
+
+    @Test fun `six week grid counts events in adjacent months and keeps busy weekends visible`() {
+        val month = YearMonth.of(2026, 11)
+        val dates = monthGridDates(month)
+        val event = ScheduleEvent("workshop", "Workshop", "2026-10-25", "09:00", "11:00", repeatWeekly = true)
+        val picked = event.copy(id = "lab", weekDates = listOf("2026-10-26", "2026-11-01", "2026-11-01", "2026-12-06"))
+        val counts = listOf(event, picked).occurrenceCounts(dates.first(), dates.size)
+        val days = dates.mapIndexed { index, date -> day(date, events = counts[index]) }
+        val grid = CalendarMonthData(month, days)
+        assertEquals(6, grid.rows)
+        assertFalse(grid.inMonth(days.first()))
+        assertTrue(grid.inMonth(days[6]))
+        assertFalse(grid.inMonth(days.last()))
+        assertEquals(1, days.first().eventCount)
+        assertEquals(2, days[6].eventCount)
+        assertEquals(2, days.last().eventCount)
+        assertEquals(days.take(7), visibleWeekDays(days.take(7), weekendVisible = false))
     }
 
     @Test fun `weekend is hidden only when the setting is off and the weekend is empty`() {

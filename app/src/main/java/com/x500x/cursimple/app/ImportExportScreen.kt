@@ -186,14 +186,6 @@ internal fun ImportExportScreen(
     var pendingRestore by remember { mutableStateOf<WebDavBackupFile?>(null) }
     var icsBusy by remember { mutableStateOf(false) }
     var qrBusy by remember { mutableStateOf(false) }
-    var localBackupBusy by remember { mutableStateOf(false) }
-    var showLocalBackupSheet by rememberSaveable { mutableStateOf(false) }
-    var localBackupSelection by remember { mutableStateOf<LocalBackupSelection?>(null) }
-    var localBackupPayload by remember { mutableStateOf<AppBackupPayload?>(null) }
-    var pendingLocalBackup by remember { mutableStateOf<LocalBackupImportPreview?>(null) }
-    var showLocalExportConfirmation by remember { mutableStateOf(false) }
-    var localExportSummary by remember { mutableStateOf<List<LocalBackupExportSummary>>(emptyList()) }
-    var localBackupError by remember { mutableStateOf<String?>(null) }
     var showTextShare by rememberSaveable { mutableStateOf(false) }
     var showTextImport by rememberSaveable { mutableStateOf(false) }
     var showSharedFreeTime by rememberSaveable { mutableStateOf(false) }
@@ -221,51 +213,6 @@ internal fun ImportExportScreen(
         }
     }
 
-    val createLocalBackupLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/zip"),
-    ) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        val selection = localBackupSelection ?: return@rememberLauncherForActivityResult
-        localBackupBusy = true
-        scope.launch {
-            runCatching {
-                val payload = localBackupPayload ?: withContext(Dispatchers.IO) { onCreateAppBackup() }
-                val bytes = withContext(Dispatchers.Default) {
-                    LocalBackupArchive.encode(payload, selection.selectedStoreNames.toSet())
-                }
-                withContext(Dispatchers.IO) {
-                    context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
-                        ?: error("backup_file_open_failed")
-                }
-            }.onSuccess {
-                showLocalBackupSheet = false
-                withContext(Dispatchers.Main.immediate) {
-                    Toast.makeText(context, context.getString(R.string.ie_local_backup_export_success), Toast.LENGTH_SHORT).show()
-                }
-            }.onFailure {
-                localBackupError = it.message ?: context.getString(R.string.ie_unknown_error)
-            }
-            localBackupBusy = false
-        }
-    }
-
-    val openLocalBackupLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument(),
-    ) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        localBackupBusy = true
-        scope.launch {
-            runCatching {
-                prepareLocalBackupImport(context, uri, onCreateAppBackup)
-            }.onSuccess { preview ->
-                showLocalBackupSheet = false
-                pendingLocalBackup = preview
-            }.onFailure {
-                localBackupError = it.message ?: context.getString(R.string.ie_unknown_error)
-            }
-            localBackupBusy = false
-        }
-    }
 
     fun consumeScannedText(text: String) {
         ScheduleShareCodec.decode(text)
@@ -579,8 +526,8 @@ internal fun ImportExportScreen(
                 .padding(padding)
                 .verticalScroll(contentScrollState)
                 .padding(horizontal = 16.dp)
-                .padding(top = 8.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .padding(top = 4.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 SettingsCard {
@@ -595,7 +542,7 @@ internal fun ImportExportScreen(
                 if (!canExport) FootnoteText(stringResource(R.string.ie_no_schedule_body))
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 SettingsSectionHeader(stringResource(R.string.ie_section_import))
                 SettingsCard {
                     ImportBlock(
@@ -682,30 +629,12 @@ internal fun ImportExportScreen(
                 )
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 SettingsCardGroup(title = stringResource(R.string.ie_section_backup)) {
-                    ImportExportRow(
-                        icon = Icons.Rounded.Archive,
-                        title = stringResource(R.string.ie_local_backup_title),
-                        subtitle = stringResource(R.string.ie_local_backup_body),
-                        enabled = !localBackupBusy && webDavTask == null,
-                        onClick = {
-                            localBackupBusy = true
-                            scope.launch {
-                                runCatching { withContext(Dispatchers.IO) { onCreateAppBackup() } }
-                                    .onSuccess { payload ->
-                                        localBackupPayload = payload
-                                        localBackupSelection = LocalBackupSelection.all(
-                                            payload.stores.map { it.storeName },
-                                        )
-                                        showLocalBackupSheet = true
-                                    }
-                                    .onFailure {
-                                        localBackupError = it.message ?: context.getString(R.string.ie_unknown_error)
-                                    }
-                                localBackupBusy = false
-                            }
-                        },
+                    LocalBackupSettingsSection(
+                        onCreateAppBackup = onCreateAppBackup,
+                        onRestoreAppBackup = onRestoreAppBackup,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                     if (!webDavConfig.isComplete) {
                         ImportExportRow(
@@ -811,10 +740,12 @@ internal fun ImportExportScreen(
     }, onDismiss = { showTextImport = false })
     if (showSharedFreeTime) {
         SharedFreeTimeDialog(
-            myCourses = schedule.allCoursesWith(manualCourses),
+            myCourses = remember(schedule, manualCourses) { schedule.allCoursesWith(manualCourses) },
             myTermStart = termStartDate,
             timingSlots = timingProfile?.slotTimes.orEmpty(),
-            decode = { text -> decodeSharedTimetable(text) },
+            overrides = temporaryScheduleOverrides,
+            holidayCalendar = holidayCalendar,
+            decode = { text -> withContext(Dispatchers.Default) { decodeSharedTimetable(text) } },
             onDismiss = { showSharedFreeTime = false },
         )
     }
@@ -947,151 +878,6 @@ internal fun ImportExportScreen(
         )
     }
 
-    if (showLocalBackupSheet && !showLocalExportConfirmation) {
-        val selection = localBackupSelection
-        if (selection != null) {
-            AppAlertDialog(
-                onDismissRequest = { if (!localBackupBusy) showLocalBackupSheet = false },
-                icon = {
-                    Icon(
-                        imageVector = Icons.Rounded.Archive,
-                        contentDescription = null,
-                        modifier = Modifier.size(22.dp),
-                    )
-                },
-                title = { Text(stringResource(R.string.ie_local_backup_title)) },
-                text = {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.ie_local_backup_select_body),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        selection.storeNames.forEach { storeName ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable(enabled = !localBackupBusy) {
-                                        localBackupSelection = selection.toggle(storeName)
-                                    }
-                                    .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Checkbox(
-                                    checked = storeName in selection.selectedStoreNames,
-                                    onCheckedChange = {
-                                        localBackupSelection = selection.toggle(storeName)
-                                    },
-                                    enabled = !localBackupBusy,
-                                )
-                                Text(
-                                    text = localBackupStoreLabel(storeName),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
-                            }
-                        }
-                        if (selection.selectedStoreNames.isEmpty()) {
-                            Text(
-                                text = stringResource(R.string.ie_local_backup_select_required),
-                                color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                        Text(
-                            text = stringResource(R.string.ie_local_backup_note),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                },
-                confirmButton = {
-                    AppDialogPrimaryButton(
-                        enabled = selection.selectedStoreNames.isNotEmpty() && !localBackupBusy,
-                        onClick = {
-                            localBackupPayload?.let { payload ->
-                                localExportSummary = LocalBackupDiff.exportSummary(
-                                    payload = payload,
-                                    selectedStoreNames = selection.selectedStoreNames,
-                                )
-                                showLocalExportConfirmation = true
-                            }
-                        },
-                    ) {
-                        Text(
-                            if (localBackupBusy) stringResource(R.string.ie_local_backup_processing)
-                            else stringResource(R.string.ie_local_backup_export),
-                        )
-                    }
-                },
-                dismissButton = {
-                    AppDialogSecondaryButton(
-                        enabled = !localBackupBusy,
-                        onClick = { openLocalBackupLauncher.launch(arrayOf("application/zip", "application/octet-stream")) },
-                    ) { Text(stringResource(R.string.ie_local_backup_import)) }
-                },
-            )
-        }
-    }
-
-    if (showLocalExportConfirmation) {
-        LocalBackupExportConfirmationDialog(
-            summaries = localExportSummary,
-            busy = localBackupBusy,
-            onDismiss = { if (!localBackupBusy) showLocalExportConfirmation = false },
-            onConfirm = {
-                if (showLocalExportConfirmation && !localBackupBusy) {
-                    val fileName = "cursimple-backup-${DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").format(LocalDateTime.now())}.zip"
-                    showLocalExportConfirmation = false
-                    createLocalBackupLauncher.launch(fileName)
-                }
-            },
-        )
-    }
-
-    localBackupError?.let { message ->
-        AppAlertDialog(
-            onDismissRequest = { localBackupError = null },
-            tone = AppDialogTone.Warning,
-            icon = { Icon(Icons.Rounded.Archive, contentDescription = null, modifier = Modifier.size(22.dp)) },
-            title = { Text(stringResource(R.string.ie_local_backup_failed_title)) },
-            text = { Text(stringResource(R.string.ie_local_backup_failed, message)) },
-            confirmButton = {
-                AppDialogPrimaryButton(onClick = { localBackupError = null }) {
-                    Text(stringResource(R.string.ie_close))
-                }
-            },
-        )
-    }
-
-    pendingLocalBackup?.let { preview ->
-        LocalBackupImportDiffDialog(
-            diff = preview.diff,
-            busy = localBackupBusy,
-            onDismiss = { if (!localBackupBusy) pendingLocalBackup = null },
-            onConfirm = {
-                if (!localBackupBusy && pendingLocalBackup === preview) {
-                    localBackupBusy = true
-                    scope.launch {
-                        val result = runCatching { withContext(Dispatchers.IO) { onRestoreAppBackup(preview.payload) } }
-                        pendingLocalBackup = null
-                        result.onSuccess {
-                            withContext(Dispatchers.Main.immediate) {
-                                Toast.makeText(context, context.getString(R.string.ie_local_backup_restore_success), Toast.LENGTH_SHORT).show()
-                            }
-                        }.onFailure {
-                            localBackupError = it.message ?: context.getString(R.string.ie_unknown_error)
-                        }
-                        localBackupBusy = false
-                    }
-                }
-            },
-        )
-    }
 
     pendingRestore?.let { backup ->
         AppAlertDialog(
@@ -1623,8 +1409,9 @@ private fun decodeSharedTimetable(text: String): Result<SharedTimetable> =
     ScheduleShareCodec.decode(text).map { payload ->
         SharedTimetable(
             courses = payload.schedule.allCoursesWith(payload.manualCourses),
-            termStart = payload.termStartDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
+            termStart = parseImportedTermStartDate(payload.termStartDate),
             termName = payload.termName,
+            timingSlots = payload.timingSlots,
         )
     }
 

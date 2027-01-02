@@ -126,8 +126,10 @@ object MemoTransferCodec {
         return MemoImportPlan(imported, skipped, imported.map { it.courseTitle }.filter(String::isNotBlank).distinct())
     }
 
+    private val whitespaceRun = Regex("\\s+")
+
     private fun courseName(title: String): String = Normalizer.normalize(title, Normalizer.Form.NFKC)
-        .trim().replace(Regex("\\s+"), " ").lowercase(Locale.ROOT)
+        .trim().replace(whitespaceRun, " ").lowercase(Locale.ROOT)
 
     private fun fingerprint(note: MemoNote): String {
         val origin = note.sharedOriginId ?: note.id
@@ -135,7 +137,8 @@ object MemoTransferCodec {
             id = "", courseKey = null, courseTitle = courseName(note.courseTitle),
             sharedOriginId = null, createdAt = 0, updatedAt = 0,
         ))
-        return MessageDigest.getInstance("SHA-256").digest("$origin\u0000$content".toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
+        return MessageDigest.getInstance("SHA-256")
+            .digest("$origin\u0000$content".toByteArray(Charsets.UTF_8))
+            .toHexString()
     }
 }

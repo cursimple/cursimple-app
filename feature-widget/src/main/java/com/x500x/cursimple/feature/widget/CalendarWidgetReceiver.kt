@@ -340,11 +340,6 @@ open class CalendarWidgetReceiver : AppWidgetProvider() {
                 legendClass = context.getString(R.string.widget_calendar_legend_class),
                 legendExam = context.getString(R.string.widget_calendar_legend_exam),
                 legendEvent = context.getString(R.string.widget_calendar_legend_event),
-                endWarningNear = context.getString(R.string.widget_course_end_near),
-                endWarningFinal = context.getString(R.string.widget_course_end_final),
-                endWarningWeeksLeft = { weeks ->
-                    context.resources.getQuantityString(R.plurals.widget_course_end_weeks_left, weeks, weeks)
-                },
                 emptyMessage = empty,
             )
         }

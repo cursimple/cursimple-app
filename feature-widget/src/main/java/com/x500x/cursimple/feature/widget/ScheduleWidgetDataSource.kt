@@ -2,14 +2,13 @@ package com.x500x.cursimple.feature.widget
 
 import com.x500x.cursimple.core.kernel.mood.dayMoodLine
 import com.x500x.cursimple.core.kernel.mood.DayMood
-import com.x500x.cursimple.core.kernel.model.resolveScheduleDay
+import com.x500x.cursimple.core.kernel.model.ScheduleAdjustmentIndex
 import android.content.Context
 import com.x500x.cursimple.core.data.DataStoreUserPreferencesRepository
-import com.x500x.cursimple.core.data.ThemeAccent
 import com.x500x.cursimple.core.data.reminder.DataStoreReminderRepository
 import com.x500x.cursimple.core.data.term.DataStoreTermProfileRepository
 import com.x500x.cursimple.core.data.widget.WidgetThemePreferences
-import com.x500x.cursimple.core.data.widget.courseSlotLabelText
+import com.x500x.cursimple.core.data.widget.slotLabelText
 import com.x500x.cursimple.core.kernel.model.CourseCategory
 import com.x500x.cursimple.core.kernel.model.CourseItem
 import com.x500x.cursimple.core.kernel.model.CourseEndWarning
@@ -19,6 +18,7 @@ import com.x500x.cursimple.core.kernel.model.ScheduleEvent
 import com.x500x.cursimple.core.kernel.model.TemporaryScheduleOverride
 import com.x500x.cursimple.core.kernel.model.TermTimingProfile
 import com.x500x.cursimple.core.kernel.model.occurrencesOn
+import com.x500x.cursimple.core.kernel.model.slotsCovering
 import com.x500x.cursimple.core.reminder.model.ReminderRule
 import kotlinx.coroutines.flow.first
 import java.time.Duration
@@ -58,9 +58,7 @@ internal data class ScheduleWidgetDayData(
     val holidayLabel: WidgetHolidayLabel? = null,
     val moodLine: String? = null,
     val refreshAtMillis: Long? = null,
-) {
-    val themeAccent: ThemeAccent = widgetTheme.themeAccent
-}
+)
 
 internal object ScheduleWidgetDataSource {
     private val dayCache = WidgetDataCache<ScheduleWidgetDayData>(capacity = 8)
@@ -76,10 +74,11 @@ internal object ScheduleWidgetDataSource {
         val snapshot = batch.read(context)
         val sources = DaySources(
             courseIndex = snapshot.courseIndex,
-            reminderRules = DataStoreReminderRepository(context).reminderRulesFlow.first(),
+            reminderRules = DataStoreReminderRepository(context).reminderRulesFlow.first().filter { it.enabled },
             temporaryScheduleOverrides = snapshot.prefs.temporaryScheduleOverrides,
             holidayCalendar = snapshot.prefs.holidayCalendar,
             events = batch.events(context),
+            adjustments = ScheduleAdjustmentIndex(snapshot.prefs.temporaryScheduleOverrides),
         )
         val today = snapshot.clock.today
         val todayIso = today.toString()
@@ -121,6 +120,7 @@ internal object ScheduleWidgetDataSource {
         val temporaryScheduleOverrides: List<TemporaryScheduleOverride>,
         val holidayCalendar: HolidayCalendarSettings,
         val events: List<ScheduleEvent>,
+        val adjustments: ScheduleAdjustmentIndex,
     )
 
     private const val AUTO_ADVANCE_MAX_DAYS = 7
@@ -145,11 +145,18 @@ internal object ScheduleWidgetDataSource {
             temporaryScheduleOverrides = sources.temporaryScheduleOverrides,
             holidayCalendar = sources.holidayCalendar,
             courseIndex = sources.courseIndex,
+            adjustments = sources.adjustments,
         )
+        val measureRefresh = targetDate == today && !day.onHoliday
+        val courseSpans = if (measureRefresh) ArrayList<Pair<LocalTime?, LocalTime?>>(day.courses.size) else null
         val courseRows = day.courses.map {
-            timingProfile.courseStartTime(it)?.toSecondOfDay()?.div(60) to it.toRow(
+            val slots = CourseSlotLookup(it, timingProfile)
+            val start = timingProfile.courseStartTime(it, slots)
+            courseSpans?.add(start to timingProfile.courseEndTime(it, slots))
+            start?.toSecondOfDay()?.div(60) to it.toRow(
                 context = context,
                 timingProfile = timingProfile,
+                slots = slots,
                 reminderRules = sources.reminderRules,
                 onHoliday = day.onHoliday,
                 status = widgetRowStatus(
@@ -159,6 +166,7 @@ internal object ScheduleWidgetDataSource {
                     now = now,
                     timingProfile = timingProfile,
                     onHoliday = day.onHoliday,
+                    slots = slots,
                 ),
                 endWarning = if (courseEndWarningMode != com.x500x.cursimple.core.kernel.model.CourseEndWarningMode.Off) {
                     courseEndWarning(day.weekIndex, it.weeks, courseEndWarningMode)
@@ -182,17 +190,14 @@ internal object ScheduleWidgetDataSource {
                 today = today,
                 now = now,
                 holidayLabel = day.holidayLabel,
-                tomorrowHoliday = resolveScheduleDay(
-                    today.plusDays(1),
-                    sources.temporaryScheduleOverrides,
-                    sources.holidayCalendar,
-                ).isHoliday,
+                tomorrowHoliday = sources.adjustments.resolve(today.plusDays(1), sources.holidayCalendar).isHoliday,
                 tomorrowHasClasses = resolveWidgetScheduleDay(
                     targetDate = today.plusDays(1),
                     termStart = termStart,
                     temporaryScheduleOverrides = sources.temporaryScheduleOverrides,
                     holidayCalendar = sources.holidayCalendar,
                     courseIndex = sources.courseIndex,
+                    adjustments = sources.adjustments,
                 ).courses.isNotEmpty(),
                 totalCourses = 0,
             )
@@ -214,9 +219,7 @@ internal object ScheduleWidgetDataSource {
                 moodLine = moodLine,
                 refreshAtMillis = clock.nextRefresh {
                     if (targetDate == today) {
-                        if (!day.onHoliday) day.courses.forEach { course ->
-                            span(timingProfile.courseStartTime(course), timingProfile.courseEndTime(course))
-                        }
+                        courseSpans?.forEach { (start, end) -> span(start, end) }
                         events.forEach { span(it.startLocalTime, it.endLocalTime) }
                     }
                 },
@@ -237,13 +240,14 @@ internal object ScheduleWidgetDataSource {
     private fun CourseItem.toRow(
         context: Context,
         timingProfile: TermTimingProfile?,
+        slots: CourseSlotLookup,
         reminderRules: List<ReminderRule>,
         onHoliday: Boolean,
         status: CourseStatus?,
         endWarning: CourseEndWarning = CourseEndWarning.None,
     ): ScheduleWidgetCourseRow {
         val nodeRange = context.widgetNodeRangeText(time.startNode, time.endNode)
-        val timeRange = timingProfile.courseClockRange(this) ?: nodeRange
+        val timeRange = timingProfile.courseClockRange(this, slots = slots) ?: nodeRange
         val subtitle = listOf(
             location.ifBlank { context.getString(R.string.widget_location_unset) },
             teacher.ifBlank { context.getString(R.string.widget_teacher_unset) },
@@ -251,6 +255,7 @@ internal object ScheduleWidgetDataSource {
             .filter { it.isNotBlank() }
             .joinToString("\n")
             .ifBlank { context.getString(R.string.widget_course_subtitle_placeholder) }
+        val covering = timingProfile?.slotsCovering(time.startNode, time.endNode).orEmpty()
         return ScheduleWidgetCourseRow(
             id = id,
             nodeRange = nodeRange,
@@ -261,8 +266,8 @@ internal object ScheduleWidgetDataSource {
             onHoliday = onHoliday,
             status = status,
             isExam = category == CourseCategory.Exam,
-            slotLabel = context.courseSlotLabelText(timingProfile, time.startNode, time.endNode),
-            nodeNumbers = widgetNodeNumbersText(timingProfile, time.startNode, time.endNode),
+            slotLabel = context.slotLabelText(covering),
+            nodeNumbers = widgetNodeNumbersText(covering.isNotEmpty(), time.startNode, time.endNode),
             endWarning = endWarning,
         )
     }
@@ -323,14 +328,16 @@ internal fun widgetRowStatus(
     now: LocalTime,
     timingProfile: TermTimingProfile?,
     onHoliday: Boolean,
+    slots: CourseSlotLookup? = null,
 ): CourseStatus? {
-    if (onHoliday || targetDate != today || timingProfile == null && timingProfile.courseStartTime(course) == null) return null
+    if (onHoliday || targetDate != today || timingProfile == null && timingProfile.courseStartTime(course, slots) == null) return null
     return resolveCourseStatus(
         course = course,
         today = today,
         targetDate = targetDate,
         now = now,
         timingProfile = timingProfile,
+        slots = slots,
     )
 }
 

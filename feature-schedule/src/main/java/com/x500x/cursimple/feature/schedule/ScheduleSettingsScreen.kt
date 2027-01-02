@@ -1232,8 +1232,10 @@ private fun ReminderRule.actionSummary(): String {
     }.ifBlank { empty }
 }
 
+private val ALARM_TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm")
+
 private fun formatAlarmTime(millis: Long, zone: ZoneId): String =
-    DateTimeFormatter.ofPattern("HH:mm").format(Instant.ofEpochMilli(millis).atZone(zone))
+    ALARM_TIME_FORMAT.format(Instant.ofEpochMilli(millis).atZone(zone))
 
 @Composable
 private fun alarmDayHeader(date: LocalDate, today: LocalDate): String {

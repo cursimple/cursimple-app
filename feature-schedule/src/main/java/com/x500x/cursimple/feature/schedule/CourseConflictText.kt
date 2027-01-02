@@ -236,10 +236,3 @@ internal fun examCountdownLabel(countdown: ExamCountdown): ExamCountdownLabel =
         1L -> ExamCountdownLabel.Tomorrow
         else -> ExamCountdownLabel.DaysRemaining(countdown.daysRemaining)
     }
-
-internal fun Context.examCountdownText(label: ExamCountdownLabel): String = when (label) {
-    ExamCountdownLabel.Today -> getString(R.string.schedule_exam_countdown_today)
-    ExamCountdownLabel.Tomorrow -> getString(R.string.schedule_exam_countdown_tomorrow)
-    is ExamCountdownLabel.DaysRemaining ->
-        resources.getQuantityString(R.plurals.schedule_exam_countdown_days, label.days.toInt(), label.days)
-}

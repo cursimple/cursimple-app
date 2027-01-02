@@ -10,7 +10,7 @@ import com.x500x.cursimple.core.kernel.model.typedClock
 internal class GridTimeline private constructor(
     val rows: List<TimelineRow>,
     private val anchors: List<TimelineRow>,
-    private val slotRows: Map<Int, TimelineRow.Slot>,
+    private val slotRows: List<TimelineRow.Slot>,
 ) {
     val totalUnits: Float = rows.lastOrNull()?.let { it.top + it.height } ?: 0f
 
@@ -23,9 +23,9 @@ internal class GridTimeline private constructor(
     fun indicatorVisibleAt(minute: Float): Boolean = hasTimedAnchors &&
         minute >= (minMinute ?: 0) - 15 && minute <= (maxMinute ?: 1440) + 15
 
-    fun slotTop(slotIndex: Int): Float = slotRows[slotIndex]?.top ?: slotIndex.toFloat()
+    fun slotTop(slotIndex: Int): Float = slotRows.getOrNull(slotIndex)?.top ?: slotIndex.toFloat()
 
-    fun slotBottom(slotIndex: Int): Float = slotRows[slotIndex]?.let { it.top + it.height } ?: (slotIndex + 1f)
+    fun slotBottom(slotIndex: Int): Float = slotRows.getOrNull(slotIndex)?.let { it.top + it.height } ?: (slotIndex + 1f)
 
     fun yOf(minute: Int): Float = yOf(minute.toFloat())
 
@@ -57,8 +57,8 @@ internal class GridTimeline private constructor(
     /** Minutes a course occupies: its typed [clock], else the start of its first and end of its last period. */
     fun courseMinutes(rowIndex: Int, rowSpan: Int, clock: MinuteRange?): MinuteRange? {
         if (clock != null) return clock
-        val start = slotRows[rowIndex]?.startMinute ?: return null
-        val end = slotRows[rowIndex + rowSpan - 1]?.endMinute ?: return null
+        val start = slotRows.getOrNull(rowIndex)?.startMinute ?: return null
+        val end = slotRows.getOrNull(rowIndex + rowSpan - 1)?.endMinute ?: return null
         return MinuteRange(start, end)
     }
 
@@ -71,7 +71,7 @@ internal class GridTimeline private constructor(
      * Snap [units] to the nearest actual period boundary before converting to row displacement.
      */
     fun nearestSlotIndex(units: Float): Int =
-        slotRows.values.minByOrNull { kotlin.math.abs(it.top - units) }?.index ?: 0
+        slotRows.minByOrNull { kotlin.math.abs(it.top - units) }?.index ?: 0
 
     companion object {
         internal const val MIN_GAP_MINUTES = 15
@@ -86,71 +86,59 @@ internal class GridTimeline private constructor(
          * minute ranges so columns align.
          */
         fun build(slots: List<SlotClock>, events: List<MinuteRange>): GridTimeline {
-            val timed = slots.withIndex().filter { (_, s) -> s.isTimed }
-            val slotMinutes = timed.map { it.value.end!! - it.value.start!! }.average()
-                .takeIf { !it.isNaN() && it > 0 } ?: DEFAULT_SLOT_MINUTES.toDouble()
-
-            val inserts = sortedMapOf<Int, MinuteRange>()
-            if (timed.isEmpty()) {
-                coverAll(events)?.let { inserts[slots.size] = it }
-            } else {
-                val firstStart = timed.first().value.start!!
-                coverBefore(events, firstStart)?.let { inserts[timed.first().index] = it }
-                timed.zipWithNext().forEach { (a, b) ->
-                    val gapStart = a.value.end!!
-                    val gapEnd = b.value.start!!
-                    if (gapEnd > gapStart) coverBetween(events, gapStart, gapEnd)?.let { inserts[b.index] = it }
+            var lastTimed = -1
+            var timedCount = 0
+            var minutes = 0.0
+            if (events.isNotEmpty()) {
+                slots.forEachIndexed { index, slot ->
+                    if (slot.isTimed) {
+                        lastTimed = index
+                        minutes += slot.end!! - slot.start!!
+                        timedCount++
+                    }
                 }
-                val lastEnd = timed.last().value.end!!
-                coverAfter(events, lastEnd)?.let { inserts[timed.last().index + 1] = it }
             }
-
-            val rows = mutableListOf<TimelineRow>()
+            val slotMinutes = if (timedCount == 0) DEFAULT_SLOT_MINUTES.toDouble() else minutes / timedCount
+            val rows = ArrayList<TimelineRow>(slots.size)
+            val slotRows = ArrayList<TimelineRow.Slot>(slots.size)
+            val anchors = ArrayList<TimelineRow>(slots.size)
             var top = 0f
-            fun addGap(range: MinuteRange) {
-                val height = ((range.end - range.start) / slotMinutes).toFloat()
-                    .coerceIn(MIN_GAP_UNITS, MAX_GAP_UNITS)
-                rows += TimelineRow.Gap(range.start, range.end, top, height)
+            fun addGap(from: Int, until: Int) {
+                if (from >= until) return
+                var left = Int.MAX_VALUE
+                var right = Int.MIN_VALUE
+                for (range in events) {
+                    if (range.start >= until || range.end <= from || !qualifies(range, from, until)) continue
+                    left = minOf(left, range.start)
+                    right = maxOf(right, range.end)
+                }
+                if (left == Int.MAX_VALUE) return
+                val start = maxOf(from, left)
+                val end = minOf(until, right)
+                val height = ((end - start) / slotMinutes).toFloat().coerceIn(MIN_GAP_UNITS, MAX_GAP_UNITS)
+                val gap = TimelineRow.Gap(start, end, top, height)
+                rows.add(gap)
+                if (end > start) anchors.add(gap)
                 top += height
             }
+            var previousEnd = Int.MIN_VALUE
             slots.forEachIndexed { index, slot ->
-                inserts[index]?.let(::addGap)
-                rows += TimelineRow.Slot(index, slot.start, slot.end, top, 1f)
+                val timed = slot.isTimed
+                if (timed && events.isNotEmpty()) addGap(previousEnd, slot.start!!)
+                val row = TimelineRow.Slot(index, slot.start, slot.end, top, 1f)
+                rows.add(row)
+                slotRows.add(row)
                 top += 1f
+                if (timed) {
+                    anchors.add(row)
+                    previousEnd = slot.end!!
+                    // Trailing untimed periods must stay below the last timed period's events.
+                    if (index == lastTimed) addGap(previousEnd, Int.MAX_VALUE)
+                }
             }
-            inserts[slots.size]?.let(::addGap)
-
-            val anchors = rows.filter { it.startMinute != null && it.endMinute != null && it.endMinute!! > it.startMinute!! }
-                .sortedBy { it.startMinute }
-            val slotRows = rows.filterIsInstance<TimelineRow.Slot>().associateBy { it.index }
+            if (lastTimed == -1 && events.isNotEmpty()) addGap(Int.MIN_VALUE, Int.MAX_VALUE)
+            anchors.sortBy { it.startMinute }
             return GridTimeline(rows, anchors, slotRows)
-        }
-
-        private fun coverAll(events: List<MinuteRange>): MinuteRange? {
-            if (events.isEmpty()) return null
-            return MinuteRange(events.minOf { it.start }, events.maxOf { it.end })
-        }
-
-        private fun coverBefore(events: List<MinuteRange>, firstStart: Int): MinuteRange? {
-            val hits = events.filter { it.start < firstStart && qualifies(it, Int.MIN_VALUE, firstStart) }
-            if (hits.isEmpty()) return null
-            return MinuteRange(hits.minOf { it.start }, minOf(firstStart, hits.maxOf { it.end }))
-        }
-
-        private fun coverAfter(events: List<MinuteRange>, lastEnd: Int): MinuteRange? {
-            val hits = events.filter { it.end > lastEnd && qualifies(it, lastEnd, Int.MAX_VALUE) }
-            if (hits.isEmpty()) return null
-            return MinuteRange(maxOf(lastEnd, hits.minOf { it.start }), hits.maxOf { it.end })
-        }
-
-        /** Expand only event-occupied gap intervals. */
-        private fun coverBetween(events: List<MinuteRange>, gapStart: Int, gapEnd: Int): MinuteRange? {
-            val hits = events.filter { it.start < gapEnd && it.end > gapStart && qualifies(it, gapStart, gapEnd) }
-            if (hits.isEmpty()) return null
-            return MinuteRange(
-                maxOf(gapStart, hits.minOf { it.start }),
-                minOf(gapEnd, hits.maxOf { it.end }),
-            )
         }
 
         private fun qualifies(event: MinuteRange, gapStart: Int, gapEnd: Int): Boolean {
@@ -416,6 +404,21 @@ internal fun lanePriority(top: Float, bottom: Float, nowUnits: Float?, inactive:
         else -> 1_000f + (nowUnits - bottom)
     }
     return base + if (inactive) 10_000f else 0f
+}
+
+/**
+ * Card edges that can change [lanePriority] order. [tallTimeline] means a card top sits past the
+ * finished-band gap, so priority can cross 1000 between edges and the clock position itself is the phase.
+ */
+internal class LaneClockEdges(val values: FloatArray, val tallTimeline: Boolean)
+
+/** 0 when [nowUnits] is absent. Otherwise stable until [nowUnits] passes another edge. */
+internal fun laneClockPhase(nowUnits: Float?, edges: LaneClockEdges): Int {
+    if (nowUnits == null) return 0
+    if (edges.tallTimeline) return nowUnits.toRawBits()
+    var passed = 0
+    for (edge in edges.values) if (edge <= nowUnits) passed++
+    return passed + 1
 }
 
 /** Axis-aligned rectangle in grid dp, used to hit-test blank space between drawn cards. */

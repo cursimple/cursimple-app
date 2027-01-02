@@ -21,6 +21,7 @@ class SystemAlarmReceiverManifestTest {
             setOf(
                 "android.intent.action.BOOT_COMPLETED",
                 "android.intent.action.LOCKED_BOOT_COMPLETED",
+                "android.intent.action.USER_UNLOCKED",
                 "android.intent.action.QUICKBOOT_POWERON",
                 "com.htc.intent.action.QUICKBOOT_POWERON",
                 "android.intent.action.MY_PACKAGE_REPLACED",

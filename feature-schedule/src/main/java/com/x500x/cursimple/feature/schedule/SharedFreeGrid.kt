@@ -1,390 +1,400 @@
 package com.x500x.cursimple.feature.schedule
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.x500x.cursimple.core.kernel.model.CourseItem
-import com.x500x.cursimple.feature.schedule.theme.LocalScheduleAccents
+import com.x500x.cursimple.core.kernel.model.ScheduledCourseOccurrence
+import com.x500x.cursimple.core.kernel.model.formatScheduleNumberRange
+import com.x500x.cursimple.core.kernel.model.weekdayNameRes
+import com.x500x.cursimple.feature.plugin.ui.AppAtomicText
+import com.x500x.cursimple.feature.plugin.ui.AppCircleIconButton
+import com.x500x.cursimple.feature.plugin.ui.AppModalBottomSheet
+import com.x500x.cursimple.feature.plugin.ui.AppFilterChip
+import com.x500x.cursimple.feature.plugin.ui.AppOutlinedButton
+import com.x500x.cursimple.feature.schedule.theme.CoursePaletteEntry
+import com.x500x.cursimple.feature.schedule.theme.DefaultCoursePaletteDark
+import com.x500x.cursimple.feature.schedule.theme.DefaultCoursePaletteLight
 import java.time.LocalDate
-import com.x500x.cursimple.feature.plugin.ui.AppAlertDialog
-import com.x500x.cursimple.feature.plugin.ui.AppDialogPrimaryButton
-import androidx.compose.material.icons.rounded.EventAvailable
 
-/** One day's courses for both people: the course name on each period, or null where that period is free. */
-internal data class DayBusy(val date: LocalDate, val mine: List<String?>, val theirs: List<String?>) {
-    /** Course name on period [period] (from 1) for me, or null. */
-    fun mineAt(period: Int): String? = mine[period - 1]
-
-    fun theirsAt(period: Int): String? = theirs[period - 1]
-
-    /** Both people have no class in period [period]. */
-    fun bothFree(period: Int): Boolean = mineAt(period) == null && theirsAt(period) == null
+private enum class Owner(val label: Int, val paletteIndex: Int) {
+    Free(R.string.free_time_legend_both, 1),
+    Mine(R.string.free_time_mine, 0),
+    Theirs(R.string.free_time_theirs, 6),
+    Both(R.string.free_time_busy_both, 3),
 }
 
-/** Seven days of both timetables, shared by the week view and the summary. */
-internal fun weekBusy(
-    weekMonday: LocalDate,
-    mine: List<CourseItem>,
-    myTermStart: LocalDate?,
-    theirs: List<CourseItem>,
-    theirTermStart: LocalDate?,
-    periodCount: Int,
-): List<DayBusy> = (0L until 7L).map { offset ->
-    val date = weekMonday.plusDays(offset)
-    DayBusy(
-        date,
-        busyTitlesOn(date, mine, myTermStart, periodCount),
-        busyTitlesOn(date, theirs, theirTermStart ?: myTermStart, periodCount),
-    )
+private val ComparisonBlock.owner: Owner get() = when {
+    free -> Owner.Free
+    theirs.isEmpty() -> Owner.Mine
+    mine.isEmpty() -> Owner.Theirs
+    else -> Owner.Both
 }
 
-private val LABEL_WIDTH = 22.dp
-private val PAIR_GAP = 8.dp
-private val TITLE_HEIGHT = 20.dp
-private val WEEKDAY_HEIGHT = 18.dp
-private val CELL_HEIGHT = 30.dp
+private data class Selection(val day: ComparisonDay, val block: ComparisonBlock? = null)
 
-/** A course block: periods [startNode]..[endNode] (from 1) of one course. */
-private data class CourseBlock(val startNode: Int, val endNode: Int, val name: String)
-
-/** Merge consecutive periods that carry the same course into one block, the way the timetable draws it. */
-private fun blocksOf(names: List<String?>): List<CourseBlock> {
-    val blocks = mutableListOf<CourseBlock>()
-    var index = 0
-    while (index < names.size) {
-        val name = names[index]
-        if (name == null) {
-            index++
-            continue
-        }
-        var last = index
-        while (last + 1 < names.size && names[last + 1] == name) last++
-        blocks += CourseBlock(index + 1, last + 1, name)
-        index = last + 1
-    }
-    return blocks
-}
-
-/** A tapped course block: the course if it can be matched, and where it sits. */
-private data class PickedBlock(val course: CourseItem?, val name: String, val date: LocalDate, val startNode: Int, val endNode: Int)
-
-/** Outline colour around the periods both people are free in. */
-private val SHARED_FREE_FRAME = Color(0xFFFFC107)
-
-/**
- * Two ordinary week timetables side by side, mine on the left (always "我") and theirs on the right, drawn with the
- * same course blocks as the schedule. A dashed line separates the two. Periods both people are free in get a yellow
- * outline, not a fill. Tapping a course block opens its details.
- */
 @Composable
-internal fun SideBySideFreeWeek(
-    days: List<DayBusy>,
-    periods: Int,
-    mine: List<CourseItem>,
-    theirs: List<CourseItem>,
-    runs: List<FreeRun>,
-    theirsTitle: String,
+private fun Owner.colors(): CoursePaletteEntry {
+    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    return (if (dark) DefaultCoursePaletteDark else DefaultCoursePaletteLight)[paletteIndex]
+}
+
+@Composable
+private fun Owner.label(comparing: Boolean) = stringResource(when {
+    comparing -> label
+    this == Owner.Free -> R.string.free_time_empty_period
+    else -> R.string.free_time_my_classes
+})
+
+@Composable
+internal fun MergedWeekGrid(
+    week: ComparisonWeek,
+    today: LocalDate,
+    comparing: Boolean,
+    missingStart: Boolean,
+    modifier: Modifier = Modifier,
 ) {
-    val sharedSlots = remember(runs) { runs.flatMap { run -> (run.startNode..run.endNode).map { run.date to it } }.toSet() }
-    var picked by remember { mutableStateOf<PickedBlock?>(null) }
-    Column(Modifier.fillMaxWidth().testTag("shared-free-week-grid")) {
-        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-            // Period numbers once, on the left; both grids share these rows.
-            Column(Modifier.width(LABEL_WIDTH)) {
-                Spacer(Modifier.height(TITLE_HEIGHT + WEEKDAY_HEIGHT))
-                for (period in 1..periods) {
-                    Box(Modifier.height(CELL_HEIGHT).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        Text("$period", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+    var selection by remember(week) { mutableStateOf<Selection?>(null) }
+    var freeOnly by rememberSaveable(comparing) { mutableStateOf(false) }
+    val config = LocalConfiguration.current
+    val inlineLegend = config.screenHeightDp < 500 && config.screenWidthDp >= 700
+    val colors = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
+    val horizontal = rememberScrollState()
+    val vertical = rememberScrollState()
+    val scale = LocalDensity.current.fontScale
+    val labelWidth = if (scale > 1.15f) 36.dp else 32.dp
+    Column(modifier.fillMaxWidth().testTag("shared-free-week-grid")) {
+        if (comparing) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (inlineLegend && !freeOnly) {
+                    ComparisonLegend(comparing, Modifier.weight(1.5f))
                 }
-            }
-            TimetableGrid(
-                title = stringResource(R.string.free_time_mine),
-                days = days,
-                periods = periods,
-                namesOf = { it.mine },
-                courses = mine,
-                sharedSlots = sharedSlots,
-                onBlockClick = { picked = it },
-                modifier = Modifier.weight(1f).testTag("shared-free-mine"),
-            )
-            PairDivider()
-            TimetableGrid(
-                title = theirsTitle,
-                days = days,
-                periods = periods,
-                namesOf = { it.theirs },
-                courses = theirs,
-                sharedSlots = sharedSlots,
-                onBlockClick = { picked = it },
-                modifier = Modifier.weight(1f).testTag("shared-free-theirs"),
-            )
-        }
-    }
-    picked?.let { block -> BlockDetailDialog(block, onDismiss = { picked = null }) }
-}
-
-/** A dashed line between the two timetables, so it is clear which classes belong to whom. */
-@Composable
-private fun PairDivider() {
-    val color = MaterialTheme.colorScheme.outlineVariant
-    Canvas(Modifier.width(PAIR_GAP).fillMaxHeight().testTag("shared-free-divider")) {
-        val x = size.width / 2f
-        drawLine(
-            color = color,
-            start = Offset(x, 0f),
-            end = Offset(x, size.height),
-            strokeWidth = 1.dp.toPx(),
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())),
-        )
-    }
-}
-
-@Composable
-private fun TimetableGrid(
-    title: String,
-    days: List<DayBusy>,
-    periods: Int,
-    namesOf: (DayBusy) -> List<String?>,
-    courses: List<CourseItem>,
-    sharedSlots: Set<Pair<LocalDate, Int>>,
-    onBlockClick: (PickedBlock) -> Unit,
-    modifier: Modifier,
-) {
-    val palette = LocalScheduleAccents.current.coursePalette
-    val byTitle = remember(courses) { courses.associateBy { it.title } }
-    Column(modifier) {
-        Box(Modifier.fillMaxWidth().height(TITLE_HEIGHT), contentAlignment = Alignment.Center) {
-            Text(title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-        }
-        Row(Modifier.fillMaxWidth().height(WEEKDAY_HEIGHT)) {
-            days.forEach { day ->
-                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                    Text(
-                        stringResource(shortWeekdayRes(day.date.dayOfWeek)),
-                        fontSize = 10.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                Text(
+                    text = if (week.freeCount == 0) stringResource(R.string.free_time_none)
+                        else stringResource(R.string.free_time_total, week.freeCount),
+                    modifier = Modifier.weight(1f)
+                        .testTag(if (week.freeCount == 0) "shared-free-none" else "shared-free-summary"),
+                    style = type.titleSmall, color = colors.primary, fontWeight = FontWeight.Bold,
+                )
+                if (week.freeCount > 0 || freeOnly) {
+                    AppFilterChip(
+                        selected = freeOnly, onClick = { freeOnly = !freeOnly },
+                        label = { Text(stringResource(R.string.free_time_only)) },
+                        leadingIcon = { Icon(if (freeOnly) Icons.Rounded.Check else Icons.Rounded.FilterList,
+                            null, Modifier.size(18.dp)) },
+                        modifier = Modifier.testTag("shared-free-filter"),
                     )
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().height(CELL_HEIGHT * periods)) {
-            days.forEach { day ->
-                Box(Modifier.weight(1f).fillMaxHeight().clipToBounds()) {
-                    // Shared free periods: a yellow outline only, so the course blocks stay readable.
-                    (1..periods).forEach { period ->
-                        if ((day.date to period) in sharedSlots) {
-                            Box(
-                                Modifier
-                                    .offset(y = CELL_HEIGHT * (period - 1))
-                                    .fillMaxWidth()
-                                    .height(CELL_HEIGHT)
-                                    .padding(horizontal = 2.dp, vertical = 2.dp)
-                                    .border(2.dp, SHARED_FREE_FRAME, RoundedCornerShape(6.dp)),
-                            )
-                        }
-                    }
-                    blocksOf(namesOf(day)).forEach { block ->
-                        val course = byTitle[block.name]
-                        val fill = courseColor(block.name, palette, course?.colorArgb, course?.colorEndArgb).container
-                        Box(
-                            Modifier
-                                .offset(y = CELL_HEIGHT * (block.startNode - 1))
-                                .fillMaxWidth()
-                                .height(CELL_HEIGHT * (block.endNode - block.startNode + 1))
-                                .padding(horizontal = 1.dp, vertical = 1.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(fill)
-                                .clickable {
-                                    onBlockClick(PickedBlock(course, block.name, day.date, block.startNode, block.endNode))
-                                }
-                                .padding(horizontal = 2.dp, vertical = 3.dp)
-                                .clipToBounds(),
-                        ) {
-                            Text(
-                                text = block.name,
-                                fontSize = 9.sp,
-                                lineHeight = 10.sp,
-                                color = readableOn(fill),
-                                textAlign = TextAlign.Start,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            }
+        if (!freeOnly && !inlineLegend) {
+            ComparisonLegend(comparing, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
         }
-    }
-}
-
-/** Details of a tapped block: name, day and periods, and the room and teacher when the course has them. */
-@Composable
-private fun BlockDetailDialog(block: PickedBlock, onDismiss: () -> Unit) {
-    val periods = if (block.startNode == block.endNode) {
-        stringResource(R.string.free_time_one_period, block.startNode)
-    } else {
-        stringResource(R.string.free_time_periods, block.startNode, block.endNode)
-    }
-    val dayLine = "${stringResource(shortWeekdayRes(block.date.dayOfWeek))} ${block.date.monthValue}/${block.date.dayOfMonth} $periods"
-    AppAlertDialog(
-        onDismissRequest = onDismiss,
-        modifier = Modifier.testTag("shared-free-block-detail"),
-        icon = { Icon(Icons.Rounded.EventAvailable, contentDescription = null, modifier = Modifier.size(22.dp)) },
-        title = { Text(block.name) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(dayLine, style = MaterialTheme.typography.bodyMedium)
-                block.course?.location?.takeIf { it.isNotBlank() }?.let {
-                    Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                block.course?.teacher?.takeIf { it.isNotBlank() }?.let {
-                    Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        },
-        confirmButton = {
-            AppDialogPrimaryButton(onClick = onDismiss) { Text(stringResource(R.string.schedule_action_close)) }
-        },
-    )
-}
-
-/**
- * The shared free periods as cards, one per day: the weekday and date on the left, each free stretch as a
- * capsule on the right.
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun SharedFreeSummary(runs: List<FreeRun>) {
-    Column(Modifier.fillMaxWidth().testTag("shared-free-summary"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            stringResource(R.string.free_time_shared_title),
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-        )
-        if (runs.isEmpty()) {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                modifier = Modifier.fillMaxWidth().testTag("shared-free-none"),
-            ) {
-                Text(
-                    stringResource(R.string.free_time_none),
-                    modifier = Modifier.padding(16.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        } else {
-            runs.groupBy { it.date }.forEach { (date, dayRuns) ->
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Column(Modifier.width(44.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                stringResource(shortWeekdayRes(date.dayOfWeek)),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            Text(
-                                "${date.monthValue}/${date.dayOfMonth}",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        FlowRow(
-                            modifier = Modifier.weight(1f),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            dayRuns.forEach { run ->
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                    modifier = Modifier.testTag("shared-free-run"),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        Icon(
-                                            Icons.Rounded.Schedule,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(14.dp),
-                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        )
-                                        Text(
-                                            text = if (run.startNode == run.endNode) {
-                                                stringResource(R.string.free_time_one_period, run.startNode)
-                                            } else {
-                                                stringResource(R.string.free_time_periods, run.startNode, run.endNode)
-                                            },
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        )
+        if (week.days.any { it.outside.isNotEmpty() }) {
+            Text(stringResource(R.string.free_time_extra_hint), Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                color = colors.onSurfaceVariant, style = type.bodySmall)
+        }
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp)) {
+            val space = maxWidth - labelWidth
+            // Show the full week if it fits. Otherwise leave the next day peeking into view.
+            val fitsWeek = space >= 336.dp && (scale <= 1.15f || space >= 448.dp)
+            val columns = if (fitsWeek) Modifier.fillMaxWidth() else Modifier.horizontalScroll(horizontal)
+            val columnWidth = maxOf(48.dp, space / (if (scale > 1.15f) 4.25f else 5.25f))
+            val rowHeight = maxOf(48.dp * scale.coerceAtLeast(1f), (maxHeight - 64.dp) / week.periods)
+            Column(Modifier.fillMaxSize()) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.width(labelWidth), contentAlignment = Alignment.Center) {
+                        Text(stringResource(R.string.free_time_period_axis), style = type.labelSmall, color = colors.onSurfaceVariant)
+                    }
+                    Row(columns.testTag("shared-free-days")) {
+                        week.days.forEach { day ->
+                            val current = day.date == today
+                            val count = stringResource(R.string.free_time_day_count, day.freeCount)
+                            val dateLabel = buildString {
+                                append(day.label())
+                                if (comparing) append(" · $count")
+                                if (day.outside.isNotEmpty()) append(" · ${stringResource(R.string.free_time_outside)}")
+                            }
+                            Surface(
+                                onClick = { selection = Selection(day) },
+                                modifier = (if (fitsWeek) Modifier.weight(1f) else Modifier.width(columnWidth)).heightIn(min = 56.dp)
+                                    .testTag("shared-free-day-${day.date.dayOfWeek.value}").semantics { contentDescription = dateLabel },
+                                color = Color.Transparent, shape = MaterialTheme.shapes.medium,
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                    Text(stringResource(shortWeekdayRes(day.date.dayOfWeek)), style = type.labelMedium,
+                                        color = if (current) colors.primary else colors.onSurfaceVariant)
+                                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                        Box(Modifier.size(28.dp).background(if (current) colors.primary else Color.Transparent, CircleShape),
+                                            contentAlignment = Alignment.Center) {
+                                            Text(day.date.dayOfMonth.toString(), style = type.labelLarge, fontWeight = FontWeight.Bold,
+                                                color = if (current) colors.onPrimary else colors.onSurface)
+                                        }
+                                        if (day.outside.isNotEmpty()) {
+                                            Icon(Icons.Rounded.Schedule, null, Modifier.align(Alignment.CenterEnd).size(12.dp), tint = colors.primary)
+                                        }
                                     }
+                                    if (freeOnly) AppAtomicText(count, style = type.labelSmall, color = colors.primary)
                                 }
                             }
                         }
                     }
                 }
+                val startTimeByNode = remember(week.slots) {
+                    buildMap { for (slot in week.slots) putIfAbsent(slot.startNode, slot.startTime) }
+                }
+                Column(Modifier.fillMaxWidth().verticalScroll(vertical)) {
+                    Row(Modifier.fillMaxWidth()) {
+                        Column(Modifier.width(labelWidth)) {
+                            for (node in 1..week.periods) {
+                                Column(Modifier.height(rowHeight).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center) {
+                                    Text(node.toString(), style = type.labelMedium, color = colors.onSurfaceVariant)
+                                    val time = startTimeByNode[node]
+                                    if (!time.isNullOrBlank() && scale <= 1.15f) {
+                                        AppAtomicText(time, style = type.labelSmall, color = colors.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                        Row(columns) {
+                            week.days.forEach { day ->
+                                Column(if (fitsWeek) Modifier.weight(1f) else Modifier.width(columnWidth)) {
+                                    day.blocks.forEach { block ->
+                                        if (freeOnly && !block.free) {
+                                            Spacer(Modifier.fillMaxWidth().height(rowHeight * block.length).padding(2.dp)
+                                                .background(colors.surfaceContainerLow, RoundedCornerShape(10.dp)))
+                                        } else {
+                                            WeekBlock(day, block, comparing, rowHeight, day.blocks.size == 1 && day.outside.isEmpty()) {
+                                                selection = Selection(day, block)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Text(stringResource(if (comparing) R.string.free_time_scope else R.string.free_time_preview),
+                        Modifier.padding(horizontal = 8.dp, vertical = 12.dp), style = type.bodySmall,
+                        color = colors.onSurfaceVariant)
+                    if (missingStart) Text(stringResource(R.string.free_time_missing_start),
+                        Modifier.padding(horizontal = 8.dp).padding(bottom = 12.dp), style = type.bodySmall,
+                        color = colors.onSurfaceVariant)
+                }
             }
         }
+    }
+    selection?.let { choice ->
+        ComparisonDetails(week, choice, comparing) { selection = null }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ComparisonLegend(comparing: Boolean, modifier: Modifier) {
+    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+        for (owner in Owner.entries) {
+            if (!comparing && owner != Owner.Mine) continue
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                val key = owner.colors()
+                Box(Modifier.size(10.dp).background(key.container, CircleShape)
+                    .border(1.dp, key.onContainer.copy(alpha = 0.8f), CircleShape))
+                Text(owner.label(comparing), style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun WeekBlock(
+    day: ComparisonDay,
+    block: ComparisonBlock,
+    comparing: Boolean,
+    rowHeight: Dp,
+    fullDay: Boolean,
+    onClick: () -> Unit,
+) {
+    val owner = block.owner
+    val type = MaterialTheme.typography
+    val colors = MaterialTheme.colorScheme
+    val palette = owner.colors()
+    val fill = when {
+        !block.free -> palette.container
+        !comparing -> colors.surfaceContainerLow
+        else -> lerp(colors.surface, palette.container, 0.65f)
+    }
+    val ink = if (comparing || !block.free) palette.onContainer else colors.onSurfaceVariant
+    val label = owner.label(comparing)
+    val names = remember(block) { (block.mine + block.theirs).joinToString(" · ") { it.title } }
+    val description = "${day.label()} ${block.periodLabel()} $label $names"
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().height(rowHeight * block.length)
+            .testTag("shared-free-slot-${day.date.dayOfWeek.value}-${block.startNode}")
+            .semantics { contentDescription = description },
+        color = Color.Transparent, shape = RoundedCornerShape(10.dp),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(2.dp).background(fill, RoundedCornerShape(10.dp)).padding(2.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+        ) {
+            if (block.free) {
+                if (comparing) {
+                    if (block.length >= 3) Icon(Icons.Rounded.EventAvailable, null, Modifier.size(18.dp), tint = ink)
+                    AppAtomicText(stringResource(if (fullDay) R.string.free_time_whole_day else R.string.free_time_block_label),
+                        style = type.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = ink)
+                    if (block.length >= 2 && !fullDay) AppAtomicText(formatScheduleNumberRange(block.startNode, block.endNode, "–"),
+                        style = type.labelSmall, color = ink)
+                }
+            } else if (owner == Owner.Both) {
+                Icon(Icons.Rounded.People, null, Modifier.size(18.dp), tint = ink)
+                if (block.length >= 2) Text(label, style = type.labelSmall, textAlign = TextAlign.Center, color = ink)
+            } else {
+                if (comparing && block.length > 1) {
+                    AppAtomicText(stringResource(if (owner == Owner.Mine) R.string.free_time_me_short else R.string.free_time_them_short),
+                        style = type.labelSmall, color = ink)
+                }
+                Text(names, color = ink, style = type.labelMedium.copy(lineBreak = LineBreak.Heading), fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis,
+                    maxLines = if (block.length == 1) 2 else minOf(block.length * 2, 5))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComparisonDay.label() = stringResource(R.string.schedule_day_sheet_title, date.monthValue,
+    date.dayOfMonth, stringResource(weekdayNameRes(date.dayOfWeek.value)))
+
+@Composable
+private fun ComparisonBlock.periodLabel(): String = if (startNode == endNode) {
+    stringResource(R.string.free_time_one_period, startNode)
+} else stringResource(R.string.free_time_periods, startNode, endNode)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ComparisonDetails(week: ComparisonWeek, choice: Selection, comparing: Boolean, close: () -> Unit) {
+    val (day, block) = choice
+    val colors = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
+    AppModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).testTag("shared-free-detail"),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text(day.label(), style = type.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(if (block != null) block.periodLabel() else stringResource(
+                        if (comparing) R.string.free_time_shared_title else R.string.free_time_empty_period),
+                        style = type.bodyMedium, color = colors.onSurfaceVariant)
+                }
+                AppCircleIconButton(close, modifier = Modifier.testTag("shared-free-detail-close")) {
+                    Icon(Icons.Rounded.Close, stringResource(R.string.schedule_action_close))
+                }
+            }
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (block == null || block.free) {
+                    GapDetails(week, day, block, comparing)
+                } else {
+                    block.mine.forEach { LessonDetail(Owner.Mine, it) }
+                    block.theirs.forEach { LessonDetail(Owner.Theirs, it) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GapDetails(week: ComparisonWeek, day: ComparisonDay, block: ComparisonBlock?, comparing: Boolean) {
+    val type = MaterialTheme.typography
+    if (day.free.isEmpty()) Text(stringResource(R.string.free_time_day_full), style = type.bodyLarge)
+    val runs = if (block == null) day.free else listOf(block)
+    val lines = mutableListOf<String>()
+    for (run in runs) {
+        // A bundled slot such as periods 1–2 has no clock for the start of period 2.
+        val clock = if (week.slots.any { it.startNode == run.startNode } &&
+            week.slots.any { it.endNode == run.endNode }) {
+            clockForNodes(week.slots, run.startNode, run.endNode)
+        } else null
+        val period = run.periodLabel()
+        val hours = clock?.let { "${minuteText(it.first)} – ${minuteText(it.second)}" }
+        lines.add(if (hours == null) period else "$period  $hours")
+        val palette = Owner.Free.colors()
+        Row(Modifier.fillMaxWidth().background(palette.container, MaterialTheme.shapes.large).padding(16.dp)
+            .testTag("shared-free-run"), horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.EventAvailable, null, tint = palette.onContainer)
+            Column(Modifier.weight(1f)) {
+                Text(if (block == null) period else Owner.Free.label(comparing),
+                    color = palette.onContainer, style = type.titleMedium, fontWeight = FontWeight.SemiBold)
+                if (hours != null) Text(hours, style = type.bodyLarge, color = palette.onContainer)
+            }
+        }
+    }
+    if (lines.isNotEmpty()) {
+        val context = LocalContext.current
+        val title = stringResource(if (comparing) R.string.free_time_shared_title else R.string.free_time_empty_period)
+        val heading = "${day.label()} · $title"
+        AppOutlinedButton(
+            onClick = { copyPlainText(context, title, lines.joinToString("\n", prefix = "$heading\n")) },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("shared-free-copy"),
+        ) {
+            Icon(Icons.Rounded.ContentCopy, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.free_time_copy))
+        }
+    }
+    if (block == null && day.outside.isNotEmpty()) {
+        Text(stringResource(R.string.free_time_outside), style = type.titleMedium, fontWeight = FontWeight.SemiBold)
+        for (item in day.outside) LessonDetail(if (item.mine) Owner.Mine else Owner.Theirs, item.lesson)
+    }
+}
+
+@Composable
+private fun LessonDetail(owner: Owner, lesson: ScheduledCourseOccurrence) {
+    val type = MaterialTheme.typography
+    val palette = owner.colors()
+    Column(Modifier.fillMaxWidth().background(palette.container, MaterialTheme.shapes.large).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        val time = if (lesson.hasTime) "${lesson.start} – ${lesson.end}" else
+            schedulePeriodText(lesson.course.time.startNode, lesson.course.time.endNode)
+        Text("${owner.label(true)} · $time", style = type.labelLarge, color = palette.onContainer)
+        Text(lesson.title, style = type.titleMedium, fontWeight = FontWeight.Bold, color = palette.onContainer)
+        Text(stringResource(R.string.schedule_library_bin_detail_location,
+            lesson.location.ifBlank { stringResource(R.string.schedule_metadata_unset) }), style = type.bodyMedium, color = palette.onContainer)
+        Text(stringResource(R.string.schedule_library_bin_detail_teacher,
+            lesson.teacher.ifBlank { stringResource(R.string.schedule_metadata_unset) }), style = type.bodyMedium, color = palette.onContainer)
     }
 }

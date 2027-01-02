@@ -6,7 +6,7 @@ The widget uses small, single-circle check controls, priority stripes and text l
 
 Tap task content to open a native mini editor for checklists and lists; use + to add a task and choose its course. Saving asks for confirmation. The editor keeps a fixed size. Opening, closing and switching settings use no zoom, movement or size animation; only pressed-state feedback remains. The keyboard stays closed on entry. Desktop completion is confirmed in a floating prompt without opening the note page.
 
-![Home screen tasks: complete, edit and add](desktop-todo.en.png)
+![Home screen tasks: complete, edit and add](desktop-todo.en.webp)
 
 ## Share notes
 
@@ -14,25 +14,25 @@ Notes can include images with thumbnails, tap-to-open previews, pinch zoom and p
 
 Share all notes or one note as a share code, QR code or CurSimple notes file. Recipients can paste a code, scan it or read an image, preview the import and add notes to matching course notebooks. QR images can be saved and shared. Images, Word, Markdown and plain text are also available; Word files remain editable.
 
-![Share and import notes](memo-transfer.en.png)
+![Share and import notes](memo-transfer.en.webp)
 
 ## Share preview
 
 Import and export actions are reorganized. Save or share timetable QR images, or import a shared timetable code. Image sharing shows a thumbnail you can open and zoom before sending.
 
-![Single-week timetable sharing and preview](schedule-share.en.png)
+![Single-week timetable sharing and preview](schedule-share.en.webp)
 
 ## Alarms & alerts
 
 The redesigned screens group upcoming alarms, automatic rules and default settings. Common actions are easier to find, with less-used settings folded away.
 
-![Alarm and reminder screens](reminders.en.png)
+![Alarm and reminder screens](reminders.en.webp)
 
 ## Placeholder
 
 Select weekdays directly and use time pickers for the start and end. Weeks and names sit under More options, reducing manual input.
 
-![Select placeholder weekdays and times](placeholder.en.png)
+![Select placeholder weekdays and times](placeholder.en.webp)
 
 ## More interface improvements
 

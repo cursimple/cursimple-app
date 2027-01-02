@@ -221,7 +221,6 @@ internal fun CourseLibraryScreen(
     val matchedEvents = remember(sourceMatchedEvents, eventQuery) {
         if (eventQuery.isEmpty()) sourceMatchedEvents else sourceMatchedEvents.filter { matchesEventQuery(it, eventQuery) }
     }
-    var sortMode by rememberSaveable { mutableStateOf(CourseSortMode.ByWeekday) }
     var filters by rememberSaveable(libraryTermId) { mutableStateOf(CourseLibraryFilters()) }
     var editing by remember(libraryTermId) { mutableStateOf<CourseEditTarget?>(null) }
     var adding by remember { mutableStateOf(false) }
@@ -229,8 +228,6 @@ internal fun CourseLibraryScreen(
     var pendingRestore by remember { mutableStateOf<CourseLibraryEntry?>(null) }
     var moving by remember { mutableStateOf<CourseItem?>(null) }
     var pendingMove by remember { mutableStateOf<Pair<CourseItem, CourseTimeSlot>?>(null) }
-    var showHidden by rememberSaveable { mutableStateOf(false) }
-    var pendingPurge by remember { mutableStateOf<CourseItem?>(null) }
     var showBin by remember { mutableStateOf(false) }
     var pendingBinRestore by remember { mutableStateOf<Pair<String, CourseItem>?>(null) }
     var pendingClearBin by remember { mutableStateOf(false) }
@@ -255,20 +252,23 @@ internal fun CourseLibraryScreen(
                 }
         }
     }
-    val catalog = remember(entries, sortMode, columnDayOfWeeks) {
-        prepareCourseCatalog(entries, sortMode, columnDayOfWeeks)
+    val catalog = remember(entries, columnDayOfWeeks) {
+        prepareCourseCatalog(entries, CourseSortMode.ByWeekday, columnDayOfWeeks)
     }
     val totalCards = catalog.size
     val cards = remember(catalog, filters, courseQuery, noteMatches, onlyNoted, notedIds) {
         filterCourseCards(catalog, filters, courseQuery, noteMatches, onlyNoted, notedIds)
     }
-    val searchResults = remember(entries, courseQuery, noteMatches, onlyNoted, notedIds) {
-        if (!onlyNoted && courseQuery.isEmpty()) entries else entries.filter { entry ->
-            (!onlyNoted || entry.course.id in notedIds) &&
-                (entry.course.id in noteMatches || matchesCourseQuery(entry.course, courseQuery))
+    // The picker counts whole entries, while visible cards can represent just one weekly variant.
+    val filterCandidates = remember(entries, courseQuery, noteMatches, onlyNoted, notedIds) {
+        {
+            if (!onlyNoted && courseQuery.isEmpty()) entries else entries.filter { entry ->
+                (!onlyNoted || entry.course.id in notedIds) &&
+                    (entry.course.id in noteMatches || matchesCourseQuery(entry.course, courseQuery))
+            }
         }
     }
-    val courseListState = rememberSaveable(libraryTermId, courseQuery, filters, onlyNoted, sortMode, saver = LazyGridState.Saver) {
+    val courseListState = rememberSaveable(libraryTermId, courseQuery, filters, onlyNoted, saver = LazyGridState.Saver) {
         LazyGridState()
     }
     val matchingIds = remember(tab, cards, matchedEvents, selection.isEmpty()) {
@@ -541,29 +541,6 @@ internal fun CourseLibraryScreen(
         )
     }
 
-    pendingPurge?.let { target ->
-        AppAlertDialog(
-            onDismissRequest = { pendingPurge = null },
-            tone = AppDialogTone.Danger,
-            icon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(22.dp)) },
-            title = { Text(stringResource(R.string.schedule_library_purge_title)) },
-            text = { Text(stringResource(R.string.schedule_library_purge_body, target.title)) },
-            confirmButton = {
-                AppDialogDangerButton(
-                    onClick = {
-                        onPurgeCourse(target.id)
-                        pendingPurge = null
-                    },
-                    ) { Text(stringResource(R.string.schedule_library_purge)) }
-            },
-            dismissButton = {
-                AppDialogSecondaryButton(onClick = { pendingPurge = null }) {
-                    Text(stringResource(R.string.schedule_library_delete_cancel))
-                }
-            },
-        )
-    }
-
     moving?.let { course ->
         MoveCourseDialog(
             course = course,
@@ -693,9 +670,6 @@ internal fun CourseLibraryScreen(
         Column(Modifier.fillMaxSize()) {
             val binCount = deletedCourses.size + hiddenCourses.size
             val libraryActions = @Composable {
-                if (tab == LibraryTab.Courses) {
-                    CourseLibrarySortMenu(sortMode) { sortMode = it }
-                }
                 if (binCount > 0) {
                     AppCircleIconButton(onClick = { showBin = true }) {
                         Icon(
@@ -840,12 +814,11 @@ internal fun CourseLibraryScreen(
                                         else -> resetCourseFilters()
                                     }
                                 },
-                                sortMode = sortMode,
                                 compactHeader = compactHeader,
                                 controls = {
                                     CourseLibraryFilterBar(
                                         entries = entries,
-                                        candidates = searchResults,
+                                        candidates = filterCandidates,
                                         columnDayOfWeeks = columnDayOfWeeks,
                                         filters = filters,
                                         onChange = { filters = it },
@@ -855,11 +828,6 @@ internal fun CourseLibraryScreen(
                                         onReset = resetCourseFilters,
                                     )
                                 },
-                                hiddenCourses = hiddenCourses,
-                                showHidden = showHidden,
-                                onToggleHidden = { showHidden = !showHidden },
-                                onRestoreHidden = onRestoreCourse,
-                                onPurgeHidden = { pendingPurge = it },
                                 onEdit = { editing = it },
                                 onDelete = { pendingDelete = it },
                                 onDeleteGroup = { batchDelete = it },
@@ -1025,14 +993,8 @@ private fun CourseLibraryList(
     listState: LazyGridState,
     searching: Boolean,
     onResolveEmpty: () -> Unit,
-    sortMode: CourseSortMode,
     compactHeader: Boolean,
     controls: @Composable () -> Unit,
-    hiddenCourses: List<CourseItem>,
-    showHidden: Boolean,
-    onToggleHidden: () -> Unit,
-    onRestoreHidden: (String) -> Unit,
-    onPurgeHidden: (CourseItem) -> Unit,
     onEdit: (CourseEditTarget) -> Unit,
     onDelete: (CourseLibraryEntry) -> Unit,
     onDeleteGroup: (Set<String>) -> Unit,
@@ -1043,12 +1005,10 @@ private fun CourseLibraryList(
     showNotedEmpty: Boolean = false,
     onEditNote: (CourseItem, CourseNote) -> Unit = { _, _ -> },
 ) {
-    val grouped = remember(cards, sortMode, grid) {
+    val grouped = remember(cards, grid) {
         when {
-            sortMode == CourseSortMode.ByTitle -> mapOf(null to cards.sortedBy { it.variants.first().title })
             grid -> mapOf(null to cards)
-            sortMode == CourseSortMode.ByWeekday -> cards.groupBy { weekdayNameRes(it.main.course.time.dayOfWeek) }
-            else -> cards.groupBy { it.main.sourceKind.libraryLabelRes() }
+            else -> cards.groupBy { weekdayNameRes(it.main.course.time.dayOfWeek) }
         }
     }
     val hasPluginCourses = remember(cards) { cards.any { group -> group.entries.any { it.source == CourseSource.Plugin } } }
@@ -1090,17 +1050,6 @@ private fun CourseLibraryList(
         } else {
             stickyHeader(key = "controls") {
                 Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) { controls() }
-            }
-        }
-        if (selectedIds.isEmpty() && showHidden && hiddenCourses.isNotEmpty()) {
-            items(hiddenCourses, key = { "hidden-${it.id}" }, span = { GridItemSpan(maxLineSpan) }) { course ->
-                Box(libraryItemMotion()) {
-                    HiddenCourseRow(
-                        course = course,
-                        onRestore = { onRestoreHidden(course.id) },
-                        onPurge = onPurgeHidden,
-                    )
-                }
             }
         }
         when {
@@ -1631,55 +1580,6 @@ private fun CourseLibraryFact(icon: ImageVector, text: String) {
 }
 
 @Composable
-private fun HiddenCourseRow(
-    course: CourseItem,
-    onRestore: (String) -> Unit,
-    onPurge: (CourseItem) -> Unit,
-) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Column(
-            modifier = Modifier.padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(
-                text = course.title,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = courseLibrarySubtitle(course),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-            ) {
-                AppOutlinedButton(
-                    onClick = { onPurge(course) },
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
-                ) {
-                    AppAtomicText(stringResource(R.string.schedule_library_purge))
-                }
-                AppOutlinedButton(onClick = { onRestore(course.id) }) {
-                    AppAtomicText(stringResource(R.string.schedule_action_restore))
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun CourseLibraryTag(
     text: String,
     container: Color = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -1713,18 +1613,6 @@ private fun LibraryHint(message: Int, action: Int, icon: ImageVector, onClick: (
             Text(stringResource(action))
         }
     }
-}
-
-@Composable
-private fun courseLibrarySubtitle(course: CourseItem): String {
-    val weekday = stringResource(weekdayNameRes(course.time.dayOfWeek))
-    val nodes = schedulePeriodText(course.time.startNode, course.time.endNode)
-    val parts = buildList {
-        add("$weekday $nodes")
-        course.location.takeIf { it.isNotBlank() }?.let(::add)
-        course.teacher.takeIf { it.isNotBlank() }?.let(::add)
-    }
-    return parts.joinToString("  ")
 }
 
 /** One deleted course in the recycle bin: readable summary, tap for details, restore on the side. */

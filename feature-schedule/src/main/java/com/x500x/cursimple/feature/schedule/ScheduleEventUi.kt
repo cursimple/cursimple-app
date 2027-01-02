@@ -65,6 +65,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.center
 import androidx.compose.ui.graphics.Brush
@@ -383,7 +384,6 @@ internal fun minuteText(minute: Int): String = "%02d:%02d".format(minute / 60, m
 internal fun ScheduleEventDetailDialog(
     event: ScheduleEvent,
     date: LocalDate,
-    globalReminder: com.x500x.cursimple.core.data.EventReminderPreferences = com.x500x.cursimple.core.data.EventReminderPreferences(),
     onReminderChange: (Int?) -> Unit = {},
     onEdit: () -> Unit,
     onDelete: () -> Unit,
@@ -451,7 +451,6 @@ internal fun ScheduleEventDetailDialog(
                 }
                 EventReminderSettingLine(
                     event = event,
-                    globalReminder = globalReminder,
                     onChange = onReminderChange,
                 )
                 if (event.note.isNotBlank()) {
@@ -477,7 +476,6 @@ internal fun ScheduleEventDetailDialog(
 @Composable
 private fun EventReminderSettingLine(
     event: ScheduleEvent,
-    globalReminder: com.x500x.cursimple.core.data.EventReminderPreferences,
     onChange: (Int?) -> Unit,
 ) {
     var open by rememberSaveable(event.id) { mutableStateOf(false) }
@@ -551,7 +549,7 @@ internal fun repeatText(event: ScheduleEvent): String {
             dates.joinToString("、") { "${it.monthValue}/${it.dayOfMonth}" },
         )
     }
-    val until = event.repeatUntil?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+    val until = event.repeatUntilDate
     return if (until == null) {
         stringResource(R.string.schedule_event_repeat_forever)
     } else {
@@ -627,8 +625,6 @@ internal fun ScheduleEventEditorDialog(
     val weekAnchor = remember { eventWeekAnchor(termStartDate, initial?.localDate ?: defaultDate) }
     var pickedWeeks by rememberSaveable { mutableStateOf(initial?.termWeeks(weekAnchor).orEmpty()) }
     var appearance by rememberSaveable(stateSaver = ItemAppearanceSaver) { mutableStateOf(initial?.appearance() ?: ItemAppearance()) }
-
-    var picking by remember { mutableStateOf<EventPick?>(null) }
     var submitted by remember { mutableStateOf(false) }
 
     val startMinute = clockMinute(start)
@@ -1042,59 +1038,6 @@ internal fun DayEventRow(
     }
 }
 
-/** Group overlapping events into one expandable count with color markers. */
-@Composable
-internal fun EventGroupBlock(
-    events: List<ScheduleEvent>,
-    width: Dp,
-    height: Dp,
-    offsetX: Dp,
-    offsetY: Dp,
-    cornerRadius: Dp,
-    onClick: () -> Unit,
-) {
-    val radius = cornerRadius.coerceAtMost(height / 2)
-    val shape = RoundedCornerShape(radius)
-    val highlight = eventColors(events.first()).onContainer
-    val base = MaterialTheme.colorScheme.surfaceContainerLow
-    val fill = lerp(base, highlight, 0.16f)
-    val onContainer = MaterialTheme.colorScheme.onSurfaceVariant
-    // Same language as the folded-course chip: a dashed hint, not a card of its own.
-    Column(
-        modifier = Modifier
-            .offset(offsetX, offsetY)
-            .width(width)
-            .height(height)
-            .clip(shape)
-            .background(fill)
-            .innerGlow(radius, highlight)
-            .dashedChipBorder(radius, highlight.copy(alpha = 0.9f))
-            .clickable(onClick = onClick),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
-    ) {
-        val countLabel = pluralStringResource(R.plurals.schedule_event_group_count, events.size, events.size)
-        if (height < 26.dp) {
-            // One line only: the count sits beside the dots rather than a bare "···".
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (height >= 16.dp) ChipEllipsis(width, onContainer)
-                if (width >= 26.dp) ChipNumber(events.size, onContainer)
-            }
-        } else {
-            if (height >= 16.dp) ChipEllipsis(width, onContainer)
-            ChipCount(countLabel, events.size, onContainer)
-            ChipDots(
-                dots = events.take(MAX_CHIP_DOTS).map { ChipDot(eventColors(it).onContainer, active = true) },
-                width = width,
-                height = height,
-            )
-        }
-    }
-}
-
 /** Expander under the top course of a crowded cell; neutral colors keep it apart from event groups. */
 @Composable
 internal fun CourseMoreBlock(
@@ -1247,28 +1190,16 @@ private fun ChipCount(label: String, count: Int, color: Color) {
     )
 }
 
-/** A soft halo just inside the chip's edge, drawn as a few fading strokes; the chip clips the outer half. */
-private fun Modifier.innerGlow(radius: Dp, color: Color): Modifier = drawBehind {
-    val steps = 4
-    for (i in 0 until steps) {
-        drawRoundRect(
-            color = color.copy(alpha = 0.32f * (1f - i / steps.toFloat())),
-            cornerRadius = CornerRadius(radius.toPx()),
-            style = Stroke(width = (2.5f * (i + 1)).dp.toPx()),
-        )
-    }
-}
-
 /** A dashed edge says "there is more behind this", where a solid border would read as another card. */
-private fun Modifier.dashedChipBorder(radius: Dp, color: Color): Modifier = drawBehind {
-    drawRoundRect(
-        color = color,
-        cornerRadius = CornerRadius(radius.toPx()),
-        style = Stroke(
-            width = 1.dp.toPx(),
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 2.dp.toPx())),
-        ),
+private fun Modifier.dashedChipBorder(radius: Dp, color: Color): Modifier = drawWithCache {
+    val corner = CornerRadius(radius.toPx())
+    val stroke = Stroke(
+        width = 1.dp.toPx(),
+        pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 2.dp.toPx())),
     )
+    onDrawBehind {
+        drawRoundRect(color = color, cornerRadius = corner, style = stroke)
+    }
 }
 
 @Composable

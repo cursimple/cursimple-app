@@ -115,71 +115,95 @@ fun validateCourseNote(raw: String, limit: Int = COURSE_NOTE_MAX_LENGTH): Course
  * Match IDs first, then title/day/periods. Resolve duplicates by weeks, teacher and location,
  * then stable order; retain unmatched notes as orphans.
  */
+private fun firstCoursesById(courses: List<CourseItem>): LinkedHashMap<String, CourseItem> {
+    val byId = LinkedHashMap<String, CourseItem>(courses.size)
+    for (course in courses) if (course.id !in byId) byId[course.id] = course
+    return byId
+}
+
 fun resolveCourseNotes(courses: List<CourseItem>, notes: List<CourseNote>): CourseNoteIndex {
     if (notes.isEmpty() || courses.isEmpty()) {
         return CourseNoteIndex(orphans = notes)
     }
-    val uniqueCourses = courses.distinctBy { it.id }
-    val courseById = uniqueCourses.associateBy { it.id }
-    val coursesBySignature = uniqueCourses.groupBy { it.noteSignature }
+    val courseById = firstCoursesById(courses)
+    val coursesBySignature by lazy(LazyThreadSafetyMode.NONE) { courseById.values.groupBy { it.noteSignature } }
+    val usedAll = HashSet<Int>(notes.size)
 
-    fun bindBucket(bucketNotes: List<IndexedValue<CourseNote>>): Pair<Map<String, CourseNote>, Set<Int>> {
+    fun bindBucket(bucketNotes: List<IndexedValue<CourseNote>>): Map<String, CourseNote> {
+        if (bucketNotes.isEmpty()) return emptyMap()
         val bound = LinkedHashMap<String, CourseNote>()
-        val used = HashSet<Int>()
+        var matchedById = 0
 
-        bucketNotes.forEach { entry ->
-            val course = courseById[entry.value.anchor.courseId] ?: return@forEach
-            if (bound.containsKey(course.id)) return@forEach
+        for (entry in bucketNotes) {
+            val course = courseById[entry.value.anchor.courseId] ?: continue
+            if (bound.containsKey(course.id)) continue
             bound[course.id] = entry.value
-            used += entry.index
+            usedAll += entry.index
+            matchedById++
         }
 
-        bucketNotes
-            .filterNot { it.index in used }
-            .groupBy { it.value.anchor.signature }
-            .forEach { (signature, groupNotes) ->
-                val groupCourses = coursesBySignature[signature]
-                    .orEmpty()
-                    .filterNot { bound.containsKey(it.id) }
-                if (groupCourses.isEmpty()) return@forEach
-                if (groupNotes.size == 1 && groupCourses.size == 1) {
-                    bound[groupCourses.first().id] = groupNotes.first().value
-                    used += groupNotes.first().index
-                    return@forEach
+        if (matchedById < bucketNotes.size) {
+            val unmatchedBySig = LinkedHashMap<String, ArrayList<IndexedValue<CourseNote>>>()
+            for (entry in bucketNotes) {
+                if (entry.index !in usedAll) {
+                    unmatchedBySig.getOrPut(entry.value.anchor.signature) { ArrayList(1) }.add(entry)
                 }
-                bindContestedGroup(groupNotes, groupCourses, bound, used)
             }
-        return bound to used
+            for ((signature, groupNotes) in unmatchedBySig) {
+                val groupCourses = coursesBySignature[signature]
+                    ?.filterNot { bound.containsKey(it.id) }
+                    .orEmpty()
+                if (groupCourses.isEmpty()) continue
+                if (groupNotes.size == 1 && groupCourses.size == 1) {
+                    bound[groupCourses[0].id] = groupNotes[0].value
+                    usedAll += groupNotes[0].index
+                } else {
+                    bindContestedGroup(groupNotes, groupCourses, bound, usedAll)
+                }
+            }
+        }
+        return bound
     }
 
-    val indexed = notes.withIndex().toList()
-    val (courseWideNotes, sessionNotes) = indexed.partition { it.value.sessionDate.isNullOrBlank() }
-
-    val (boundCourseWide, usedCourseWide) = bindBucket(courseWideNotes)
-    val usedAll = HashSet(usedCourseWide)
-    val sessionMap = LinkedHashMap<String, MutableList<CourseNote>>()
-
-    sessionNotes
-        .groupBy { it.value.sessionDate!!.trim() }
-        .forEach { (dateKey, dateNotes) ->
-            val (boundForDate, usedForDate) = bindBucket(dateNotes)
-            usedAll += usedForDate
-            boundForDate.forEach { (courseId, note) ->
-                val normalized = if (note.sessionDate == dateKey) note else note.copy(sessionDate = dateKey)
-                sessionMap.getOrPut(courseId) { mutableListOf() }.add(normalized)
-            }
+    val courseWideNotes = ArrayList<IndexedValue<CourseNote>>(notes.size)
+    var sessionBuckets: LinkedHashMap<String, ArrayList<IndexedValue<CourseNote>>>? = null
+    for (i in notes.indices) {
+        val note = notes[i]
+        val date = note.sessionDate?.trim()
+        if (date.isNullOrEmpty()) {
+            courseWideNotes.add(IndexedValue(i, note))
+        } else {
+            val map = sessionBuckets ?: LinkedHashMap<String, ArrayList<IndexedValue<CourseNote>>>().also { sessionBuckets = it }
+            map.getOrPut(date) { ArrayList(1) }.add(IndexedValue(i, note))
         }
+    }
 
-    val sortedSessions = sessionMap.mapValues { (_, list) ->
-        list.sortedWith(compareBy<CourseNote>({ it.sessionDate.orEmpty() }, { it.updatedAt }))
+    val boundCourseWide = bindBucket(courseWideNotes)
+    val sessionMap = LinkedHashMap<String, ArrayList<CourseNote>>()
+    sessionBuckets?.forEach { (dateKey, dateNotes) ->
+        for ((courseId, note) in bindBucket(dateNotes)) {
+            val normalized = if (note.sessionDate == dateKey) note else note.copy(sessionDate = dateKey)
+            sessionMap.getOrPut(courseId) { ArrayList() }.add(normalized)
+        }
+    }
+    for (list in sessionMap.values) {
+        if (list.size > 1) list.sortWith(sessionNoteOrder)
+    }
+
+    val orphans = if (usedAll.size == notes.size) {
+        emptyList()
+    } else {
+        notes.filterIndexed { index, _ -> index !in usedAll }
     }
 
     return CourseNoteIndex(
         byCourseId = boundCourseWide,
-        sessionNotesByCourseId = sortedSessions,
-        orphans = notes.filterIndexed { index, _ -> index !in usedAll },
+        sessionNotesByCourseId = sessionMap,
+        orphans = orphans,
     )
 }
+
+private val sessionNoteOrder = compareBy<CourseNote>({ it.sessionDate.orEmpty() }, { it.updatedAt })
 
 /**
  * Refresh matched anchors; enforce [limit] by evicting oldest orphans before associated notes.
@@ -191,7 +215,7 @@ fun reconcileCourseNotes(
 ): List<CourseNote> {
     if (notes.isEmpty()) return notes
     val index = resolveCourseNotes(courses, notes)
-    val courseById = courses.distinctBy { it.id }.associateBy { it.id }
+    val courseById = firstCoursesById(courses)
     val reboundCourseWide = index.byCourseId.mapNotNull { (courseId, note) ->
         val course = courseById[courseId] ?: return@mapNotNull null
         val anchor = course.noteAnchor()
@@ -257,29 +281,27 @@ private fun bindContestedGroup(
     bound: MutableMap<String, CourseNote>,
     usedNotes: MutableSet<Int>,
 ) {
-    val pairs = groupNotes
-        .flatMap { note ->
-            groupCourses.mapIndexed { courseIndex, course ->
-                AnchorMatch(note, course, courseIndex, anchorMatchScore(note.value.anchor, course))
-            }
+    val normalizedWeeks = Array(groupCourses.size) { groupCourses[it].weeks.distinct().sorted() }
+    val pairs = ArrayList<AnchorMatch>()
+    for (note in groupNotes) {
+        for (courseIndex in groupCourses.indices) {
+            val course = groupCourses[courseIndex]
+            val score = anchorMatchScore(note.value.anchor, course, normalizedWeeks[courseIndex])
+            if (score > 0) pairs.add(AnchorMatch(note, course, courseIndex, score))
         }
-        .filter { it.score > 0 }
-        .sortedWith(
-            compareByDescending<AnchorMatch> { it.score }
-                .thenBy { it.note.index }
-                .thenBy { it.courseIndex },
-        )
+    }
+    if (pairs.size > 1) pairs.sortWith(anchorMatchOrder)
 
-    pairs.forEach { candidate ->
-        if (candidate.note.index in usedNotes) return@forEach
-        if (bound.containsKey(candidate.course.id)) return@forEach
+    for (candidate in pairs) {
+        if (candidate.note.index in usedNotes || bound.containsKey(candidate.course.id)) continue
         bound[candidate.course.id] = candidate.note.value
         usedNotes += candidate.note.index
     }
 
     // Use stable order for otherwise indistinguishable courses rather than losing their notes.
     val leftoverCourses = groupCourses.filterNot { bound.containsKey(it.id) }.iterator()
-    groupNotes.filterNot { it.index in usedNotes }.forEach { note ->
+    for (note in groupNotes) {
+        if (note.index in usedNotes) continue
         if (!leftoverCourses.hasNext()) return
         val course = leftoverCourses.next()
         bound[course.id] = note.value
@@ -287,13 +309,16 @@ private fun bindContestedGroup(
     }
 }
 
-private fun anchorMatchScore(anchor: CourseNoteAnchor, course: CourseItem): Int {
+private val anchorMatchOrder = compareByDescending<AnchorMatch> { it.score }
+    .thenBy { it.note.index }
+    .thenBy { it.courseIndex }
+
+private fun anchorMatchScore(anchor: CourseNoteAnchor, course: CourseItem, courseWeeks: List<Int>): Int {
     var score = 0
-    val courseWeeks = course.weeks.distinct().sorted()
     if (anchor.weeks.isNotEmpty() && courseWeeks.isNotEmpty()) {
         score += when {
             anchor.weeks == courseWeeks -> 4
-            anchor.weeks.any { it in courseWeeks } -> 2
+            anchor.weeks.any { courseWeeks.binarySearch(it) >= 0 } -> 2
             else -> 0
         }
     }
@@ -305,4 +330,4 @@ private fun anchorMatchScore(anchor: CourseNoteAnchor, course: CourseItem): Int 
 private val NOTE_TITLE_WHITESPACE = Regex("\\s+")
 
 private fun normalizeNoteTitle(title: String): String =
-    title.replace(NOTE_TITLE_WHITESPACE, "").lowercase()
+    (if (title.any { it <= ' ' }) title.replace(NOTE_TITLE_WHITESPACE, "") else title).lowercase()

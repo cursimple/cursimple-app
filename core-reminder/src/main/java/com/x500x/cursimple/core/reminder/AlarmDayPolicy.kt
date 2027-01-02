@@ -18,6 +18,6 @@ fun alarmDaySuppression(
 ): AlarmDaySuppression? {
     val date = Instant.ofEpochMilli(triggerAtMillis).atZone(zone).toLocalDate()
     if (date in policy.mutedDates) return AlarmDaySuppression.MutedDate
-    val day = resolveScheduleDay(date, overrides, calendar)
-    return if (policy.suppresses(date, day, allowOnHoliday)) AlarmDaySuppression.Holiday else null
+    if (allowOnHoliday || !policy.skipOnHoliday) return null
+    return if (resolveScheduleDay(date, overrides, calendar).isHoliday) AlarmDaySuppression.Holiday else null
 }

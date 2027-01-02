@@ -51,6 +51,19 @@ class HolidayCalendarTest {
     }
 
     @Test
+    fun laterRawUserEntryWinsOnTheSameDate() {
+        val settings = HolidayCalendarSettings(
+            entries = listOf(
+                HolidayCalendarEntry("2026-10-06", HolidayEntryKind.Holiday, "先"),
+                HolidayCalendarEntry("2026-10-06", HolidayEntryKind.Workday, "后"),
+            ),
+        )
+
+        assertEquals(HolidayEntryKind.Workday, settings.userEntryOn(LocalDate.of(2026, 10, 6))?.kind)
+        assertEquals("后", settings.entryOn(LocalDate.of(2026, 10, 6))?.name)
+    }
+
+    @Test
     fun laterUserEntryReplacesEarlierOneOnSameDate() {
         val settings = defaults
             .withEntry(HolidayCalendarEntry("2026-10-06", HolidayEntryKind.Holiday))

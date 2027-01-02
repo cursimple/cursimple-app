@@ -87,11 +87,19 @@ internal fun AiChatHistory(chats: AiChatSessions) {
     var deleting by remember { mutableStateOf<AiChatSession?>(null) }
     var clearing by remember { mutableStateOf(false) }
     val close = { chats.showingHistory = false }
-    val entries = chats.all.filterNot { it.empty }.sortedWith(
-        compareByDescending<AiChatSession> { it.record.pinned }.thenByDescending { it.record.updated },
-    )
-    val term = query.trim()
-    val results = if (term.isEmpty()) entries else entries.filter { it.matches(term) }
+    val entries by remember(chats) {
+        derivedStateOf {
+            chats.all.filterNot { it.empty }.sortedWith(
+                compareByDescending<AiChatSession> { it.record.pinned }.thenByDescending { it.record.updated },
+            )
+        }
+    }
+    val results by remember(chats) {
+        derivedStateOf {
+            val term = query.trim()
+            if (term.isEmpty()) entries else entries.filter { it.matches(term) }
+        }
+    }
     val colors = MaterialTheme.colorScheme
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         AiChatDialogSystemBars()

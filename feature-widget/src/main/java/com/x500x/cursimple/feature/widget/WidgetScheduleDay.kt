@@ -2,12 +2,14 @@ package com.x500x.cursimple.feature.widget
 
 import com.x500x.cursimple.core.kernel.model.CourseItem
 import com.x500x.cursimple.core.kernel.model.HolidayCalendarSettings
+import com.x500x.cursimple.core.kernel.model.ScheduleAdjustmentIndex
 import com.x500x.cursimple.core.kernel.model.TemporaryScheduleOverride
+import com.x500x.cursimple.core.kernel.model.changesIndividualCoursesOn
 import com.x500x.cursimple.core.kernel.model.coursesMovedToWithOrigin
 import com.x500x.cursimple.core.kernel.model.locationForWeek
 import com.x500x.cursimple.core.kernel.model.teacherForWeek
 import com.x500x.cursimple.core.kernel.model.titleForWeek
-import com.x500x.cursimple.core.kernel.model.isCourseMovedAwayFrom
+import com.x500x.cursimple.core.kernel.model.courseIdMovedAwayOn
 import com.x500x.cursimple.core.kernel.model.isCourseTemporarilyCancelled
 import com.x500x.cursimple.core.kernel.model.resolveScheduleDay
 import java.time.LocalDate
@@ -58,13 +60,19 @@ internal fun resolveWidgetScheduleDay(
     temporaryScheduleOverrides: List<TemporaryScheduleOverride>,
     holidayCalendar: HolidayCalendarSettings,
     courseIndex: WidgetCourseIndex,
+    adjustments: ScheduleAdjustmentIndex? = null,
 ): WidgetScheduleDay {
-    val resolution = resolveScheduleDay(targetDate, temporaryScheduleOverrides, holidayCalendar)
+    val resolution = adjustments?.resolve(targetDate, holidayCalendar)
+        ?: resolveScheduleDay(targetDate, temporaryScheduleOverrides, holidayCalendar)
     val sourceDate = resolution.sourceDate
     val weekIndex = resolveWeekIndex(sourceDate, termStart)
-    val movedIn = if (temporaryScheduleOverrides.isEmpty()) emptyList() else coursesMovedToWithOrigin(
+    val dayChanges = adjustments?.rulesTouching(targetDate)
+        ?: if (temporaryScheduleOverrides.isEmpty()) temporaryScheduleOverrides else {
+            temporaryScheduleOverrides.filter { it.changesIndividualCoursesOn(targetDate) }
+        }
+    val movedIn = if (dayChanges.isEmpty()) emptyList() else coursesMovedToWithOrigin(
         date = targetDate,
-        overrides = temporaryScheduleOverrides,
+        overrides = dayChanges,
         courseById = courseIndex::findById,
         isOriginallyActive = { course, from -> course.activeOnWeek(resolveWeekIndex(from, termStart)) },
     ).mapNotNull { (course, origin) ->
@@ -74,6 +82,9 @@ internal fun resolveWidgetScheduleDay(
     val holidayOverridden = resolution.isHoliday && movedIn.isNotEmpty()
     val courses = mutableListOf<CourseItem>()
     if (!holidayOverridden) {
+        val movedAwayIds: Set<String> = if (dayChanges.isEmpty()) emptySet() else buildSet {
+            for (rule in dayChanges) rule.courseIdMovedAwayOn(targetDate)?.let { add(it) }
+        }
         val ownWeek = if (resolution.makeUpNodeRange == null) weekIndex else resolveWeekIndex(targetDate, termStart)
         fun addWeekday(weekday: Int) {
             for (course in courseIndex.onWeekday(weekday)) {
@@ -81,8 +92,8 @@ internal fun resolveWidgetScheduleDay(
                 val source = resolution.sourceDateFor(course) ?: continue
                 val week = if (source == sourceDate) weekIndex else ownWeek
                 if (!course.activeOnWeek(week)) continue
-                if (isCourseMovedAwayFrom(targetDate, course, temporaryScheduleOverrides)) continue
-                if (isCourseTemporarilyCancelled(targetDate, course, temporaryScheduleOverrides)) continue
+                if (course.id in movedAwayIds) continue
+                if (isCourseTemporarilyCancelled(targetDate, course, dayChanges)) continue
                 courses.add(course.displayedIn(week))
             }
         }

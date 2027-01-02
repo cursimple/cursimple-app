@@ -152,7 +152,6 @@ import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.material.icons.automirrored.rounded.StickyNote2
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -308,7 +307,7 @@ fun CourseDetailDialog(
         }
     }
     val sourceTerm = remember(course.details) {
-        course.details.firstOrNull { it.label in setOf("来源学期", "Source Term", "來源學期") }?.value
+        course.details.firstOrNull { it.label in SOURCE_TERM_LABELS }?.value
     }
 
     pendingEdit?.let { options ->
@@ -410,8 +409,8 @@ fun CourseDetailDialog(
                     val chipSurface = MaterialTheme.colorScheme.surface.copy(alpha = 0.68f)
                     Column(Modifier.fillMaxWidth().background(headerContainer)) {
                         Column(
-                            modifier = Modifier.padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (courses.size > 1) {
@@ -494,10 +493,10 @@ fun CourseDetailDialog(
                             val titleOverridden = sourceWeekNumber != null &&
                                 course.titleForWeek(sourceWeekNumber).trim() != course.title.trim()
                             FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                StatusChip(
+                                SessionStatus(
                                     activeInVisibleWeek = isThisWeek,
                                     visibleWeekNumber = visibleWeekNumber,
                                     viewingCurrentWeek = visibleWeekNumber != null &&
@@ -512,7 +511,7 @@ fun CourseDetailDialog(
                                     },
                                 )
                                 if (progress != null && progress.current != null) {
-                                    SessionProgressPill(
+                                    SessionPosition(
                                         label = stringResource(R.string.schedule_course_session_label),
                                         current = progress.current,
                                         total = progress.total,
@@ -568,6 +567,14 @@ fun CourseDetailDialog(
                                 }
                                 if (sourceTerm != null) {
                                     HeaderPill(text = sourceTerm, content = headerContent, icon = Icons.Rounded.School)
+                                }
+                            }
+                            if (progress?.current != null && progress.total > 0) {
+                                Spacer(Modifier.height(2.dp))
+                                Box(Modifier.fillMaxWidth().padding(end = 4.dp).height(4.dp).clip(CircleShape)
+                                    .background(headerContent.copy(alpha = 0.13f))) {
+                                    Box(Modifier.fillMaxWidth(progress.current.toFloat() / progress.total).height(4.dp)
+                                        .background(headerContent, CircleShape))
                                 }
                             }
                         }
@@ -670,26 +677,12 @@ fun CourseDetailDialog(
                             label = "course-detail-mode",
                         ) { target ->
                             if (target != null) {
-                                val cleanSource = sourceName?.trim()?.takeIf { it.isNotEmpty() }
-                                val originKind = resolveCourseDetailSourceKind(
+                                val (_, originLabel) = resolveCourseSourceDisplay(
                                     manual = false,
                                     pluginOverride = false,
                                     aiRecognized = course.aiRecognized,
                                     importOrigin = importOrigin,
                                     sourceName = sourceName,
-                                )
-                                val pluginNamedText = cleanSource?.let { stringResource(R.string.schedule_source_plugin_named, it) }
-                                val genericNamedText = cleanSource?.let { stringResource(R.string.schedule_source_generic_named, it) }
-                                val originLabel = resolveCourseDetailSourceLabel(
-                                    kind = originKind,
-                                    sourceName = sourceName,
-                                    aiLabel = stringResource(R.string.schedule_library_source_ai),
-                                    manualLabel = stringResource(R.string.schedule_source_manual),
-                                    editedLabel = stringResource(R.string.schedule_source_plugin_edited),
-                                    pluginLabel = stringResource(R.string.schedule_source_plugin),
-                                    pluginNamedLabel = { pluginNamedText ?: it },
-                                    genericLabel = stringResource(R.string.schedule_source_generic),
-                                    genericNamedLabel = { genericNamedText ?: it },
                                 )
                                 CourseEditSection(
                                     course = target.initial,
@@ -773,8 +766,21 @@ fun CourseDetailDialog(
                                             todos = remember(memos, course.title) { courseTodosFor(memos, course) },
                                             onSave = onSaveMemo,
                                             classDate = targetDate,
+                                            nextClassDate = remember(course, targetDate, existingCourses, termStartDate,
+                                                temporaryScheduleOverrides, holidayCalendar) {
+                                                targetDate?.let { date ->
+                                                    nextFormalCourseDate(
+                                                        selected = course,
+                                                        after = date,
+                                                        courses = existingCourses,
+                                                        termStartDate = termStartDate,
+                                                        overrides = temporaryScheduleOverrides,
+                                                        holidayCalendar = holidayCalendar,
+                                                    )
+                                                }
+                                            },
                                             readOnly = readOnly,
-                                            today = LocalAppZone.current.today(),
+                                            today = today,
                                         )
                                     }
 
@@ -784,7 +790,7 @@ fun CourseDetailDialog(
                                         CourseAttendanceSection(
                                             course = course,
                                             sessionDate = targetDate,
-                                            today = LocalAppZone.current.today(),
+                                            today = today,
                                             attendance = attendance,
                                             onMark = onMarkAttendance,
                                             onSetAllowance = onSetAbsenceAllowance,
@@ -1229,26 +1235,12 @@ private fun CourseFactsCard(
 ) {
     val scheme = MaterialTheme.colorScheme
     val unset = stringResource(R.string.schedule_metadata_unset)
-    val cleanSource = sourceName?.trim()?.takeIf { it.isNotEmpty() }
-    val sourceKind = resolveCourseDetailSourceKind(
+    val (sourceKind, sourceText) = resolveCourseSourceDisplay(
         manual = manual,
         pluginOverride = pluginOverride,
         aiRecognized = aiRecognized,
         importOrigin = importOrigin,
         sourceName = sourceName,
-    )
-    val pluginNamedText = cleanSource?.let { stringResource(R.string.schedule_source_plugin_named, it) }
-    val genericNamedText = cleanSource?.let { stringResource(R.string.schedule_source_generic_named, it) }
-    val sourceText = resolveCourseDetailSourceLabel(
-        kind = sourceKind,
-        sourceName = sourceName,
-        aiLabel = stringResource(R.string.schedule_library_source_ai),
-        manualLabel = stringResource(R.string.schedule_source_manual),
-        editedLabel = stringResource(R.string.schedule_source_plugin_edited),
-        pluginLabel = stringResource(R.string.schedule_source_plugin),
-        pluginNamedLabel = { pluginNamedText ?: it },
-        genericLabel = stringResource(R.string.schedule_source_generic),
-        genericNamedLabel = { genericNamedText ?: it },
     )
     val seat = if (isExam) {
         details.firstOrNull { it.label.contains("座") || it.label.contains("Seat", ignoreCase = true) }
@@ -1346,7 +1338,7 @@ private fun CourseFactsCard(
                 badge = if (teacherOverridden) stringResource(R.string.schedule_course_override_badge) else null,
             )
             details.filter { it !== seat }.forEach { field ->
-                val isSourceTerm = field.label in setOf("来源学期", "Source Term", "來源學期")
+                val isSourceTerm = field.label in SOURCE_TERM_LABELS
                 DetailRow(
                     icon = if (isSourceTerm) Icons.Rounded.School else Icons.Rounded.Info,
                     title = if (isSourceTerm) stringResource(R.string.schedule_course_detail_source_term) else field.label,
@@ -1887,51 +1879,30 @@ private fun ExamReminderMuteRow(
     }
 }
 
-/** The status badge describes the viewed week, independent of course source. */
 @Composable
-private fun StatusChip(
+private fun SessionStatus(
     activeInVisibleWeek: Boolean?,
     visibleWeekNumber: Int?,
     viewingCurrentWeek: Boolean,
     headerContent: Color,
-    // Resolved holiday or cancellation status takes priority over active-week labeling.
-    notOccurringLabel: String? = null,
+    notOccurringLabel: String?,
 ) {
-    val scheme = MaterialTheme.colorScheme
-    val neutral = scheme.surface.copy(alpha = 0.68f)
-    val label: String
-    val container: Color
-    val content: Color
-    var active = false
-    when {
-        notOccurringLabel != null -> { label = notOccurringLabel; container = neutral; content = headerContent }
-        activeInVisibleWeek == null -> {
-            label = stringResource(R.string.schedule_status_week_unknown); container = neutral; content = headerContent
-        }
-        !activeInVisibleWeek -> {
-            label = if (viewingCurrentWeek || visibleWeekNumber == null) {
-                stringResource(R.string.schedule_status_other_week)
-            } else {
-                stringResource(R.string.schedule_status_week_inactive, visibleWeekNumber)
-            }
-            container = neutral; content = headerContent
-        }
-        else -> {
-            label = if (viewingCurrentWeek || visibleWeekNumber == null) {
-                stringResource(R.string.schedule_status_this_week)
-            } else {
-                stringResource(R.string.schedule_status_week_active, visibleWeekNumber)
-            }
-            container = scheme.primary; content = scheme.onPrimary; active = true
-        }
+    val label = when {
+        notOccurringLabel != null -> notOccurringLabel
+        activeInVisibleWeek == null -> stringResource(R.string.schedule_status_week_unknown)
+        viewingCurrentWeek || visibleWeekNumber == null -> stringResource(
+            if (activeInVisibleWeek) R.string.schedule_status_this_week else R.string.schedule_status_other_week,
+        )
+        else -> stringResource(
+            if (activeInVisibleWeek) R.string.schedule_status_week_active else R.string.schedule_status_week_inactive,
+            visibleWeekNumber,
+        )
     }
-    HeaderPill(
-        text = label,
-        content = content,
-        modifier = Modifier.testTag("course-status-chip"),
-        containerOverride = container,
-        icon = if (active) Icons.Rounded.Check else null,
-    )
+    Row(Modifier.height(with(LocalDensity.current) { HeaderPillHeightSp.toDp() }).testTag("course-status-chip"),
+        horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Rounded.CalendarMonth, null, Modifier.size(16.dp), tint = headerContent)
+        Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = headerContent)
+    }
 }
 
 /** Timetable-level origin for imported courses in [com.x500x.cursimple.core.kernel.model.TermSchedule]. */
@@ -2013,13 +1984,9 @@ private fun CourseTitle(text: String, color: Color, modifier: Modifier) {
 
 private val HeaderPillHeightSp = 28.sp
 
-/**
- * Session count pill: keeps the exact same pill box height as [HeaderPill]/[StatusChip] across
- * all sessions; the second-to-last session enlarges the "n/total" figure, and the final session
- * additionally emphasizes the count in bold error red.
- */
+/** The marker is the selected session's position, not an attendance percentage. */
 @Composable
-private fun SessionProgressPill(
+private fun SessionPosition(
     label: String,
     current: Int,
     total: Int,
@@ -2030,13 +1997,6 @@ private fun SessionProgressPill(
     val pillHeight = with(LocalDensity.current) { HeaderPillHeightSp.toDp() }
     val isFinalSession = emphasis == SessionProgressEmphasis.FinalSession
     val isLastTwoSessions = emphasis != SessionProgressEmphasis.Normal
-    val containerColor = when (emphasis) {
-        SessionProgressEmphasis.FinalSession -> MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
-        SessionProgressEmphasis.SecondToLastSession -> MaterialTheme.colorScheme.surface.copy(alpha = 0.78f)
-        SessionProgressEmphasis.Normal -> MaterialTheme.colorScheme.surface.copy(alpha = 0.62f)
-    }
-    val border = if (isFinalSession) BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)) else null
-    val labelColor = if (isFinalSession) MaterialTheme.colorScheme.error else content
     val countColor = if (isFinalSession) MaterialTheme.colorScheme.error else content
     val countStyle = if (isLastTwoSessions) {
         MaterialTheme.typography.titleMedium.copy(
@@ -2050,35 +2010,15 @@ private fun SessionProgressPill(
             platformStyle = PlatformTextStyle(includeFontPadding = false),
         )
     }
-    Surface(
+    Row(
         modifier = modifier.height(pillHeight).semantics(mergeDescendants = true) {},
-        shape = CircleShape,
-        color = containerColor,
-        border = border,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                ),
-                color = labelColor,
-                fontWeight = if (isFinalSession) FontWeight.Bold else if (isLastTwoSessions) FontWeight.Medium else FontWeight.Normal,
-                maxLines = 1,
-            )
-            Text(
-                text = "$current/$total",
-                style = countStyle,
-                color = countColor,
-                fontWeight = if (isFinalSession) FontWeight.Black else FontWeight.ExtraBold,
-                maxLines = 1,
-                modifier = Modifier.testTag("course-session-progress-count"),
-            )
-        }
+        Text(label, style = MaterialTheme.typography.labelLarge, color = content)
+        Text("$current/$total", style = countStyle, color = countColor,
+            fontWeight = if (isFinalSession) FontWeight.Black else FontWeight.Bold,
+            maxLines = 1, modifier = Modifier.testTag("course-session-progress-count"))
     }
 }
 
@@ -2302,4 +2242,36 @@ private fun CourseColorSheet(
             }
         },
     )
+}
+
+@Composable
+private fun resolveCourseSourceDisplay(
+    manual: Boolean,
+    pluginOverride: Boolean,
+    aiRecognized: Boolean,
+    importOrigin: ScheduleImportOrigin?,
+    sourceName: String?,
+): Pair<CourseDetailSourceKind, String> {
+    val cleanSource = sourceName?.trim()?.takeIf { it.isNotEmpty() }
+    val kind = resolveCourseDetailSourceKind(
+        manual = manual,
+        pluginOverride = pluginOverride,
+        aiRecognized = aiRecognized,
+        importOrigin = importOrigin,
+        sourceName = sourceName,
+    )
+    val pluginNamedText = cleanSource?.let { stringResource(R.string.schedule_source_plugin_named, it) }
+    val genericNamedText = cleanSource?.let { stringResource(R.string.schedule_source_generic_named, it) }
+    val label = resolveCourseDetailSourceLabel(
+        kind = kind,
+        sourceName = sourceName,
+        aiLabel = stringResource(R.string.schedule_library_source_ai),
+        manualLabel = stringResource(R.string.schedule_source_manual),
+        editedLabel = stringResource(R.string.schedule_source_plugin_edited),
+        pluginLabel = stringResource(R.string.schedule_source_plugin),
+        pluginNamedLabel = { pluginNamedText ?: it },
+        genericLabel = stringResource(R.string.schedule_source_generic),
+        genericNamedLabel = { genericNamedText ?: it },
+    )
+    return kind to label
 }

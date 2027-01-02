@@ -69,7 +69,6 @@ import com.x500x.cursimple.core.kernel.model.ScheduleEvent
 import com.x500x.cursimple.feature.plugin.ui.pressFeedback
 import com.x500x.cursimple.feature.plugin.ui.rememberAppHaptics
 import java.time.LocalDate
-import java.time.temporal.ChronoUnit
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import com.x500x.cursimple.feature.plugin.ui.AppDialogTone
 import com.x500x.cursimple.feature.plugin.ui.AppDialogDangerButton
@@ -78,21 +77,6 @@ import com.x500x.cursimple.feature.plugin.ui.AppDialogSecondaryButton
 import kotlin.math.abs
 
 internal enum class LibraryTab { Courses, Events }
-
-/** Next occurrence for sorting; null after every occurrence has passed. */
-internal fun ScheduleEvent.nextOccurrence(today: LocalDate): LocalDate? {
-    val first = localDate ?: return null
-    if (weekDates.isNotEmpty()) return pickedDates.firstOrNull { !it.isBefore(today) }
-    if (!repeatWeekly) return first.takeIf { !it.isBefore(today) }
-    val candidate = if (!first.isBefore(today)) {
-        first
-    } else {
-        val weeks = (ChronoUnit.DAYS.between(first, today) + 6) / 7
-        first.plusWeeks(weeks)
-    }
-    val until = repeatUntil?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-    return candidate.takeIf { until == null || !it.isAfter(until) }
-}
 
 internal enum class EventSourceKind {
     Plugin,
@@ -117,7 +101,7 @@ internal fun matchesEventQuery(event: ScheduleEvent, query: String): Boolean {
 
 internal fun chronologicalLibraryEvents(events: List<ScheduleEvent>, today: LocalDate): List<ScheduleEvent> {
     if (events.size < 2) return events
-    // Resolving recurrence may parse the end date. Do it once per event, outside the comparator.
+    // Resolve each recurrence once, outside the comparator.
     val upcoming = mutableListOf<Pair<LocalDate, ScheduleEvent>>()
     val past = mutableListOf<ScheduleEvent>()
     for (event in events) {

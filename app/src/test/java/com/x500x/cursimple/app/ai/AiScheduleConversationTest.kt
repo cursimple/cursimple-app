@@ -69,6 +69,31 @@ class AiScheduleConversationTest {
         assertEquals(large.takeLast(history.size), history)
     }
 
+    @Test fun `old draft shares the turn and text budgets with newest complete pairs`() {
+        val old = parseAiScheduleTurn("superseded", example)
+        val draft = old.copy(prompt = "current", reply = "d".repeat(5_000))
+        val recent = List(70) { AiScheduleTurn("Question $it", "answer", emptyList(), false) }
+        val turns = listOf(old, draft) + recent
+        val intent = AiChatIntent(aiImportTools)
+        val kept = turns.chatContext("继续修改", intent, newAttachment = false, freshRead = false)
+        assertEquals(listOf(draft) + recent.takeLast(39), kept)
+        val verbose = recent.map { it.copy(reply = "x".repeat(4_000)) }
+        val limited = (listOf(old, draft) + verbose).chatContext("继续修改", intent, false, false)
+        assertEquals(listOf(draft) + verbose.takeLast(4), limited)
+        assertEquals(recent.takeLast(40), recent.chatContext("continue", AiChatIntent(), false, false))
+    }
+
+    @Test fun `private lookups and failed attachments prevent fallback to unrelated older results`() {
+        val ordinary = AiScheduleTurn("question", "answer", emptyList(), false)
+        val schedule = ordinary.copy(reply = "stale", mcpCalls = listOf("get_schedule"))
+        val previousFile = ordinary.copy(reply = "first-file", sourceKey = "first")
+        val privateRead = ordinary.copy(reply = "do not send", mcpCalls = listOf("get_memo"))
+        val failure = ordinary.copy(reply = "error", sourceKey = "second", attachmentFailed = true)
+        val history = listOf(ordinary, schedule, previousFile, privateRead, failure)
+        assertEquals(listOf(ordinary), history.chatContext("continue", AiChatIntent(), false, false))
+        assertEquals(listOf(ordinary), listOf(ordinary, schedule).chatContext("continue", AiChatIntent(), false, true))
+    }
+
     @Test fun `course and period follow ups retain the original scope without enabling writes`() = runBlocking {
         val today = LocalDate.of(2026, 12, 14)
         val previous = AiScheduleTurn("明天第3节是什么课", "Math", emptyList(), false, mcpCalls = listOf("get_schedule"),

@@ -8,7 +8,7 @@ import com.x500x.cursimple.core.kernel.model.TemporaryScheduleOverride
 import com.x500x.cursimple.core.kernel.model.TemporaryScheduleOverrideType
 import com.x500x.cursimple.core.kernel.model.DEFAULT_TERM_WEEK_COUNT
 import com.x500x.cursimple.core.kernel.model.HolidayCalendarSettings
-import com.x500x.cursimple.core.kernel.model.coursesScheduledOn
+import com.x500x.cursimple.core.kernel.model.anyCourseScheduledDuring
 import com.x500x.cursimple.core.kernel.model.endLocalTimeOrNull
 import com.x500x.cursimple.core.kernel.model.moveToNodeRange
 import com.x500x.cursimple.core.kernel.model.startLocalTimeOrNull
@@ -17,15 +17,22 @@ import java.time.LocalDate
 import java.time.temporal.TemporalAdjusters
 import com.x500x.cursimple.core.plugin.ui.PluginTimetableRowSetting
 import com.x500x.cursimple.core.plugin.ui.PluginUiSchema
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 
-internal fun decodePluginTimetableRows(raw: String): Map<String, Map<String, Boolean>> =
-    runCatching { Json.decodeFromString<Map<String, Map<String, Boolean>>>(raw) }.getOrDefault(emptyMap())
+private val pluginTimetableRowsDecoder = SnapshotDecoder(
+    Json,
+    MapSerializer(String.serializer(), MapSerializer(String.serializer(), Boolean.serializer())),
+)
 
-private val rowIdPattern = Regex("[A-Za-z0-9_.-]{1,64}")
+internal fun decodePluginTimetableRows(raw: String): Map<String, Map<String, Boolean>> =
+    if (raw.isBlank()) emptyMap() else pluginTimetableRowsDecoder.decodeOrNull(raw).orEmpty()
+
+internal val pluginTimetableRowIdPattern = Regex("[A-Za-z0-9_.-]{1,64}")
 
 fun validPluginTimetableRows(rows: List<PluginTimetableRowSetting>): List<PluginTimetableRowSetting> = rows.filter {
-    it.id.matches(rowIdPattern) && it.startNode > 0 && it.endNode >= it.startNode && it.slotLabel.isNotBlank()
+    it.id.matches(pluginTimetableRowIdPattern) && it.startNode > 0 && it.endNode >= it.startNode && it.slotLabel.isNotBlank()
 }.distinctBy { it.id }
 
 /** Require a recorded importer or a per-timetable legacy confirmation, plus the complete format. */
@@ -74,7 +81,7 @@ private fun matchesTimetableSlot(actual: ClassSlotTime, expected: ClassSlotTime)
 /** Courses and individual moves force visibility even after imports change a previously empty row. */
 fun pluginRowHasCourses(row: PluginTimetableRowSetting, courses: List<CourseItem>, overrides: List<TemporaryScheduleOverride>,
     termStartDate: LocalDate? = null, maxWeekCount: Int = DEFAULT_TERM_WEEK_COUNT): Boolean {
-    val movedIds = overrides.mapNotNullTo(hashSetOf()) { rule ->
+    val movedIds: Set<String> = if (overrides.isEmpty()) emptySet() else overrides.mapNotNullTo(hashSetOf()) { rule ->
         val range = rule.moveToNodeRange() ?: return@mapNotNullTo null
         rule.moveCourseId?.takeIf { range.first <= row.endNode && range.last >= row.startNode }
     }
@@ -92,10 +99,11 @@ fun pluginRowHasCourses(row: PluginTimetableRowSetting, courses: List<CourseItem
         val fullTerm by lazy(LazyThreadSafetyMode.NONE) { (1..weeks).toList() }
         val bounded = candidates.map { if (it.weeks.isEmpty()) it.copy(weeks = fullTerm) else it }
         val first = termStartDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-        return (0 until weeks * 7).any { day ->
-            coursesScheduledOn(first.plusDays(day.toLong()), bounded, overrides, HolidayCalendarSettings.NONE, termStartDate)
-                .any { it.time.startNode <= row.endNode && it.time.endNode >= row.startNode }
-        }
+        val rowStart = row.startNode
+        val rowEnd = row.endNode
+        return anyCourseScheduledDuring(
+            first, weeks * 7, bounded, overrides, HolidayCalendarSettings.NONE, termStartDate,
+        ) { course -> course.time.startNode <= rowEnd && course.time.endNode >= rowStart }
     }
     if (candidates.any { it.time.startNode <= row.endNode && it.time.endNode >= row.startNode }) return true
     return overrides.any { rule -> rule.type == TemporaryScheduleOverrideType.MoveCourse &&

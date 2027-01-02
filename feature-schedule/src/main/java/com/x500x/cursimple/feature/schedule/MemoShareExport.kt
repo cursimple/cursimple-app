@@ -35,10 +35,10 @@ internal fun buildMemoShareDocument(
 ): MemoShareDocument {
     val res = context.resources
     val locale: Locale = res.configuration.locales[0]
-    fun format(due: LocalDateTime): String {
-        val pattern = context.getString(if (due.year == now.year) R.string.memo_due_pattern else R.string.memo_due_pattern_year)
-        return due.format(DateTimeFormatter.ofPattern(pattern, locale))
-    }
+    val sameYearFormat = DateTimeFormatter.ofPattern(context.getString(R.string.memo_due_pattern), locale)
+    val otherYearFormat = DateTimeFormatter.ofPattern(context.getString(R.string.memo_due_pattern_year), locale)
+    fun format(due: LocalDateTime): String =
+        due.format(if (due.year == now.year) sameYearFormat else otherYearFormat)
     val entries = notes.map { note ->
         val notebook = notebookOf[note.courseKey]
         val priority = when (note.priority) {
@@ -61,7 +61,7 @@ internal fun buildMemoShareDocument(
         )
     }
     if (scopeLabel == null) return MemoShareDocument(title = null, subtitle = null, entries = entries)
-    val stamp = now.format(DateTimeFormatter.ofPattern(context.getString(R.string.memo_due_pattern_year), locale))
+    val stamp = now.format(otherYearFormat)
     return MemoShareDocument(
         title = context.getString(R.string.memo_share_doc_title, scopeLabel),
         subtitle = res.getQuantityString(R.plurals.memo_share_doc_subtitle, entries.size, stamp, entries.size),

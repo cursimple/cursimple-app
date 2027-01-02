@@ -9,6 +9,30 @@ import org.junit.Test
 import java.time.LocalDate
 
 class TemporaryScheduleOverrideTest {
+    @Test fun indexedDaysKeepFirstDuplicateAndMoveIntoHolidaysFromAnotherWeekday() {
+        val monday = LocalDate.of(2026, 12, 28)
+        val target = monday.plusWeeks(1)
+        val one = CourseItem("a", "First", time = CourseTimeSlot(1, 1, 2), weeks = listOf(1))
+        val tuesday = one.copy(id = "b", time = CourseTimeSlot(2, 3, 4), weekTitles = mapOf(1 to "Lab"))
+        val courses = listOf(one.copy(hidden = true), one, one.copy(title = "Duplicate"),
+            one.copy(time = CourseTimeSlot(1, 5, 6)), tuesday, one.copy(id = "placeholder", reminderOnly = true))
+        val swap = TemporaryScheduleOverride("swap", targetDate = monday.plusDays(4).toString(), sourceDate = monday.toString())
+        val move = TemporaryScheduleOverride("move", TemporaryScheduleOverrideType.MoveCourse, target.toString(),
+            monday.plusDays(1).toString(), moveCourseId = "b", moveToStartNode = 3, moveToEndNode = 4)
+        val rules = listOf(swap, move, move.copy(id = "duplicate-move"))
+        val calendar = HolidayCalendarSettings(false, listOf(HolidayCalendarEntry(target.toString())))
+        val index = CourseOccurrenceIndex(courses, null, monday.plusDays(2), rules, calendar)
+        assertEquals(listOf("First", "First"), index.on(monday).map { it.title })
+        assertEquals(listOf(1, 5), index.on(monday.plusDays(4)).map { it.course.time.startNode })
+        assertEquals(emptyList<ScheduledCourseOccurrence>(), index.on(monday.plusDays(1)))
+        assertEquals("Lab", index.on(target).single().title)
+        assertEquals(1, index.on(target).single().sourceWeek)
+        for (offset in -7L..14L) {
+            val date = monday.plusDays(offset)
+            assertEquals(scheduledCourseOccurrencesOn(date, courses, null, monday.plusDays(2), rules, calendar), index.on(date))
+        }
+    }
+
     @Test fun reversedCancellationRangeIncludesBothEndpointsAndHonorsExplicitTarget() {
         val course = CourseItem("1", "课程", time = CourseTimeSlot(1, 3, 4))
         val rule = TemporaryScheduleOverride("cancel", TemporaryScheduleOverrideType.CancelCourse,
@@ -36,6 +60,7 @@ class TemporaryScheduleOverrideTest {
         val actual = scheduledCourseOccurrencesOn(second, courses, null, first, overrides, HolidayCalendarSettings.NONE)
         assertEquals(listOf("swap" to 1, "stay" to 2, "move" to 1), actual.map { it.course.id to it.sourceWeek })
         assertEquals(actual.map { it.course }, coursesScheduledOn(second, courses, overrides, HolidayCalendarSettings.NONE, first))
+        assertEquals(actual, CourseOccurrenceIndex(courses, null, first, overrides, HolidayCalendarSettings.NONE).on(second))
     }
 
     @Test
@@ -384,5 +409,172 @@ class TemporaryScheduleOverrideTest {
         assertEquals(date, resolveTemporaryScheduleSourceDate(date, listOf(move)))
         assertNull(move.makeUpNodeRange())
         assertEquals(5..5, move.moveToNodeRange())
+    }
+
+    @Test
+    fun indexedTermScanMatchesPerDayResolutionForSwapsMovesCancelsAndDuplicateIds() {
+        val first = LocalDate.parse("2026-09-07")
+        val second = first.plusWeeks(1)
+        val duplicate = CourseItem("dup", "重复", time = CourseTimeSlot(1, 1, 2), weeks = listOf(1, 2))
+        val courses = listOf(
+            duplicate,
+            duplicate.copy(title = "后者"),
+            CourseItem("stay", "留下", time = CourseTimeSlot(1, 3, 4), weeks = listOf(2)),
+            CourseItem("move", "挪走", time = CourseTimeSlot(2, 1, 2), weeks = listOf(1)),
+            CourseItem("span", "连堂", time = CourseTimeSlot(7, 1, 2), weeks = listOf(1, 2)),
+            CourseItem("range", "停课", time = CourseTimeSlot(3, 3, 4), weeks = (1..3).toList()),
+        )
+        val overrides = listOf(
+            TemporaryScheduleOverride(
+                "partial", targetDate = second.toString(), sourceDate = "2026-09-13",
+                makeUpStartNode = 1, makeUpEndNode = 2,
+            ),
+            TemporaryScheduleOverride(
+                "legacy", startDate = "2026-09-18", endDate = "2026-09-18", sourceDayOfWeek = 5,
+            ),
+            TemporaryScheduleOverride(
+                "move", TemporaryScheduleOverrideType.MoveCourse, second.toString(), "2026-09-08",
+                moveCourseId = "move", moveToStartNode = 5, moveToEndNode = 6,
+            ),
+            TemporaryScheduleOverride(
+                "move-dup", TemporaryScheduleOverrideType.MoveCourse, second.plusDays(1).toString(), first.toString(),
+                moveCourseId = "dup", moveToStartNode = 4, moveToEndNode = 4,
+            ),
+            TemporaryScheduleOverride(
+                "cancel", TemporaryScheduleOverrideType.CancelCourse,
+                startDate = "2026-09-16", endDate = "2026-09-23",
+                cancelCourseId = "range", cancelStartNode = 3, cancelEndNode = 4,
+            ),
+        )
+        val calendar = HolidayCalendarSettings(
+            entries = listOf(HolidayCalendarEntry(second.plusDays(2).toString(), HolidayEntryKind.Holiday, "校历")),
+        )
+        val query = ScheduledCourseQuery(courses, overrides, first)
+        val occurrenceIndex = CourseOccurrenceIndex(courses, null, first, overrides, calendar)
+        for (offset in 0L..20L) {
+            val date = first.plusDays(offset)
+            val directDay = resolveScheduleDay(date, overrides, calendar)
+            val indexedDay = query.resolve(date, calendar)
+            assertEquals(directDay, indexedDay)
+            assertEquals(directDay, occurrenceIndex.resolve(date))
+            val direct = coursesScheduledOn(date, courses, overrides, calendar, first)
+            assertEquals(direct, query.coursesOn(indexedDay))
+            assertEquals(direct, query.coursesOn(directDay))
+            assertEquals(
+                scheduledCourseOccurrencesOn(date, courses, null, first, overrides, calendar),
+                occurrenceIndex.on(date),
+            )
+            val overlap = direct.any { it.time.startNode <= 4 && it.time.endNode >= 3 }
+            assertEquals(
+                overlap,
+                anyCourseScheduledDuring(date, 1, courses, overrides, calendar, first) {
+                    it.time.startNode <= 4 && it.time.endNode >= 3
+                },
+            )
+        }
+    }
+
+    @Test
+    fun adjustmentIndexKeepsLastMakeupAndDoesNotDropLongCancels() {
+        val nationalDay = LocalDate.of(2026, 10, 1)
+        val calendar = HolidayCalendarSettings()
+        val sourceless = TemporaryScheduleOverride(id = "sourceless", targetDate = nationalDay.toString())
+        val sourcelessDay = ScheduleAdjustmentIndex(listOf(sourceless)).resolve(nationalDay, calendar)
+        assertEquals(resolveScheduleDay(nationalDay, listOf(sourceless), calendar), sourcelessDay)
+        assertTrue(sourcelessDay.isHoliday)
+
+        val date = LocalDate.of(2026, 5, 6)
+        val explicitSource = date.minusDays(1)
+        val explicit = TemporaryScheduleOverride(
+            id = "explicit",
+            targetDate = date.toString(),
+            sourceDate = explicitSource.toString(),
+        )
+        val legacy = TemporaryScheduleOverride(
+            id = "legacy",
+            startDate = date.minusDays(1).toString(),
+            endDate = date.plusDays(1).toString(),
+            sourceDayOfWeek = if (explicitSource.dayOfWeek.value == 1) 3 else 1,
+        )
+        val none = HolidayCalendarSettings.NONE
+        val explicitThenLegacy = listOf(explicit, legacy)
+        val legacyThenExplicit = listOf(legacy, explicit)
+        val laterLegacy = ScheduleAdjustmentIndex(explicitThenLegacy).resolve(date, none)
+        val laterExplicit = ScheduleAdjustmentIndex(legacyThenExplicit).resolve(date, none)
+        assertEquals(resolveScheduleDay(date, explicitThenLegacy, none), laterLegacy)
+        assertEquals(resolveScheduleDay(date, legacyThenExplicit, none), laterExplicit)
+        assertTrue(laterLegacy.sourceDate != laterExplicit.sourceDate)
+
+        val start = LocalDate.of(2020, 1, 1)
+        val end = start.plusDays(900)
+        val mid = start.plusDays(10)
+        val longCancel = TemporaryScheduleOverride(
+            id = "long",
+            type = TemporaryScheduleOverrideType.CancelCourse,
+            startDate = start.toString(),
+            endDate = end.toString(),
+            cancelCourseId = "a",
+            cancelStartNode = 1,
+            cancelEndNode = 2,
+        )
+        val point = TemporaryScheduleOverride(
+            id = "point",
+            type = TemporaryScheduleOverrideType.CancelCourse,
+            targetDate = mid.toString(),
+            cancelCourseId = "b",
+            cancelStartNode = 1,
+            cancelEndNode = 1,
+        )
+        val move = TemporaryScheduleOverride(
+            id = "move",
+            type = TemporaryScheduleOverrideType.MoveCourse,
+            sourceDate = mid.toString(),
+            targetDate = mid.plusDays(1).toString(),
+            moveCourseId = "c",
+            moveToStartNode = 1,
+            moveToEndNode = 1,
+        )
+        val sameDayMove = move.copy(id = "same", targetDate = mid.toString())
+        val samples = listOf(mid, mid.plusDays(1), start, end, end.plusDays(1))
+        for (rules in listOf(listOf(longCancel, point, move), listOf(point, longCancel, move), listOf(move, longCancel), listOf(sameDayMove))) {
+            val index = ScheduleAdjustmentIndex(rules)
+            for (sample in samples) {
+                assertEquals(rules.filter { it.changesIndividualCoursesOn(sample) }, index.rulesTouching(sample))
+                assertEquals(rules.any { it.changesIndividualCoursesOn(sample) }, index.changesOn(sample))
+                assertEquals(resolveScheduleDay(sample, rules, none), index.resolve(sample, none))
+            }
+        }
+        val course = CourseItem("a", "甲", time = CourseTimeSlot(mid.dayOfWeek.value, 1, 2))
+        assertEquals(1, scheduledCourseOccurrencesOn(mid, listOf(course), null, mid, emptyList(), none).size)
+        assertEquals(
+            scheduledCourseOccurrencesOn(mid, listOf(course), null, mid, listOf(longCancel), none),
+            CourseOccurrenceIndex(listOf(course), null, mid, listOf(longCancel), none).on(mid),
+        )
+        assertTrue(scheduledCourseOccurrencesOn(mid, listOf(course), null, mid, listOf(longCancel), none).isEmpty())
+    }
+
+    @Test fun forEachTargetDateMatchesTargetDatesIncludingClippedAndEmptyRanges() {
+        val span = TemporaryScheduleOverride(
+            id = "span",
+            type = TemporaryScheduleOverrideType.CancelCourse,
+            startDate = "2026-03-10",
+            endDate = "2026-03-01",
+        )
+        val from = LocalDate.of(2026, 3, 4)
+        val through = LocalDate.of(2026, 3, 8)
+        val visited = ArrayList<LocalDate>()
+        span.forEachTargetDate(from, through) { visited.add(it) }
+        assertEquals(span.targetDates(from, through), visited)
+        assertEquals((0..4).map { from.plusDays(it.toLong()) }, visited)
+        val point = TemporaryScheduleOverride(id = "point", targetDate = from.toString())
+        assertEquals(listOf(from), point.targetDates(from, through))
+        val noneVisited = ArrayList<LocalDate>()
+        TemporaryScheduleOverride(id = "open").forEachTargetDate { noneVisited.add(it) }
+        assertEquals(emptyList<LocalDate>(), noneVisited)
+        assertEquals(
+            listOf(LocalDate.of(2026, 3, 9), LocalDate.of(2026, 3, 10)),
+            span.targetDates(through.plusDays(1), through.plusDays(2)),
+        )
+        assertEquals(emptyList<LocalDate>(), span.targetDates(LocalDate.of(2026, 3, 11), LocalDate.of(2026, 3, 12)))
     }
 }

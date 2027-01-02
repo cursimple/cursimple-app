@@ -1,11 +1,27 @@
 package com.x500x.cursimple.feature.schedule.sharing
 
-import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
-import com.google.zxing.MultiFormatReader
+import com.google.zxing.LuminanceSource
 import com.google.zxing.PlanarYUVLuminanceSource
+import com.google.zxing.ReaderException
 import com.google.zxing.common.HybridBinarizer
+import com.google.zxing.qrcode.QRCodeReader
+
+private val qrHints = mapOf(DecodeHintType.TRY_HARDER to true, DecodeHintType.CHARACTER_SET to "UTF-8")
+
+internal fun decodeQrSource(source: LuminanceSource): String? {
+    val reader = QRCodeReader()
+    fun read(input: LuminanceSource): String? = try {
+        reader.decode(BinaryBitmap(HybridBinarizer(input)), qrHints).text
+    } catch (_: ReaderException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        // Malformed bit streams can request more bits than are left in the payload.
+        null
+    }
+    return read(source) ?: read(source.invert())
+}
 
 /** Outside pixels never enter the binarizer. */
 fun decodeQrLuminance(
@@ -14,12 +30,6 @@ fun decodeQrLuminance(
     height: Int,
     region: QrPixelRegion = QrPixelRegion(0, 0, width, height),
 ): String? {
-    val reader = MultiFormatReader().apply {
-        setHints(mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
-            DecodeHintType.TRY_HARDER to true, DecodeHintType.CHARACTER_SET to "UTF-8"))
-    }
-    val source = PlanarYUVLuminanceSource(bytes, width, height,
-        region.left, region.top, region.width, region.height, false)
-    return runCatching { reader.decodeWithState(BinaryBitmap(HybridBinarizer(source))).text }.getOrNull()
-        ?: runCatching { reader.decodeWithState(BinaryBitmap(HybridBinarizer(source.invert()))).text }.getOrNull()
+    return decodeQrSource(PlanarYUVLuminanceSource(bytes, width, height,
+        region.left, region.top, region.width, region.height, false))
 }

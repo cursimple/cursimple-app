@@ -9,13 +9,13 @@ import com.x500x.cursimple.core.kernel.model.CourseItem
 import com.x500x.cursimple.core.kernel.model.HolidayCalendarSettings
 import com.x500x.cursimple.core.kernel.model.TemporaryScheduleOverride
 import com.x500x.cursimple.core.kernel.model.TermTimingProfile
+import com.x500x.cursimple.core.kernel.model.ScheduleAdjustmentIndex
 import com.x500x.cursimple.core.kernel.model.isActiveInTermWeekNumber
 import com.x500x.cursimple.core.kernel.model.coursesMovedTo
 import com.x500x.cursimple.core.kernel.model.endLocalTimeOrNull
-import com.x500x.cursimple.core.kernel.model.isCourseMovedAwayFrom
+import com.x500x.cursimple.core.kernel.model.courseIdMovedAwayOn
 import com.x500x.cursimple.core.kernel.model.isCourseTemporarilyCancelled
 import com.x500x.cursimple.core.kernel.model.isTermWeekNumberStarted
-import com.x500x.cursimple.core.kernel.model.resolveScheduleDay
 import com.x500x.cursimple.core.kernel.model.resolveTermWeekNumber
 import com.x500x.cursimple.core.kernel.model.startLocalTimeOrNull
 import com.x500x.cursimple.core.kernel.model.typedClock
@@ -57,38 +57,58 @@ fun resolveClassBlocks(
     overrides: List<TemporaryScheduleOverride>,
     holidayCalendar: HolidayCalendarSettings,
     mergeGapMinutes: Long = DEFAULT_CLASS_BLOCK_MERGE_GAP_MINUTES,
+    adjustments: ScheduleAdjustmentIndex? = null,
 ): List<ClassBlock> {
-    val day = resolveScheduleDay(date, overrides, holidayCalendar)
+    val index = adjustments ?: ScheduleAdjustmentIndex(overrides)
+    val day = index.resolve(date, holidayCalendar)
     val termWeek = resolveTermWeekNumber(termStart, day.sourceDate)
     if (!isTermWeekNumberStarted(termWeek)) return emptyList()
-    val movedIn = coursesMovedTo(
-        date = date,
-        overrides = overrides,
-        courseById = { id -> courses.firstOrNull { it.id == id } },
-        isOriginallyActive = { course, from ->
-            course.isActiveInTermWeekNumber(resolveTermWeekNumber(termStart, from))
-        },
-    )
-    if (day.isHoliday) {
-        return mergeClassBlocks(
-            movedIn
-                .filterNot { isCourseTemporarilyCancelled(date, it, overrides) }
-                .mapNotNull { course -> course.classInterval(timingProfile)?.toBlockOn(date) },
-            mergeGapMinutes,
+    val dayRules = index.rulesTouching(date)
+    val movedIn = if (dayRules.isEmpty()) emptyList() else {
+        var courseById: HashMap<String, CourseItem>? = null
+        coursesMovedTo(
+            date = date,
+            overrides = dayRules,
+            courseById = { id ->
+                val map = courseById ?: HashMap<String, CourseItem>(courses.size).also { built ->
+                    for (course in courses) if (course.id !in built) built[course.id] = course
+                    courseById = built
+                }
+                map[id]
+            },
+            isOriginallyActive = { course, from ->
+                course.isActiveInTermWeekNumber(resolveTermWeekNumber(termStart, from))
+            },
         )
     }
-    val intervals = courses
-        .asSequence()
-        // Per-course source-day resolution handles mixed schedules after partial swaps.
-        .filter { course ->
-            val source = day.sourceDateFor(course) ?: return@filter false
-            course.isActiveInTermWeekNumber(if (source == day.sourceDate) termWeek else resolveTermWeekNumber(termStart, source))
+    if (day.isHoliday) {
+        if (movedIn.isEmpty()) return emptyList()
+        val holidayBlocks = ArrayList<ClassBlock>(movedIn.size)
+        for (course in movedIn) {
+            if (!isCourseTemporarilyCancelled(date, course, dayRules)) {
+                course.classInterval(timingProfile)?.toBlockOn(date)?.let(holidayBlocks::add)
+            }
         }
-        .filterNot { isCourseMovedAwayFrom(date, it, overrides) }
-        .plus(movedIn)
-        .filterNot { isCourseTemporarilyCancelled(date, it, overrides) }
-        .mapNotNull { course -> course.classInterval(timingProfile)?.toBlockOn(date) }
-        .toList()
+        return mergeClassBlocks(holidayBlocks, mergeGapMinutes)
+    }
+    val movedAwayIds: Set<String> = if (dayRules.isEmpty()) emptySet() else buildSet {
+        for (rule in dayRules) rule.courseIdMovedAwayOn(date)?.let { add(it) }
+    }
+    val ownWeek = if (day.makeUpNodeRange == null) termWeek else resolveTermWeekNumber(termStart, date)
+    val intervals = ArrayList<ClassBlock>()
+    for (course in courses) {
+        // Per-course source-day resolution handles mixed schedules after partial swaps.
+        val source = day.sourceDateFor(course) ?: continue
+        if (course.id in movedAwayIds) continue
+        if (!course.isActiveInTermWeekNumber(if (source == day.sourceDate) termWeek else ownWeek)) continue
+        if (dayRules.isNotEmpty() && isCourseTemporarilyCancelled(date, course, dayRules)) continue
+        course.classInterval(timingProfile)?.toBlockOn(date)?.let(intervals::add)
+    }
+    for (course in movedIn) {
+        if (!isCourseTemporarilyCancelled(date, course, dayRules)) {
+            course.classInterval(timingProfile)?.toBlockOn(date)?.let(intervals::add)
+        }
+    }
     return mergeClassBlocks(intervals, mergeGapMinutes)
 }
 
@@ -118,12 +138,14 @@ fun mergeClassBlocks(
 fun activeClassBlockAt(now: LocalDateTime, blocks: List<ClassBlock>): ClassBlock? =
     blocks.firstOrNull { !now.isBefore(it.start) && now.isBefore(it.end) }
 
-fun nextClassBoundaryAfter(now: LocalDateTime, blocks: List<ClassBlock>): LocalDateTime? =
-    blocks
-        .asSequence()
-        .flatMap { sequenceOf(it.start, it.end) }
-        .filter { it.isAfter(now) }
-        .minOrNull()
+fun nextClassBoundaryAfter(now: LocalDateTime, blocks: List<ClassBlock>): LocalDateTime? {
+    var best: LocalDateTime? = null
+    for (block in blocks) {
+        if (block.start.isAfter(now) && (best == null || block.start.isBefore(best))) best = block.start
+        if (block.end.isAfter(now) && (best == null || block.end.isBefore(best))) best = block.end
+    }
+    return best
+}
 
 /** Restore whenever disabled or outside class while a saved state exists. */
 fun decideAutoSilence(

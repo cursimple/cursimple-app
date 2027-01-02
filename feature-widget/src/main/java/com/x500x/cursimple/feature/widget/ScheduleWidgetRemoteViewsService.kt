@@ -7,7 +7,6 @@ import android.view.View
 import android.widget.RemoteViews
 import android.widget.RemoteViewsService
 import androidx.core.content.ContextCompat
-import com.x500x.cursimple.core.data.ThemeAccent
 import com.x500x.cursimple.core.data.widget.WidgetThemePreferences
 import com.x500x.cursimple.core.kernel.model.CourseEndWarning
 import kotlinx.coroutines.Dispatchers
@@ -29,7 +28,6 @@ private class ScheduleCourseListFactory(
 ) : RemoteViewsService.RemoteViewsFactory {
     private var context: Context = appContext.widgetLocaleContext()
     private var rows: List<ScheduleWidgetCourseRow> = emptyList()
-    private var themeAccent: ThemeAccent = ThemeAccent.Green
     private var widgetTheme: WidgetThemePreferences = WidgetThemePreferences()
 
     override fun onCreate() = Unit
@@ -42,7 +40,6 @@ private class ScheduleCourseListFactory(
             }
         }.onSuccess { day ->
             rows = day.rows
-            themeAccent = day.themeAccent
             widgetTheme = day.widgetTheme
         }
     }
@@ -56,7 +53,7 @@ private class ScheduleCourseListFactory(
     override fun getViewAt(position: Int): RemoteViews {
         val rowData = rows.getOrNull(position)
             ?: return RemoteViews(context.packageName, R.layout.widget_schedule_course_row_surface)
-        return buildScheduleCourseRow(context, rowData, themeAccent, widgetTheme)
+        return buildScheduleCourseRow(context, rowData, widgetTheme)
     }
 
     override fun getLoadingView(): RemoteViews? = null
@@ -73,7 +70,6 @@ private class ScheduleCourseListFactory(
 internal fun buildScheduleCourseRow(
     context: Context,
     rowData: ScheduleWidgetCourseRow,
-    themeAccent: ThemeAccent,
     widgetTheme: WidgetThemePreferences,
 ): RemoteViews {
     val row = RemoteViews(context.packageName, R.layout.widget_schedule_course_row_surface)
@@ -154,20 +150,4 @@ internal fun buildScheduleCourseRow(
         listOf(R.id.course_nodes, R.id.course_time, R.id.course_subtitle).forEach { row.setTextColor(it, 0xFFCAC4D0.toInt()) }
     }
     return row
-}
-
-internal fun widgetRowBackground(accent: ThemeAccent): Int = when (accent) {
-    ThemeAccent.Green, ThemeAccent.Custom -> R.drawable.widget_bg_surface_green_clickable
-    ThemeAccent.Blue -> R.drawable.widget_bg_surface_blue_clickable
-    ThemeAccent.Purple -> R.drawable.widget_bg_surface_purple_clickable
-    ThemeAccent.Orange -> R.drawable.widget_bg_surface_orange_clickable
-    ThemeAccent.Pink -> R.drawable.widget_bg_surface_pink_clickable
-}
-
-internal fun widgetRowVariantBackground(accent: ThemeAccent): Int = when (accent) {
-    ThemeAccent.Green, ThemeAccent.Custom -> R.drawable.widget_bg_surface_variant_green_clickable
-    ThemeAccent.Blue -> R.drawable.widget_bg_surface_variant_blue_clickable
-    ThemeAccent.Purple -> R.drawable.widget_bg_surface_variant_purple_clickable
-    ThemeAccent.Orange -> R.drawable.widget_bg_surface_variant_orange_clickable
-    ThemeAccent.Pink -> R.drawable.widget_bg_surface_variant_pink_clickable
 }

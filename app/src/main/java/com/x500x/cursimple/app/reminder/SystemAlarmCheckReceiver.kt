@@ -60,6 +60,7 @@ class SystemAlarmEnvironmentReceiver : BroadcastReceiver() {
             when (action) {
                 Intent.ACTION_BOOT_COMPLETED,
                 Intent.ACTION_LOCKED_BOOT_COMPLETED,
+                Intent.ACTION_USER_UNLOCKED,
                 Intent.ACTION_MY_PACKAGE_REPLACED,
                 Intent.ACTION_LOCALE_CHANGED,
                 ACTION_QUICKBOOT_POWERON,

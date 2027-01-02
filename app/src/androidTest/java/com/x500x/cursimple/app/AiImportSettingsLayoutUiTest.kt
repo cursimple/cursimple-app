@@ -190,6 +190,13 @@ class AiImportSettingsLayoutUiTest {
         compose.onNodeWithContentDescription(text(R.string.main_open_drawer)).performClick()
         compose.onNodeWithTag("drawer-ai").performScrollTo().assertIsDisplayed()
         capture("drawer")
+        val config = compose.activity.resources.configuration
+        if (config.screenHeightDp >= 700 && config.screenWidthDp >= 320 && config.fontScale <= 1.3f) {
+            val theme = compose.onNodeWithText(text(R.string.main_drawer_theme_shortcut)).assertIsDisplayed()
+            val background = compose.onNodeWithText(text(R.string.main_drawer_background_shortcut)).assertIsDisplayed()
+            assertEquals(theme.fetchSemanticsNode().boundsInRoot.top, background.fetchSemanticsNode().boundsInRoot.top, 1f)
+            compose.onNodeWithText(text(R.string.main_drawer_update_shortcut)).assertIsDisplayed()
+        }
         compose.onNodeWithTag("drawer-ai").performClick()
         startFreshConversation()
         capture("assistant")

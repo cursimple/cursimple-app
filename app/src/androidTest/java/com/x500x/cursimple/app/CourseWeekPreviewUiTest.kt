@@ -8,8 +8,12 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.test.platform.app.InstrumentationRegistry
 import com.x500x.cursimple.R
 import com.x500x.cursimple.app.theme.ClassScheduleTheme
@@ -20,6 +24,7 @@ import com.x500x.cursimple.core.kernel.model.CourseItem
 import com.x500x.cursimple.core.kernel.model.CourseTimeSlot
 import com.x500x.cursimple.core.kernel.model.courseWeekPreview
 import com.x500x.cursimple.core.kernel.time.BeijingTime
+import com.x500x.cursimple.feature.schedule.R as ScheduleR
 import com.x500x.cursimple.feature.schedule.ScheduleScreen
 import com.x500x.cursimple.feature.schedule.ScheduleUiState
 import com.x500x.cursimple.feature.schedule.ScheduleViewMode
@@ -56,6 +61,46 @@ class CourseWeekPreviewUiTest {
         compose.onNodeWithText("4").assertDoesNotExist()
         compose.onNodeWithText("2").performClick()
         compose.runOnIdle { assertEquals(4, pickedWeek) }
+    }
+
+    @Test
+    fun emptyDayViewSwipesBothWaysAndReturnsToToday() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val today = BeijingTime.today()
+        var dayOffset by mutableIntStateOf(0)
+        compose.setContent {
+            ClassScheduleTheme(themeMode = ThemeMode.Light) {
+                ScheduleScreen(
+                    state = ScheduleUiState(initialized = true),
+                    viewMode = ScheduleViewMode.Day,
+                    dayOffset = dayOffset,
+                    onDayOffsetChange = { dayOffset = it },
+                    onResetDay = { dayOffset = 0 },
+                    onCreateCourseReminder = { _, _, _ -> },
+                    onMuteExamReminder = {}, onRestoreExamReminder = {},
+                    onRemoveReminderRule = {}, onRemoveManualCourse = {},
+                    onCreateBulkReminder = { _, _, _ -> },
+                    onPrevWeek = {}, onNextWeek = {}, onPrevDay = {}, onNextDay = {},
+                    onOpenPluginMarket = {},
+                )
+            }
+        }
+        fun assertDate(offset: Int) {
+            val date = today.plusDays(offset.toLong())
+            compose.onNodeWithText(context.getString(ScheduleR.string.schedule_month_day, date.monthValue, date.dayOfMonth))
+                .assertIsDisplayed()
+            compose.runOnIdle { assertEquals(offset, dayOffset) }
+        }
+        val pager = compose.onNodeWithTag("schedule-day-pager")
+        assertDate(0)
+        pager.performTouchInput { swipeLeft(durationMillis = 450) }
+        assertDate(1)
+        pager.performTouchInput { swipeRight(durationMillis = 450) }
+        assertDate(0)
+        pager.performTouchInput { swipeRight(durationMillis = 450) }
+        assertDate(-1)
+        compose.onNodeWithText(context.getString(ScheduleR.string.schedule_back_to_today)).performClick()
+        assertDate(0)
     }
 
     @Test
@@ -108,6 +153,11 @@ class CourseWeekPreviewUiTest {
             dayOffset = firstTuesdayOffset
             viewMode = ScheduleViewMode.Day
         }
+        compose.onNodeWithText("Physics Lab").assertIsDisplayed()
+        val pager = compose.onNodeWithTag("schedule-day-pager")
+        pager.performTouchInput { swipeLeft(durationMillis = 450) }
+        compose.runOnIdle { assertEquals(firstTuesdayOffset + 1, dayOffset) }
+        pager.performTouchInput { swipeRight(durationMillis = 450) }
         compose.onNodeWithText("Physics Lab").assertIsDisplayed()
         compose.runOnIdle { dayOffset = firstTuesdayOffset + 7 }
         compose.onNodeWithText("Workshop").assertIsDisplayed()

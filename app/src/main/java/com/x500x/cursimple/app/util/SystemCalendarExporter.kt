@@ -256,13 +256,6 @@ object SystemCalendarExporter {
         }
     }
 
-    /** Compatibility write delegate that uses incremental sync. */
-    fun write(
-        context: Context,
-        calendarId: Long,
-        plan: SchedulePlan,
-        zone: ZoneId,
-    ): SystemCalendarWriteResult = sync(context, calendarId, plan, zone)
 
     /**
      * Completely clear all CurSimple-managed events from the calendar:
@@ -288,8 +281,6 @@ object SystemCalendarExporter {
             SystemCalendarUndoResult.Failed(e.message)
         }
     }
-
-    fun undo(context: Context): SystemCalendarUndoResult = clearAll(context, null)
 
     private fun Context.eventDescription(course: CourseItem, slotLabel: String?): String {
         val parts = mutableListOf<String>()

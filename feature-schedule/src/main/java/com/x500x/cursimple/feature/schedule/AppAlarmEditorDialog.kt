@@ -737,9 +737,12 @@ internal fun alarmAlertModeLabelRes(mode: AlarmAlertMode?): Int = when (mode) {
 @Composable
 internal fun formatPickerDate(date: LocalDate): String {
     val locale = LocalConfiguration.current.locales[0]
-    val day = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale).format(date)
-    val weekday = date.dayOfWeek.getDisplayName(TextStyle.SHORT, locale)
-    return "$day $weekday"
+    val formatter = androidx.compose.runtime.remember(locale) {
+        DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale)
+    }
+    return androidx.compose.runtime.remember(date, locale, formatter) {
+        "${formatter.format(date)} ${date.dayOfWeek.getDisplayName(TextStyle.SHORT, locale)}"
+    }
 }
 
 @Composable

@@ -22,10 +22,11 @@ class PluginRuntimeRetryTest {
                 ctx.schedule.commit({termId:'test-term'});
             }""")
         val normal = File(folder, "normal.js").apply { writeText(buildPluginRuntimeScript(request, request.startUrl)) }
+        val replaced = File(folder, "replaced.js").apply { writeText(buildPluginRuntimeScript(request, request.startUrl + "!detail")) }
         val forced = File(folder, "forced.js").apply { writeText(buildPluginRuntimeScript(request, request.startUrl, force = true)) }
         val legacy = File(folder, "legacy.js").apply { writeText(buildPluginRuntimeScript(request.copy(retryIncompleteAfterMs = null), request.startUrl)) }
         val runner = File("src/test/resources/plugin-runtime-retry.mjs")
-        val process = ProcessBuilder("node", runner.absolutePath, normal.absolutePath, forced.absolutePath, legacy.absolutePath)
+        val process = ProcessBuilder("node", runner.absolutePath, normal.absolutePath, forced.absolutePath, legacy.absolutePath, replaced.absolutePath)
             .redirectErrorStream(true).start()
         val completed = process.waitFor(20, TimeUnit.SECONDS)
         if (!completed) process.destroyForcibly()

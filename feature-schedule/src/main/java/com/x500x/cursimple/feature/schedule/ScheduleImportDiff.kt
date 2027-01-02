@@ -19,27 +19,33 @@ data class ScheduleImportDiff(
  * as removal and addition.
  */
 fun diffSchedules(current: TermSchedule?, incoming: TermSchedule?): ScheduleImportDiff {
-    val before = current.visibleCourses().groupingBy { it.identity() }.eachCount()
-    val after = incoming.visibleCourses().groupingBy { it.identity() }.eachCount()
+    val currentPairs = current.visibleCourses().map { it to it.identity() }
+    val incomingPairs = incoming.visibleCourses().map { it to it.identity() }
+    val before = currentPairs.groupingBy { it.second }.eachCount()
+    val after = incomingPairs.groupingBy { it.second }.eachCount()
 
     val added = mutableListOf<CourseItem>()
     val removed = mutableListOf<CourseItem>()
+    val addedCounts = HashMap<String, Int>()
+    val removedCounts = HashMap<String, Int>()
     var kept = 0
 
-    incoming.visibleCourses().forEach { course ->
-        val identity = course.identity()
+    for ((course, identity) in incomingPairs) {
         val surplus = after.getValue(identity) - (before[identity] ?: 0)
-        if (surplus > 0 && added.count { it.identity() == identity } < surplus) {
+        val count = addedCounts[identity] ?: 0
+        if (surplus > 0 && count < surplus) {
             added += course
+            addedCounts[identity] = count + 1
         } else {
             kept++
         }
     }
-    current.visibleCourses().forEach { course ->
-        val identity = course.identity()
-        val shortfall = (before.getValue(identity)) - (after[identity] ?: 0)
-        if (shortfall > 0 && removed.count { it.identity() == identity } < shortfall) {
+    for ((course, identity) in currentPairs) {
+        val shortfall = before.getValue(identity) - (after[identity] ?: 0)
+        val count = removedCounts[identity] ?: 0
+        if (shortfall > 0 && count < shortfall) {
             removed += course
+            removedCounts[identity] = count + 1
         }
     }
 

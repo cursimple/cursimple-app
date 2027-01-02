@@ -33,10 +33,10 @@ internal class DiagnosticJournal(logFile: File) : Closeable {
         }
     }
 
-    fun append(entries: List<String>, autoCleanup: Boolean) {
+    fun append(entries: List<String>, autoCleanup: Boolean?) {
         database.transaction {
             insert(entries)
-            if (autoCleanup) trim()
+            if (autoCleanup == true) trim()
         }
     }
 
@@ -54,15 +54,28 @@ internal class DiagnosticJournal(logFile: File) : Closeable {
         database.execSQL("DELETE FROM records WHERE id <= (SELECT MAX(id) FROM records) - $MAX_ENTRIES")
     }
 
-    fun recent(maxChars: Int): List<String> =
-        database.rawQuery("SELECT entry FROM records ORDER BY id DESC", null).use { cursor ->
-            recentEntries(maxChars) { if (cursor.moveToNext()) cursor.getString(0) else null }
+    fun recent(maxChars: Int): List<String> = recentEntries(maxChars) { accept ->
+        // SQLiteCursor counts the full result on first access. Stop paging at the export limit.
+        var through = Long.MAX_VALUE
+        while (true) {
+            database.rawQuery(
+                "SELECT id, entry FROM records WHERE id <= ? ORDER BY id DESC LIMIT $PAGE_SIZE",
+                arrayOf(through.toString()),
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    if (!accept(cursor.getString(1))) return@recentEntries
+                    if (cursor.position == PAGE_SIZE - 1) through = cursor.getLong(0) - 1
+                }
+                if (cursor.count < PAGE_SIZE) return@recentEntries
+            }
         }
+    }
 
     override fun close() = database.close()
 
     companion object {
         const val MAX_ENTRIES = 10_000
+        private const val PAGE_SIZE = 256
         private val header = Regex("""^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z? (?:[VDIWEA]|\d+)/""")
 
         fun databaseFile(logFile: File): File = logFile.resolveSibling("${logFile.name}.db")
@@ -83,17 +96,18 @@ internal class DiagnosticJournal(logFile: File) : Closeable {
             }
         }
 
-        fun recentEntries(maxChars: Int, next: () -> String?): List<String> {
+        fun recentEntries(maxChars: Int, readNewestFirst: ((String) -> Boolean) -> Unit): List<String> {
             val entries = ArrayList<String>()
             var remaining = maxChars
-            while (true) {
-                val entry = next() ?: break
+            readNewestFirst { entry ->
                 if (entry.length > remaining) {
                     entries.add("# Earlier diagnostics omitted due to the export size limit.\n")
-                    break
+                    false
+                } else {
+                    entries.add(entry)
+                    remaining -= entry.length
+                    true
                 }
-                entries.add(entry)
-                remaining -= entry.length
             }
             entries.reverse()
             return entries

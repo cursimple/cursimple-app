@@ -19,17 +19,23 @@ data class VendorCourseSnapshot(val generatedAt: Long = 0, val zone: String = "A
 internal fun vendorCourses(
     date: LocalDate, courses: List<CourseItem>, timing: TermTimingProfile?, termStart: LocalDate?,
     overrides: List<TemporaryScheduleOverride>, holidays: HolidayCalendarSettings, zone: ZoneId,
-): List<VendorCourse> = (0L..1L).flatMap { offset ->
-    scheduledCourseOccurrencesOn(date.plusDays(offset), courses, timing, termStart, overrides, holidays).mapNotNull { occurrence ->
-        val start = occurrence.start ?: return@mapNotNull null
-        val end = occurrence.end ?: return@mapNotNull null
-        val course = occurrence.course
-        VendorCourse(course.id.take(160), occurrence.date.toString(), course.title.take(120), occurrence.location.take(160), occurrence.teacher.take(80),
-            occurrence.date.atTime(start).atZone(zone).toInstant().toEpochMilli(),
-            occurrence.date.atTime(end).atZone(zone).toInstant().toEpochMilli(), course.time.startNode, course.time.endNode,
-            occurrence.sourceWeek ?: 0)
-    }
-}.filter { it.title.isNotBlank() }.take(80)
+): List<VendorCourse> {
+    val index = CourseOccurrenceIndex(courses, timing, termStart, overrides, holidays)
+    return (0L..1L).flatMap { offset ->
+        index.on(date.plusDays(offset)).mapNotNull { occurrence ->
+            val start = occurrence.start ?: return@mapNotNull null
+            val end = occurrence.end ?: return@mapNotNull null
+            val course = occurrence.course
+            VendorCourse(
+                course.id.take(160), occurrence.date.toString(), course.title.take(120),
+                occurrence.location.take(160), occurrence.teacher.take(80),
+                occurrence.date.atTime(start).atZone(zone).toInstant().toEpochMilli(),
+                occurrence.date.atTime(end).atZone(zone).toInstant().toEpochMilli(),
+                course.time.startNode, course.time.endNode, occurrence.sourceWeek ?: 0,
+            )
+        }
+    }.filter { it.title.isNotBlank() }.take(80)
+}
 
 internal fun vendorCourseLink(packageName: String, course: VendorCourse? = null): String =
     "cursimple://$packageName/schedule" + (course?.let { "?date=${it.date}" } ?: "")

@@ -135,12 +135,7 @@ class CrowdedDayUiQaTest {
         assertEquals("the dialog lists everything that is not a card", 10 - cards, rows)
     }
 
-    /**
-     * A course that does not run this week must not borrow today's clock: the folded list greys it,
-     * labels it "not this week" instead of a countdown, names the weeks it does run, and keeps it
-     * below the courses that do run.
-     */
-    @Test fun foldedCoursesFromOtherWeeksAreGreyAndSortLast() {
+    @Test fun onlyCurrentCoursesUseOverflowAndFreeDaysKeepOtherWeeks() {
         assumeTrue(args.getString("crowdedQa") == "true")
         val crowdedMorning = listOf(
             course("run1", "汇编语言", 1, 1, 2),
@@ -162,29 +157,16 @@ class CrowdedDayUiQaTest {
             courseList = crowdedMorning + otherWeekOnly,
         )
         val chipList = chips()
-        assertEquals("the mixed and other-week-only groups each fold into a chip", 2, chipList.fetchSemanticsNodes().size)
+        assertEquals("only the three current classes cause overflow", 1, chipList.fetchSemanticsNodes().size)
+        assertTrue("free day still shows a grey class", drawn("other-run1"))
+        compose.onNode(hasTestTag("schedule-course-count-other-run1") and hasAnyAncestor(hasTestTag("schedule-current-week")),
+            useUnmergedTree = true).assertIsDisplayed()
         save("mixed-week-chips")
         if (narrow) chipList[0].performTouchInput { click() } else chipList[0].performClick()
         compose.waitForIdle()
         save("other-week")
 
-        val otherNode = compose.onNode(
-            hasTestTag("schedule-overflow-row-x1") and hasAnyAncestor(isDialog()),
-            useUnmergedTree = false,
-        ).fetchSemanticsNode()
-        val otherRow = otherNode.boundsInRoot
-        // The row reads title, "not this week", the weeks line and the time/room/teacher line, and nothing
-        // else: a countdown would add a fifth text.
-        val rowTexts = otherNode.config.getOrNull(SemanticsProperties.Text)?.map { it.text }.orEmpty()
-        assertTrue(
-            "the row says it is another week: $rowTexts",
-            text(ScheduleR.string.schedule_status_other_week) in rowTexts,
-        )
-        assertEquals("no countdown for another week's course: $rowTexts", 4, rowTexts.size)
-        // "Not this week" is not enough on its own: the row names the exact weeks it does run.
-        val weeksLine = context.resources.getQuantityString(ScheduleR.plurals.schedule_overflow_runs_weeks, 3, "10-12")
-        assertTrue("the row names its weeks: $rowTexts", weeksLine in rowTexts)
-        // A course running this week says so outright.
+        compose.onNodeWithTag("schedule-overflow-row-x1", useUnmergedTree = true).assertDoesNotExist()
         val runningNode = compose.onNode(
             hasTestTag("schedule-overflow-row-run1") and hasAnyAncestor(isDialog()),
             useUnmergedTree = false,
@@ -196,12 +178,12 @@ class CrowdedDayUiQaTest {
         )
         val runningWeeks = context.resources.getQuantityString(ScheduleR.plurals.schedule_overflow_runs_weeks, 18, "1-18")
         assertTrue("this week's course also names its weeks: $runningTexts", runningWeeks in runningTexts)
-        // The course that runs this week sits above it.
-        val runningRow = runningNode.fetchSemanticsNode().boundsInRoot
-        assertTrue("other weeks come last: $runningRow / $otherRow", otherRow.top >= runningRow.bottom - 1f)
         compose.onNode(hasText(text(ScheduleR.string.schedule_event_group_close)) and hasAnyAncestor(isDialog()))
             .performClick()
         compose.onNode(isDialog()).assertDoesNotExist()
+        compose.onNode(hasTestTag("schedule-course-other-run1") and hasAnyAncestor(hasTestTag("schedule-current-week")),
+            useUnmergedTree = true).performClick()
+        compose.onNodeWithText(context.getString(ScheduleR.string.schedule_same_slot_position, 1, 4)).assertIsDisplayed()
     }
 
     /** Language-neutral shots for the release notes: the week, then the folded courses behind the chip. */

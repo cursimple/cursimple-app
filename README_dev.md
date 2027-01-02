@@ -81,6 +81,8 @@ python3 scripts/gen_cn_calendar.py 2024 2060
 
 桌面小组件使用原生 `RemoteViews`，广播接收器的历史类名保留以兼容已添加的小组件。共享二维码逻辑位于 `feature-schedule/sharing`；导课与笔记入口使用同一份编码、相机和扫描区域实现。
 
-包体积比较使用相同构建类型与 ABI。Debug 不启用压缩，正式包使用现有 R8 代码与资源压缩；不能将两种配置的体积差当作一次清理的收益。
+包体积比较使用相同构建类型与 ABI。Debug 不启用 R8。正式 APK 在 R8 后压缩 DEX，保留三种语言并合并文本资源名，使用 Android 7.0 起支持的 v2 签名。新增文本请通过 `R` 引用，按名称动态查找的资源需在 `app/build.gradle.kts` 中保留原名。升级 Android Gradle 插件后，应验证各架构 APK 的 DEX、签名和冷启动。
+
+`feature-plugin` 在构建时从官方 Material Icons 库提取用到的扩展图标，首次使用时解析并缓存矢量路径。新增图标优先显式导入。升级 Compose 后运行 `./gradlew :feature-plugin:testDebugUnitTest --tests '*MaterialVectorTest'` 对比原图。正式包合并内容相同的 AndroidX 许可并列出对应模块。若引入 `kotlin-reflect`，需恢复 `kotlin_builtins` 资源。APK 内的原生库采用压缩存储，安装时由系统解压对应架构。新增大型原生库时请重新比较包体和安装占用。
 
 其他说明：[官网（独立仓库）](https://github.com/cursimple/cursimple.github.io)、[今日概览](docs/today-overview.md)、[假日闹钟策略](docs/holiday-alarm-policy.md)。

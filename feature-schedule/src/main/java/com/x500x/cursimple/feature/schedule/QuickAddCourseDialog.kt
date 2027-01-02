@@ -244,16 +244,8 @@ fun QuickAddCourseDialog(
                         enabled = false,
                         label = { Text(stringResource(scheduleWeekdayFullRes(dayOfWeek))) },
                         colors = AssistChipDefaults.assistChipColors(
-                            disabledContainerColor = if (isEventMode) {
-                                MaterialTheme.colorScheme.surfaceVariant
-                            } else {
-                                MaterialTheme.colorScheme.primaryContainer
-                            },
-                            disabledLabelColor = if (isEventMode) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            } else {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            },
+                            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         ),
                     )
                     AppAssistChip(
@@ -262,22 +254,11 @@ fun QuickAddCourseDialog(
                         label = {
                             val slotText = if (byClock) "${formatMinuteOfDay(clockStart)}–${formatMinuteOfDay(clockEnd)}"
                             else slotLabel ?: schedulePeriodText(startNode, endNode)
-                            Text(
-                                if (isEventMode) stringResource(R.string.schedule_event_preset_from_slot, slotText)
-                                else slotText
-                            )
+                            Text(stringResource(R.string.schedule_event_preset_from_slot, slotText))
                         },
                         colors = AssistChipDefaults.assistChipColors(
-                            disabledContainerColor = if (isEventMode) {
-                                MaterialTheme.colorScheme.surfaceVariant
-                            } else {
-                                MaterialTheme.colorScheme.primaryContainer
-                            },
-                            disabledLabelColor = if (isEventMode) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            } else {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            },
+                            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         ),
                     )
                 }

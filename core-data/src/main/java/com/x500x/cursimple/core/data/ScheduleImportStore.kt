@@ -12,15 +12,16 @@ fun visibleTimetableCourses(
     manualCourses: List<CourseItem>,
 ): List<CourseItem> = schedule.allCoursesWith(manualCourses).filterNot { it.hidden || it.reminderOnly }
 
-private fun CourseItem.termStartChangeSignature(): String = listOf(
-    title.trim(),
-    time.dayOfWeek.toString(),
-    time.startNode.toString(),
-    time.endNode.toString(),
-    reminderStartTime.orEmpty().trim(),
-    reminderEndTime.orEmpty().trim(),
-    weeks.sorted().joinToString(","),
-).joinToString("|")
+private fun CourseItem.termStartChangeSignature(): String = buildString {
+    append(title.trim()).append('|')
+    append(time.dayOfWeek).append('|').append(time.startNode).append('|').append(time.endNode).append('|')
+    append(reminderStartTime.orEmpty().trim()).append('|').append(reminderEndTime.orEmpty().trim()).append('|')
+    val sortedWeeks = if (weeks.size <= 1) weeks else weeks.sorted()
+    for (i in sortedWeeks.indices) {
+        if (i > 0) append(',')
+        append(sortedWeeks[i])
+    }
+}
 
 /**
  * True when a full timetable replacement changes enough slots/weeks to likely represent a new

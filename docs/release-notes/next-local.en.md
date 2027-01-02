@@ -52,6 +52,14 @@ Select weekdays directly and use time pickers for the start and end. Weeks and n
 
 ## Fixes and reliability
 
+- Timetables with many events need less work when switching weeks, refreshing the calendar widget, scheduling reminders, or exporting a full-term image. When you reuse courses across terms, editing one timetable now reloads only that term’s courses.
+
+- The plugin log shows new entries when you’re at the top and keeps your place when you scroll down. Frequent logging uses less memory. Exports read recent events in batches. Turning off automatic cleanup now keeps older logs across restarts.
+
+- The timetable assistant saves only conversations that changed. In long chats, it keeps the current timetable draft and the most recent complete exchanges together when you ask for edits.
+
+- Pulling past either end of the weekly timetable now limits the stretch. The first or last week hint appears when you lift your finger. Swiping back cancels it.
+
 - After about five seconds on the Yangtze timetable page without automatic import, a hint offers Upload schedule and the automatic-capture overlay no longer blocks page controls. Incomplete runs retry, active imports are not duplicated, and manual upload waits for a ready draft. When the timetable page shows several curriculum tabs, capture stops on the page so you can pick one and upload it yourself, instead of merging them. Primary and minor programme grids use their own period layouts; weekdays, separate period ranges, row spans and reordered course-list columns are handled independently.
 
 - Course details keep a fixed frame within the available screen. The body scrolls separately and bottom actions remain visible. Overlapping courses use a compact pager with a smooth content change, avoiding repeated window resizing. Closing the desktop note editor no longer changes its window size or plays an exit animation.

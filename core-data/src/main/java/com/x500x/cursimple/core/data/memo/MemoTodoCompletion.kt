@@ -12,7 +12,7 @@ fun memoTodoRevision(body: String): String {
         if (parseChecklistLine(line)?.first == true) toggleChecklistLine(line, 0) else line
     }.joinToString("\n")
     return MessageDigest.getInstance("SHA-256")
-        .digest(unchecked.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+        .digest(unchecked.toByteArray(Charsets.UTF_8)).toHexString()
 }
 
 /** Complete the rendered task once; never apply a stale line index to an edited checklist. */

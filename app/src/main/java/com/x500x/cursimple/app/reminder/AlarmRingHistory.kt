@@ -49,12 +49,8 @@ internal object AlarmRingHistory {
 
     internal fun encode(events: List<AlarmRingEvent>): String =
         events.joinToString(RECORD_SEPARATOR.toString()) { event ->
-            listOf(
-                event.atMillis.toString(),
-                event.outcome.name,
-                event.label.map { if (it == RECORD_SEPARATOR || it == FIELD_SEPARATOR) ' ' else it }
-                    .joinToString(""),
-            ).joinToString(FIELD_SEPARATOR.toString())
+            val safeLabel = event.label.replace(RECORD_SEPARATOR, ' ').replace(FIELD_SEPARATOR, ' ')
+            "${event.atMillis}$FIELD_SEPARATOR${event.outcome.name}$FIELD_SEPARATOR$safeLabel"
         }
 
     /** Discard malformed diagnostic rows instead of failing the whole history. */

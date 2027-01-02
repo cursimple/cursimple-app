@@ -129,36 +129,6 @@ class ScheduleStressOverflowTest {
     }
 
     @Test
-    fun twoCourses_splitCellTopAndBottom() {
-        val stack = stackCellItems(listOf("A", "B"), 81.dp)
-        assertEquals(listOf("A", "B"), stack.pieces.map { it.entry })
-        assertEquals(39.dp, stack.pieces[0].height)
-        assertEquals(42.dp, stack.pieces[1].top)
-        assertEquals(0.dp, stack.moreHeight)
-        assertFalse(stack.whole)
-    }
-
-    @Test
-    fun threeCourses_showFirstAboveExpander() {
-        val stack = stackCellItems(listOf("A", "B", "C"), 81.dp)
-        assertEquals(listOf("A"), stack.pieces.map { it.entry })
-        assertEquals(56.dp, stack.pieces[0].height)
-        assertEquals(22.dp, stack.moreHeight)
-    }
-
-    @Test
-    fun shortCell_fallsBackToCountBadge() {
-        val stack = stackCellItems(listOf("A", "B", "C"), 40.dp)
-        assertTrue(stack.whole)
-        assertEquals(40.dp, stack.pieces.single().height)
-        // Two short entries now fit above the 22dp minimum; no expander is needed.
-        val pair = stackCellItems(listOf("A", "B"), 54.dp)
-        assertEquals(listOf("A", "B"), pair.pieces.map { it.entry })
-        assertEquals(25.5.dp, pair.pieces.first().height)
-        assertEquals(0.dp, pair.moreHeight)
-    }
-
-    @Test
     fun tooManyPeriods_keepOnePageWhenAutoScrollOff() {
         val resolution = resolveScheduleGridFit(
             rowFitMode = ScheduleRowFitMode.Fit,

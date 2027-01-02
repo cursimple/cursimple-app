@@ -11,9 +11,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.x500x.cursimple.core.data.UserPreferences
+import com.x500x.cursimple.core.kernel.model.CourseOccurrenceIndex
 import com.x500x.cursimple.core.kernel.model.allCoursesWith
 import com.x500x.cursimple.core.kernel.model.courseWeekPreview
-import com.x500x.cursimple.core.kernel.model.scheduledCourseOccurrencesOn
 import com.x500x.cursimple.core.kernel.model.visibleScheduleCourses
 import com.x500x.cursimple.core.kernel.time.BeijingTime
 import com.x500x.cursimple.feature.schedule.time.LocalAppZone
@@ -53,20 +53,25 @@ fun ScheduleBannerHost(
         val preview = if (start == null) courseWeekPreview(all) else null
         if (preview == null) all else activeCoursesForWeek(all, preview.firstCourseWeek)
     }
-    val today = remember(date, courses, state.timingProfile, start, overrides, holidays) {
-        scheduledCourseOccurrencesOn(date, courses, state.timingProfile, start, overrides, holidays)
+    val occurrenceIndex = remember(date, courses, state.timingProfile, start, overrides, holidays) {
+        CourseOccurrenceIndex(courses, state.timingProfile, start, overrides, holidays)
     }
+    val today = remember(occurrenceIndex) { occurrenceIndex.on(date) }
+    val tomorrowCourses = remember(occurrenceIndex) { occurrenceIndex.on(date.plusDays(1)) }
+    val resolvedDay = remember(occurrenceIndex) { occurrenceIndex.resolve(date) }
     // Record on exposure so leaving before the timeout cannot replay a tip on every visit.
     var activeId by remember(date) { mutableStateOf<String?>(null) }
     var seen by remember(date) { mutableStateOf(emptySet<String>()) }
     val stored = prefs.dismissedScheduleBanners.dismissedFor(date)
-    val tip = remember(instant, courses, today, state.timingProfile, start, overrides, holidays, settings, stored, seen, activeId, suppressUpcomingClass) {
+    val tip = remember(instant, courses, today, tomorrowCourses, resolvedDay, state.timingProfile, start, overrides, holidays, settings, stored, seen, activeId, suppressUpcomingClass) {
         val exclude = stored + seen
         resolveScheduleBannerTip(
             instant, courses, state.timingProfile, start, overrides, holidays, settings,
             dismissedIds = activeId?.let { exclude - it } ?: exclude,
             suppressUpcomingClass = suppressUpcomingClass,
             todayCourses = today,
+            tomorrowCourses = tomorrowCourses,
+            resolvedDay = resolvedDay,
         )
     }
     LaunchedEffect(tip?.id) {

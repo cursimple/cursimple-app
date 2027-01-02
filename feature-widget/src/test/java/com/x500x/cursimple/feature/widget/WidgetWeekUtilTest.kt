@@ -250,6 +250,21 @@ class WidgetWeekUtilTest {
         assertEquals("08:00–09:35", profile.courseClockRange(course("plain", weeks = emptyList())))
     }
 
+    @Test
+    fun `cached slot lookup keeps first slot raw strings and zero-length null guard`() {
+        val profile = com.x500x.cursimple.core.kernel.model.TermTimingProfile(
+            termStartDate = "2026-09-07",
+            slotTimes = listOf(
+                com.x500x.cursimple.core.kernel.model.ClassSlotTime(1, 2, "8:05", "8:05"),
+                com.x500x.cursimple.core.kernel.model.ClassSlotTime(1, 2, "08:00", "09:35"),
+            ),
+        )
+        val item = course("plain", weeks = emptyList())
+        val slots = CourseSlotLookup(item, profile)
+        assertEquals("8:05–8:05", profile.courseClockRange(item, slots = slots))
+        assertNull(nextCourseDateTimes(item, profile, termStart, slots))
+    }
+
     private fun course(id: String, weeks: List<Int>): CourseItem =
         CourseItem(
             id = id,

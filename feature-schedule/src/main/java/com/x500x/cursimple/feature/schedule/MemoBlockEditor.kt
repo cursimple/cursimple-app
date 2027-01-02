@@ -214,7 +214,7 @@ internal class MemoBlockEditorState(initialBody: String, private val clock: () -
         val selection = fields[line.id]?.selection ?: TextRange(line.content.length + 1)
         val start = (selection.min - 1).coerceIn(0, line.content.length)
         val end = (selection.max - 1).coerceIn(start, line.content.length)
-        val safeLabel = label.ifBlank { url }.replace(Regex("[\\[\\]\\r\\n]"), " ")
+        val safeLabel = label.ifBlank { url }.replace(LINK_LABEL_SANITIZE, " ")
         val link = "[$safeLabel]($url)"
         record()
         val next = lines.toMutableList()
@@ -499,7 +499,7 @@ private fun MemoEditorLine(
                         .semantics { contentDescription = label },
                     contentAlignment = Alignment.Center,
                 ) {
-                    MemoCheckBox(checked = line.checked, contentColor = contentColor)
+                    MemoCheckBox(checked = line.checked)
                 }
             }
             MemoLineKind.Bullet, MemoLineKind.Numbered -> Text(
@@ -548,3 +548,5 @@ private fun MemoEditorLine(
         )
     }
 }
+
+private val LINK_LABEL_SANITIZE = Regex("[\\[\\]\\r\\n]")

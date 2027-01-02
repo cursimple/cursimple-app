@@ -6,14 +6,14 @@ import java.io.OutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
-internal enum class MemoShareFormat(val extension: String, val mime: String) {
-    ShareCode("", "text/plain"),
-    QrCode("png", "image/png"),
-    CurSimple("csnotes", com.x500x.cursimple.core.data.memo.MemoTransferCodec.MIME),
-    Image("png", "image/png"),
-    Word("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
-    Markdown("md", "text/markdown"),
-    PlainText("txt", "text/plain"),
+internal enum class MemoShareFormat(val mime: String) {
+    ShareCode("text/plain"),
+    QrCode("image/png"),
+    CurSimple(com.x500x.cursimple.core.data.memo.MemoTransferCodec.MIME),
+    Image("image/png"),
+    Word("application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+    Markdown("text/markdown"),
+    PlainText("text/plain"),
 }
 
 /** Display-ready note; labels are resolved by the caller so formats stay resource-free. */

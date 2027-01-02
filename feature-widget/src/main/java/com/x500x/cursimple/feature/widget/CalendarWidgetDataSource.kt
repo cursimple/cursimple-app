@@ -4,6 +4,8 @@ import android.content.Context
 import com.x500x.cursimple.core.data.widget.WidgetThemePreferences
 import com.x500x.cursimple.core.data.widget.classSlotLabelOfIndex
 import com.x500x.cursimple.core.data.widget.classSlotLabelText
+import com.x500x.cursimple.core.kernel.model.ScheduleAdjustmentIndex
+import com.x500x.cursimple.core.kernel.model.occurrenceCounts
 import java.time.LocalDate
 import java.time.YearMonth
 
@@ -34,14 +36,16 @@ internal object CalendarWidgetDataSource {
         val termStart = snapshot.termStart
         val courseIndex = snapshot.courseIndex
         val events = batch.events(context)
+        val adjustments = ScheduleAdjustmentIndex(userPrefs.temporaryScheduleOverrides)
 
-        fun dayOf(date: LocalDate): CalendarDay {
+        fun dayOf(date: LocalDate, eventCount: Int): CalendarDay {
             val resolved = resolveWidgetScheduleDay(
                 targetDate = date,
                 termStart = termStart,
                 temporaryScheduleOverrides = userPrefs.temporaryScheduleOverrides,
                 holidayCalendar = userPrefs.holidayCalendar,
                 courseIndex = courseIndex,
+                adjustments = adjustments,
             )
             val weekIndex = resolveWeekIndex(date, termStart)
             return CalendarDay(
@@ -50,7 +54,7 @@ internal object CalendarWidgetDataSource {
                 onHoliday = resolved.onHoliday,
                 makeUpWorkday = resolved.makeUpWorkday,
                 courses = resolved.courses,
-                eventCount = events.count { it.occursOn(date) },
+                eventCount = eventCount,
                 weekIndex = weekIndex,
                 courseEndWarningMode = userPrefs.scheduleDisplay.courseEndWarningMode,
             )
@@ -59,7 +63,8 @@ internal object CalendarWidgetDataSource {
         return when (mode) {
             CalendarWidgetMode.Week -> {
                 val weekStart = weekStartOf(today).plusWeeks(offset.toLong())
-                val allDays = (0L until 7L).map { dayOf(weekStart.plusDays(it)) }
+                val counts = events.occurrenceCounts(weekStart, 7)
+                val allDays = List(7) { dayOf(weekStart.plusDays(it.toLong()), counts[it]) }
                 val days = visibleWeekDays(allDays, userPrefs.scheduleDisplay.weekendVisible)
                 val rows = calendarRows(
                     profileSlots = timingProfile?.slotTimes.orEmpty(),
@@ -93,6 +98,8 @@ internal object CalendarWidgetDataSource {
             }
             CalendarWidgetMode.Month -> {
                 val month = YearMonth.from(today).plusMonths(offset.toLong())
+                val dates = monthGridDates(month)
+                val counts = events.occurrenceCounts(dates.first(), dates.size)
                 CalendarWidgetData(
                     mode = mode,
                     offset = offset,
@@ -101,7 +108,7 @@ internal object CalendarWidgetDataSource {
                     weekIndex = resolveWeekIndex(month.atDay(1), termStart),
                     termStartMissing = termStart == null,
                     week = null,
-                    month = CalendarMonthData(month, monthGridDates(month).map(::dayOf)),
+                    month = CalendarMonthData(month, dates.mapIndexed { index, date -> dayOf(date, counts[index]) }),
                     widgetTheme = widgetTheme,
                     refreshAtMillis = clock.nextRefresh {},
                 )

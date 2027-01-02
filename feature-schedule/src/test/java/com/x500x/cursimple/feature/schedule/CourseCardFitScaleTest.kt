@@ -71,4 +71,16 @@ class CourseCardFitScaleTest {
     fun minimumScaleOfOneMeansNoShrinking() {
         assertEquals(1f, fitCourseCardTextScale(10f, minScale = 1f, measure = layout()), 0f)
     }
+
+    @Test
+    fun measuresEndpointsAtMostOncePerSearch() {
+        val seen = mutableListOf<Float>()
+        val delegate = layout(titleWrapAt = 0.8f, locationLines = 10)
+        val scale = fitCourseCardTextScale(42f, minScale = 0.6f) { candidate ->
+            seen += candidate
+            delegate(candidate)
+        }
+        assertTrue(scale < 1f)
+        assertEquals(seen.size, seen.distinct().size)
+    }
 }

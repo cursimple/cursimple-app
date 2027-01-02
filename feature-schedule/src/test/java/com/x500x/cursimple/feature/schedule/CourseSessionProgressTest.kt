@@ -77,6 +77,18 @@ class CourseSessionProgressTest {
         assertEquals(CourseSessionProgress(2, 36), count(later, courses = listOf(course, later)))
     }
 
+    @Test fun equalPeriodsUseTheIdTieBreakAndDuplicateMovesOnlyCountOnce() {
+        val later = course.copy(id = "z", weeks = listOf(1, 1))
+        val first = course.copy(weeks = listOf(1))
+        val both = listOf(later, first)
+        assertEquals(CourseSessionProgress(2, 2), count(later, courses = both))
+        val moved = move(start, start.plusDays(1), 1..2)
+        assertEquals(CourseSessionProgress(2, 2), count(first, start.plusDays(1), both, listOf(moved, moved.copy(id = "second"))))
+        val undated = first.copy(weeks = emptyList())
+        assertEquals(CourseSessionProgress(null, 2), count(undated, start.plusDays(1), listOf(undated),
+            rules = listOf(move(start.plusWeeks(3), start.plusDays(1))), maxWeek = 2))
+    }
+
     @Test fun missingTermStartDoesNotInventACurrentSessionNumber() {
         assertNull(courseSessionProgress(course, start, listOf(course), null, 20, emptyList(), HolidayCalendarSettings.NONE))
     }

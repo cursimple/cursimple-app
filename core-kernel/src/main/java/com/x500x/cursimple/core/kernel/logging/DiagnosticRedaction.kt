@@ -11,16 +11,56 @@ object DiagnosticRedaction {
     private val apiKey = Regex("""\bsk-[A-Za-z0-9_-]{12,}\b""")
 
     fun text(raw: String): String {
-        var safe = dataUri.replace(raw, "[image or file data removed]")
-        safe = url.replace(safe) { match ->
-            val address = match.value.substringBefore('?').substringBefore('#')
-            val origin = address.substringAfter("://").substringBefore('/').substringAfterLast('@')
-            "${address.substringBefore("://")}://$origin/…"
+        // Event names, identifiers and numeric fields usually have none of these delimiters.
+        var safe = raw
+        val hasColon = ':' in raw
+        if (hasColon && ',' in raw) safe = dataUri.replace(safe, "[image or file data removed]")
+        if (hasColon && "://" in raw) {
+            safe = url.replace(safe) { match ->
+                val address = match.value.substringBefore('?').substringBefore('#')
+                val origin = address.substringAfter("://").substringBefore('/').substringAfterLast('@')
+                "${address.substringBefore("://")}://$origin/…"
+            }
         }
-        safe = cookie.replace(safe, ::redactedField)
-        safe = field.replace(safe, ::redactedField)
-        safe = bearer.replace(safe) { "${it.groupValues[1]} [redacted]" }
-        return apiKey.replace(safe, "[redacted]")
+        if (hasColon || '=' in raw) {
+            safe = cookie.replace(safe, ::redactedField)
+            safe = field.replace(safe, ::redactedField)
+        }
+        if (' ' in safe || '\t' in safe) safe = bearer.replace(safe) { "${it.groupValues[1]} [redacted]" }
+        return if ("sk-" in safe) apiKey.replace(safe, "[redacted]") else safe
+    }
+
+    private const val MAX_VALUE_LENGTH = 240
+    private val invalidKey = Regex("[^A-Za-z0-9_.-]")
+    private val whitespace = Regex("\\s+")
+
+    fun fieldName(key: String): String = key.replace(invalidKey, "_")
+
+    fun singleLine(value: String): String = value.replace(whitespace, " ").trim()
+
+    fun message(event: String, fields: Map<String, Any?>, error: Throwable?): String {
+        val name = text(event)
+        if (fields.isEmpty() && error == null) return name
+        val sorted = fields.toSortedMap()
+        if (error != null) {
+            sorted["errorType"] = error.javaClass.simpleName
+            sorted["errorMessage"] = error.message.orEmpty()
+        }
+        return buildString {
+            append(name)
+            for ((key, value) in sorted) {
+                if (value == null) continue
+                append(' ').append(fieldName(key)).append('=')
+                val safe = when {
+                    sensitiveKey(key) -> "[redacted]"
+                    value is Boolean || value is Number -> text(value.toString())
+                    value is Enum<*> -> text(value.name)
+                    else -> text(singleLine(value.toString()))
+                }
+                append(safe, 0, minOf(safe.length, MAX_VALUE_LENGTH))
+                if (safe.length > MAX_VALUE_LENGTH) append("...(truncated)")
+            }
+        }
     }
 
     fun sensitiveKey(key: String): Boolean =

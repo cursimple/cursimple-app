@@ -18,9 +18,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.automirrored.rounded.StickyNote2
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.Button
@@ -73,48 +71,11 @@ internal fun CourseDetailSourceKind.libraryLabelRes() = when (this) {
     CourseDetailSourceKind.ExternalImport -> R.string.schedule_library_source_external
 }
 
-private fun CourseSortMode.labelRes() = when (this) {
-    CourseSortMode.ByWeekday -> R.string.schedule_library_sort_weekday
-    CourseSortMode.ByTitle -> R.string.schedule_library_sort_title
-    CourseSortMode.BySource -> R.string.schedule_library_sort_source
-}
-
-@Composable
-internal fun CourseLibrarySortMenu(mode: CourseSortMode, onChange: (CourseSortMode) -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    val current = stringResource(mode.labelRes())
-    val haptics = rememberAppHaptics()
-    Box {
-        AppCircleIconButton(
-            onClick = { haptics.click(); expanded = true },
-            modifier = Modifier.testTag("course-library-sort").semantics { stateDescription = current },
-        ) {
-            Icon(Icons.AutoMirrored.Rounded.Sort, stringResource(R.string.schedule_library_sort))
-        }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            CourseSortMode.entries.forEach { option ->
-                DropdownMenuItem(
-                    modifier = Modifier.testTag("course-sort-$option").semantics { selected = option == mode },
-                    text = { Text(stringResource(option.labelRes())) },
-                    trailingIcon = {
-                        if (option == mode) Icon(Icons.Rounded.Check, null, tint = MaterialTheme.colorScheme.primary)
-                    },
-                    onClick = {
-                        haptics.click()
-                        expanded = false
-                        onChange(option)
-                    },
-                )
-            }
-        }
-    }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun CourseLibraryFilterBar(
     entries: List<CourseLibraryEntry>,
-    candidates: List<CourseLibraryEntry>,
+    candidates: () -> List<CourseLibraryEntry>,
     columnDayOfWeeks: List<Int>,
     filters: CourseLibraryFilters,
     onChange: (CourseLibraryFilters) -> Unit,
@@ -132,7 +93,8 @@ internal fun CourseLibraryFilterBar(
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         CourseFilterPicker(
-            mode = CourseSortMode.ByWeekday,
+            filterKey = "ByWeekday",
+            searchable = false,
             caption = stringResource(R.string.schedule_library_weekday),
             heading = stringResource(R.string.schedule_library_filter_weekday),
             selection = filters.weekdays,
@@ -144,7 +106,8 @@ internal fun CourseLibraryFilterBar(
             onChange = onChange,
         )
         CourseFilterPicker(
-            mode = CourseSortMode.ByTitle,
+            filterKey = "ByTitle",
+            searchable = true,
             caption = stringResource(R.string.schedule_library_title),
             heading = stringResource(R.string.schedule_library_filter_title),
             selection = filters.titles,
@@ -156,7 +119,8 @@ internal fun CourseLibraryFilterBar(
             onChange = onChange,
         )
         CourseFilterPicker(
-            mode = CourseSortMode.BySource,
+            filterKey = "BySource",
+            searchable = false,
             caption = stringResource(R.string.schedule_library_source),
             heading = stringResource(R.string.schedule_library_filter_source),
             selection = filters.sources,
@@ -190,11 +154,12 @@ internal fun CourseLibraryFilterBar(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun <T : Any> CourseFilterPicker(
-    mode: CourseSortMode,
+    filterKey: String,
+    searchable: Boolean,
     caption: String,
     heading: String,
     selection: Set<T>,
-    candidates: List<CourseLibraryEntry>,
+    candidates: () -> List<CourseLibraryEntry>,
     options: () -> Collection<T>,
     keys: (CourseLibraryEntry) -> Collection<T>,
     label: (T) -> String,
@@ -219,13 +184,20 @@ private fun <T : Any> CourseFilterPicker(
             }
         },
         trailingIcon = { Icon(Icons.Rounded.ExpandMore, null, Modifier.size(16.dp)) },
-        modifier = Modifier.testTag("course-filter-$mode").semantics { contentDescription = heading },
+        modifier = Modifier.testTag("course-filter-$filterKey").semantics { contentDescription = heading },
     )
     if (!open) return
 
     val otherFilters = withSelection(emptySet())
-    val available = remember(candidates, otherFilters) { candidates.filter(otherFilters::matches) }
-    val counts = remember(available) { available.flatMap(keys).groupingBy { it }.eachCount() }
+    val available = remember(candidates, otherFilters) {
+        val entries = candidates()
+        if (otherFilters.active) entries.filter(otherFilters::matches) else entries
+    }
+    val counts = remember(available) {
+        buildMap<T, Int> {
+            for (entry in available) for (key in keys(entry)) put(key, (get(key) ?: 0) + 1)
+        }
+    }
     val choices = remember(options, selection) { (options() + selection).distinct() }
     var draft by rememberSaveable { mutableStateOf(ArrayList(selection)) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -234,7 +206,8 @@ private fun <T : Any> CourseFilterPicker(
         if (selectedKeys.isEmpty()) available.size else available.count(withSelection(selectedKeys)::matches)
     }
     val visible = remember(choices, query) {
-        if (query.isBlank()) choices else choices.filter { label(it).contains(query.trim(), ignoreCase = true) }
+        val search = query.trim()
+        if (search.isEmpty()) choices else choices.filter { label(it).contains(search, ignoreCase = true) }
     }
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
@@ -254,7 +227,7 @@ private fun <T : Any> CourseFilterPicker(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(heading, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            if (mode == CourseSortMode.ByTitle) {
+            if (searchable) {
                 val sheetFocus = LocalFocusManager.current
                 AppSearchField(
                     query = query,

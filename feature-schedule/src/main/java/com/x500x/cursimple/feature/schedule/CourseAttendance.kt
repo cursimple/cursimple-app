@@ -80,10 +80,10 @@ internal fun CourseAttendanceSection(
     onSetAllowance: (courseKey: String, allowance: Int?) -> Unit,
     onLimitReached: () -> Unit = {},
 ) {
-    val key = memoCourseKey(course.title)
-    val summary = attendance.summaryOf(key)
-    val date = sessionDate?.toString()
-    val current = date?.let { attendance.statusOf(key, it) }
+    val key = remember(course.title) { memoCourseKey(course.title) }
+    val summary = remember(attendance, key) { attendance.summaryOf(key) }
+    val date = remember(sessionDate) { sessionDate?.toString() }
+    val current = remember(attendance, key, date) { date?.let { attendance.statusOf(key, it) } }
     val markable = sessionDate != null && !sessionDate.isAfter(today)
     val scheme = MaterialTheme.colorScheme
     val cardColor by animateColorAsState(

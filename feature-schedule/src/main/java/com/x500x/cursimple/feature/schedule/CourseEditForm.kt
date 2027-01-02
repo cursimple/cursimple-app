@@ -2,10 +2,12 @@ package com.x500x.cursimple.feature.schedule
 
 import com.x500x.cursimple.feature.plugin.ui.AppOutlinedTextField
 import com.x500x.cursimple.feature.schedule.theme.LocalScheduleAccents
+import com.x500x.cursimple.core.kernel.model.weekdayNameRes
 import com.x500x.cursimple.feature.plugin.ui.AppFilterChip
 import com.x500x.cursimple.feature.plugin.ui.AppOutlinedButton
 import com.x500x.cursimple.feature.plugin.ui.AppCircleIconButton
 import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -31,6 +33,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
 import com.x500x.cursimple.core.kernel.model.CourseCategory
 import com.x500x.cursimple.core.kernel.model.CourseItem
 import com.x500x.cursimple.core.kernel.model.ClassSlotTime
@@ -58,7 +61,6 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.animation.animateContentSize
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -156,10 +158,34 @@ internal fun decodeWeekLocations(raw: String): Map<Int, String> {
     }.toMap()
 }
 
-/**
- * Shared field editor emits an empty list through [onDraftChange] for invalid input.
- */
-@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CourseSchedulePreview(drafts: List<CourseItem>) {
+    val first = drafts.first()
+    val palette = libraryPalette(first)
+    val context = LocalContext.current
+    val days = drafts.map { it.time.dayOfWeek }.distinct().sorted().joinToString(", ") { context.getString(weekdayNameRes(it)) }
+    val time = if (first.typedClock() != null) "${first.reminderStartTime}–${first.reminderEndTime}"
+        else schedulePeriodText(first.time.startNode, first.time.endNode)
+    val weeks = context.weekRangesText(compactWeekRanges(first.weeks))
+    Surface(Modifier.fillMaxWidth().testTag("course-schedule-preview"), shape = RoundedCornerShape(16.dp),
+        color = androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.surface, palette.container, 0.26f),
+        contentColor = MaterialTheme.colorScheme.onSurface) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.CalendarMonth, stringResource(R.string.schedule_course_preview_title),
+                Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(first.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(stringResource(R.string.schedule_course_preview_days, days, time),
+                    style = MaterialTheme.typography.bodyMedium)
+                Text(weeks, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+/** Shared field editor emits an empty list through [onDraftChange] for invalid input. */
 @Composable
 internal fun CourseEditFormFields(
     initial: CourseItem?,
@@ -348,22 +374,18 @@ internal fun CourseEditFormFields(
     val currentOnDraftChange by rememberUpdatedState(onDraftChange)
     LaunchedEffect(drafts) { currentOnDraftChange(drafts) }
 
-    val conflictWarning = remember(
-        existingCourses, courseTimings, category, maxNodeCount, maxWeekCount,
-    ) {
+    val conflictWarning = remember(existingCourses, courseTimings, category, maxNodeCount, maxWeekCount) {
         addCourseConflictWarning(
-            courseTimings.flatMap { timing ->
-                draftCourseConflicts(
-                    existingCourses = existingCourses,
-                    dayOfWeek = timing.dayOfWeek,
-                    startNode = timing.time.startNode,
-                    endNode = timing.time.endNode,
-                    weeks = timing.weeks,
-                    category = category,
-                    maxNodeCount = maxNodeCount,
-                    maxWeekCount = maxWeekCount,
-                )
-            },
+            courseTimings.flatMap { timing -> draftCourseConflicts(
+                existingCourses = existingCourses,
+                dayOfWeek = timing.dayOfWeek,
+                startNode = timing.time.startNode,
+                endNode = timing.time.endNode,
+                weeks = timing.weeks,
+                category = category,
+                maxNodeCount = maxNodeCount,
+                maxWeekCount = maxWeekCount,
+            ) },
         )
     }
 
@@ -388,29 +410,32 @@ internal fun CourseEditFormFields(
         )
 
         if (showCategorySelector && editMode != CourseEditMode.Weeks) {
-            FlowChipRow {
-                AppFilterChip(
-                    selected = category == CourseCategory.Course,
-                    onClick = {
-                        category = CourseCategory.Course
-                        onCategoryChange?.invoke(CourseCategory.Course)
-                    },
-                    label = { Text(stringResource(R.string.schedule_category_course)) },
-                )
-                AppFilterChip(
-                    selected = category == CourseCategory.Exam,
-                    onClick = {
-                        category = CourseCategory.Exam
-                        onCategoryChange?.invoke(CourseCategory.Exam)
-                    },
-                    label = { Text(stringResource(R.string.schedule_category_exam)) },
-                )
-                if (onSelectEvent != null) {
-                    AppFilterChip(
-                        selected = false,
-                        onClick = onSelectEvent,
-                        label = { Text(stringResource(R.string.schedule_category_event)) },
-                    )
+            val count = if (onSelectEvent == null) 2 else 3
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                repeat(count) { index ->
+                    val option = when (index) {
+                        0 -> CourseCategory.Course
+                        1 -> CourseCategory.Exam
+                        else -> null
+                    }
+                    SegmentedButton(
+                        selected = option == category,
+                        onClick = {
+                            if (option == null) onSelectEvent?.invoke() else {
+                                category = option
+                                onCategoryChange?.invoke(option)
+                            }
+                        },
+                        shape = SegmentedButtonDefaults.itemShape(index, count),
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        icon = {},
+                    ) {
+                        Text(stringResource(when (option) {
+                            CourseCategory.Course -> R.string.schedule_category_course
+                            CourseCategory.Exam -> R.string.schedule_category_exam
+                            else -> R.string.schedule_category_event
+                        }))
+                    }
                 }
             }
         }
@@ -433,28 +458,30 @@ internal fun CourseEditFormFields(
                 onSetSelectedDates = { selectedDatesForTime = it },
             )
         }
-        if (editSchedule && !byDate) CourseWeeksSection(
-            parity = parity,
-            onParityChange = { p ->
-                parity = p
-                if (p == WeekParity.Custom) {
-                    if (customWeeksRaw.isBlank()) {
-                        customWeeksRaw = encodeCustomWeeks(
-                            manualCourseWeeksOrNull(startWeek, endWeek, WeekParity.All, weekLimit).orEmpty(),
-                        )
+        if (editSchedule && !byDate) {
+            CourseWeeksSection(
+                parity = parity,
+                onParityChange = { p ->
+                    parity = p
+                    if (p == WeekParity.Custom) {
+                        if (customWeeksRaw.isBlank()) {
+                            customWeeksRaw = encodeCustomWeeks(
+                                manualCourseWeeksOrNull(startWeek, endWeek, WeekParity.All, weekLimit).orEmpty(),
+                            )
+                        }
+                        pickingWeeks = true
                     }
-                    pickingWeeks = true
-                }
-            },
-            startWeekText = startWeekText,
-            onStartWeekChange = { startWeekInput = it },
-            endWeekText = endWeekText,
-            onEndWeekChange = { endWeekInput = it },
-            customWeeks = customWeeks,
-            onEditCustomWeeks = { pickingWeeks = true },
-            weeks = weeks,
-            maxWeekCount = maxWeekCount,
-        )
+                },
+                startWeekText = startWeekText,
+                onStartWeekChange = { startWeekInput = it },
+                endWeekText = endWeekText,
+                onEndWeekChange = { endWeekInput = it },
+                customWeeks = customWeeks,
+                onEditCustomWeeks = { pickingWeeks = true },
+                weeks = weeks,
+                maxWeekCount = maxWeekCount,
+            )
+        }
 
         if (editSchedule && !byDate && rangeValid && parity != WeekParity.Custom && weeks == null) {
             Text(
@@ -517,6 +544,8 @@ internal fun CourseEditFormFields(
                 selectedEndNode = end
             }
         }
+
+        if (editSchedule && !byDate && drafts.isNotEmpty()) CourseSchedulePreview(drafts)
 
         CourseFormSection(title = stringResource(R.string.schedule_course_place_section)) {
             CourseLocationField(
@@ -1039,27 +1068,6 @@ private enum class WeekValueFilter(@StringRes val labelRes: Int) {
         All -> true
         Custom -> week in overrides
         Default -> week !in overrides
-    }
-}
-
-@Composable
-private fun CourseFormLabel(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun FlowChipRow(content: @Composable () -> Unit) {
-    FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        content()
     }
 }
 

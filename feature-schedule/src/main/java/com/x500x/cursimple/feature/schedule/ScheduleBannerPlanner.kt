@@ -11,6 +11,7 @@ import com.x500x.cursimple.core.kernel.model.ScheduledCourseOccurrence
 import com.x500x.cursimple.core.kernel.model.TemporaryScheduleOverride
 import com.x500x.cursimple.core.kernel.model.TermTimingProfile
 import com.x500x.cursimple.core.kernel.model.holidayNameResOfName
+import com.x500x.cursimple.core.kernel.model.ScheduleDayResolution
 import com.x500x.cursimple.core.kernel.model.resolveScheduleDay
 import com.x500x.cursimple.core.kernel.model.scheduledCourseOccurrencesOn
 import java.time.LocalDate
@@ -77,6 +78,8 @@ internal fun resolveScheduleBannerTip(
     todayCourses: List<ScheduledCourseOccurrence> = scheduledCourseOccurrencesOn(
         now.toLocalDate(), courses, timingProfile, termStartDate, overrides, holidayCalendar,
     ),
+    tomorrowCourses: List<ScheduledCourseOccurrence>? = null,
+    resolvedDay: ScheduleDayResolution? = null,
 ): ScheduleBannerTip? {
     if (!preferences.enabled) return null
     val date = now.toLocalDate()
@@ -94,7 +97,7 @@ internal fun resolveScheduleBannerTip(
     if (todayCourses.isNotEmpty() && time >= QUIET_START && time < QUIET_END) return null
     if (dismissedIds.any { !it.startsWith("upcoming:") }) return null
     if (preferences.festivalsEnabled) {
-        val day = resolveScheduleDay(date, overrides, holidayCalendar)
+        val day = resolvedDay?.takeIf { it.date == date } ?: resolveScheduleDay(date, overrides, holidayCalendar)
         if (!day.isHoliday && day.sourceDate.dayOfWeek != date.dayOfWeek) {
             return ScheduleBannerTip("makeup:$date", ScheduleBannerContent.MakeupWorkday(scheduleWeekdayFullRes(day.sourceDate.dayOfWeek.value)))
         }
@@ -118,8 +121,9 @@ internal fun resolveScheduleBannerTip(
     if (termStartDate == null) return null
     if (time >= EVENING_EARLY_CLASS_START) {
         val tomorrow = date.plusDays(1)
-        val first = scheduledCourseOccurrencesOn(tomorrow, courses, timingProfile, termStartDate, overrides, holidayCalendar)
-            .firstOrNull { it.hasTime } ?: return null
+        val first = (tomorrowCourses ?: scheduledCourseOccurrencesOn(
+            tomorrow, courses, timingProfile, termStartDate, overrides, holidayCalendar,
+        )).firstOrNull { it.hasTime } ?: return null
         if (first.start!! <= EARLY_CLASS_CUTOFF) {
             return ScheduleBannerTip("early-tomorrow:$date:${first.course.id}", ScheduleBannerContent.EarlyClassTomorrow(first, tomorrow))
         }

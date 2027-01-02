@@ -1449,9 +1449,9 @@ fun AppSettingsRoute(
                             )
                             .verticalScroll(pageScrollState)
                             .padding(
-                                start = 18.dp,
-                                end = 18.dp,
-                                top = if (currentDest == SettingsDestination.Root) 14.dp else 4.dp,
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = if (currentDest == SettingsDestination.Root) 10.dp else 6.dp,
                                 bottom = 24.dp,
                             ),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1673,6 +1673,7 @@ fun AppSettingsRoute(
                         }
 
                         SettingsDestination.ScheduleData -> {
+                            SettingsPageHeading(currentDest)
                             SettingsCard {
                                 SettingsActionRow(
                                     icon = Icons.Rounded.CalendarMonth,
@@ -1787,6 +1788,7 @@ fun AppSettingsRoute(
                         }
 
                         SettingsDestination.ScheduleAppearance -> {
+                            SettingsPageHeading(currentDest)
                             // Each group is its own page; this page is the index with live summaries.
                             SettingsCard {
                                 SettingsActionRow(
@@ -2213,6 +2215,7 @@ fun AppSettingsRoute(
                         }
 
                         SettingsDestination.ScheduleDisplay -> {
+                            SettingsPageHeading(currentDest)
                             // Each group is its own page; this page is the index with live summaries.
                             SettingsCard {
                                 SettingsActionRow(
@@ -2524,6 +2527,7 @@ SettingsSwitchRow(
                         }
 
                         SettingsDestination.TimingProfile -> {
+                            SettingsPageHeading(currentDest)
                             TimingProfileSettingsSection()
                         }
 
@@ -2532,6 +2536,7 @@ SettingsSwitchRow(
                         }
 
                         SettingsDestination.ClassNotice -> {
+                            SettingsPageHeading(currentDest)
                             ClassNoticeSettingsSection(
                                 preferences = classNotice,
                                 onEnabledChange = onClassNoticeEnabledChange,
@@ -2616,6 +2621,7 @@ SettingsSwitchRow(
                         }
 
                         SettingsDestination.Permissions -> {
+                            SettingsPageHeading(currentDest)
                             PermissionsSection(
                                 classNotice = classNotice,
                                 alarmKeepAliveEnabled = alarmKeepAliveEnabled,
@@ -3156,14 +3162,30 @@ internal fun SettingsReveal(visible: Boolean, content: @Composable () -> Unit) {
 }
 
 @Composable
+private fun SettingsPageHeading(destination: SettingsDestination) {
+    Row(Modifier.fillMaxWidth().padding(bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(destination.title(), Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        val parents = destination.parentChain().dropLast(1)
+        if (parents.isNotEmpty()) Text(parents.joinToString(" / "), style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
 internal fun SettingsSectionHeader(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.5.sp, letterSpacing = 0.5.sp),
-        color = MaterialTheme.colorScheme.primary,
-        fontWeight = FontWeight.Bold,
-        modifier = Modifier.padding(start = 6.dp, top = 8.dp, bottom = 2.dp),
-    )
+    Row(
+        Modifier.fillMaxWidth().padding(start = 6.dp, top = 4.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(Modifier.size(6.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 0.2.sp),
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.Bold,
+        )
+    }
 }
 
 @Composable

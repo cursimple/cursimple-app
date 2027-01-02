@@ -24,6 +24,7 @@ import com.x500x.cursimple.core.data.RingerModeValues
 import com.x500x.cursimple.core.data.UserPreferences
 import com.x500x.cursimple.core.data.UserPreferencesRepository
 import com.x500x.cursimple.core.kernel.model.CourseItem
+import com.x500x.cursimple.core.kernel.model.ScheduleAdjustmentIndex
 import com.x500x.cursimple.core.kernel.model.termStartLocalDate
 import com.x500x.cursimple.core.kernel.time.BeijingTime
 import com.x500x.cursimple.core.reminder.logging.ReminderLogger
@@ -110,30 +111,41 @@ object AutoSilenceController {
             return
         }
 
-        when (val decision = decideAutoSilence(now, nowMillis, blocks, session, enabled)) {
-            is AutoSilenceDecision.Enter -> applySilence(
-                context = appContext,
-                repository = repository,
-                prefs = prefs,
-                block = decision.block,
-                nowMillis = nowMillis,
-                zone = zone,
-                reason = reason,
-            )
+        val sessionStillActive = when (val decision = decideAutoSilence(now, nowMillis, blocks, session, enabled)) {
+            is AutoSilenceDecision.Enter -> {
+                applySilence(
+                    context = appContext,
+                    repository = repository,
+                    prefs = prefs,
+                    block = decision.block,
+                    nowMillis = nowMillis,
+                    zone = zone,
+                    reason = reason,
+                )
+                readSessionActive(repository)
+            }
 
-            AutoSilenceDecision.Keep -> showActiveNotification(appContext, session.mode, session.plannedEndAtMillis, zone)
-            AutoSilenceDecision.Restore -> performRestore(
-                context = appContext,
-                repository = repository,
-                session = session,
-                reason = reason,
-                suppressUntilMillis = 0L,
-            )
+            AutoSilenceDecision.Keep -> {
+                showActiveNotification(appContext, session.mode, session.plannedEndAtMillis, zone)
+                true
+            }
 
-            AutoSilenceDecision.Idle -> cancelStatusNotification(appContext)
+            AutoSilenceDecision.Restore -> {
+                performRestore(
+                    context = appContext,
+                    repository = repository,
+                    session = session,
+                    reason = reason,
+                    suppressUntilMillis = 0L,
+                )
+                readSessionActive(repository)
+            }
+
+            AutoSilenceDecision.Idle -> {
+                cancelStatusNotification(appContext)
+                false
+            }
         }
-
-        val sessionStillActive = readSessionActive(repository)
         scheduleFollowUp(appContext, enabled = enabled, sessionActive = sessionStillActive, blocks = blocks)
     }
 
@@ -196,6 +208,7 @@ object AutoSilenceController {
                     ?.flatMap { it.courses }
                     .orEmpty()
                 val courses = scheduleCourses + container.manualCourseRepository.manualCoursesFlow.first()
+                val adjustments = ScheduleAdjustmentIndex(prefs.temporaryScheduleOverrides)
                 (0L..1L).flatMap { offset ->
                     resolveClassBlocks(
                         date = today.plusDays(offset),
@@ -204,6 +217,7 @@ object AutoSilenceController {
                         termStart = termStart,
                         overrides = prefs.temporaryScheduleOverrides,
                         holidayCalendar = prefs.holidayCalendar,
+                        adjustments = adjustments,
                     )
                 }
             }

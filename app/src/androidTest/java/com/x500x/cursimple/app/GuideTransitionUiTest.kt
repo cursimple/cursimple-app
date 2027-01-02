@@ -39,6 +39,18 @@ import com.x500x.cursimple.R
 import com.x500x.cursimple.app.guide.FirstRunGuideDialog
 import com.x500x.cursimple.app.guide.FirstRunPermissionsPage
 import com.x500x.cursimple.app.guide.GuidePreferenceActions
+import com.x500x.cursimple.app.guide.GuideAnimation
+import com.x500x.cursimple.app.guide.GUIDE_LOOP_MS
+import com.x500x.cursimple.app.guide.GuideStep
+import com.x500x.cursimple.core.data.AppLanguage
+import com.x500x.cursimple.core.data.AppLocale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.key
+import androidx.compose.ui.res.stringResource
 import com.x500x.cursimple.app.navigation.AnimatedPage
 import com.x500x.cursimple.app.navigation.AnimatedRoutes
 import com.x500x.cursimple.app.navigation.AppBottomBar
@@ -239,11 +251,73 @@ class GuideTransitionUiTest {
         assertTrue(preferences.classNotice.enabled)
         assertEquals(false, preferences.scheduleEventReminder.enabled)
         compose.onNodeWithText(text(R.string.guide_next)).performClick()
-        compose.onNodeWithTag("first-run-animation-1").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.guide_demo_schedule)).performScrollTo().performClick()
         compose.onNodeWithTag("first-run-animation-0").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.guide_demo_import)).performScrollTo().performClick()
+        compose.onNodeWithTag("first-run-animation-1").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText(text(R.string.guide_done)).performClick()
         assertTrue(finished)
+    }
+
+    @Test fun eachIllustrationMovesAndPausesWithoutLosingItsFrame() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val captures = InstrumentationRegistry.getArguments().getString("captureFrames") == "true"
+        val cn = AppLocale.wrap(context, AppLanguage.Chinese)
+        var step by mutableStateOf(GuideStep.Import)
+        var paused by mutableStateOf(false)
+        var active by mutableStateOf(true)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            CompositionLocalProvider(LocalContext provides cn, LocalConfiguration provides cn.resources.configuration,
+                LocalResources provides cn.resources) {
+                ClassScheduleTheme(ThemeMode.Light, ThemeAccent.Green) {
+                    key(step) {
+                        GuideAnimation(step, active, paused, stringResource(step.titleRes),
+                            Modifier.fillMaxWidth().aspectRatio(320f / 224f).testTag("art"))
+                    }
+                }
+            }
+        }
+        val node = compose.onNodeWithTag("art")
+        fun frame() = node.captureToImage().asAndroidBitmap()
+        fun advance(ms: Long) {
+            compose.mainClock.advanceTimeBy(ms, ignoreFrameDuration = true)
+            compose.waitForIdle()
+        }
+        for (demo in GuideStep.entries) {
+            step = demo
+            paused = false
+            active = true
+            advance(48)
+            node.assertContentDescriptionEquals(cn.getString(demo.titleRes))
+            val first = frame()
+            if (captures) {
+                val folder = File(context.filesDir, "guide-frames/${demo.ordinal}").apply { mkdirs() }
+                repeat(GUIDE_LOOP_MS / 80) { i ->
+                    val bitmap = frame()
+                    File(folder, "$i.png").outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                    advance(80)
+                }
+            }
+            advance(GUIDE_LOOP_MS * 4L / 5)
+            val later = frame()
+            assertTrue("$demo should show the outcome", !first.sameAs(later))
+            paused = true
+            advance(48)
+            val stopped = frame()
+            assertTrue("$demo jumped when paused", stopped.sameAs(later))
+            advance(2000)
+            assertTrue("$demo moved while paused", stopped.sameAs(frame()))
+            paused = false
+            advance(GUIDE_LOOP_MS / 4L)
+            assertTrue("$demo did not resume", !stopped.sameAs(frame()))
+            advance(GUIDE_LOOP_MS * 3L / 4)
+            assertTrue("$demo did not loop back to its outcome", stopped.sameAs(frame()))
+            active = false
+            advance(48)
+            val hidden = frame()
+            advance(1504)
+            assertTrue("$demo should be idle off screen", hidden.sameAs(frame()))
+        }
     }
 
     @Test fun pagesSlideInAndBackOut() {

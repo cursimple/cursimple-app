@@ -37,7 +37,7 @@ plugins {
     alias(libs.plugins.kotlin.serialization) apply false
 }
 
-// Media3 and CameraX pull older Guava; GHSA-xxph-c9ww-hj94 (CVE-2026-102554) is fixed in 33.7.2.
+// Keep transitive Guava patched for GHSA-xxph-c9ww-hj94 (CVE-2026-102554).
 allprojects {
     configurations.configureEach {
         resolutionStrategy.eachDependency {

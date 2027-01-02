@@ -85,7 +85,12 @@ internal class ScheduleMcpMemos(
         if (name == "add_memo") {
             val id = newId("", name, args)
             val now = System.currentTimeMillis()
-            val draft = args.applyTo(MemoNote(id = id, createdAt = now, updatedAt = now))
+            val draft = args.applyTo(MemoNote(
+                id = id,
+                createdAt = now,
+                updatedAt = now,
+                termId = app.termProfileRepository.activeTermId(),
+            ))
             val created = memos.importNotes(listOf(draft)) == 1
             val note = if (created) draft else find(id)
             return buildJsonObject { put("created", created); put("memo", memoResult(note, full = true)) }

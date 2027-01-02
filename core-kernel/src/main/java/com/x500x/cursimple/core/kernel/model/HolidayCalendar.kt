@@ -34,17 +34,47 @@ data class HolidayCalendarSettings(
     companion object {
         val NONE = HolidayCalendarSettings(builtInEnabled = false, entries = emptyList())
     }
+
+    /** Last entry for a date wins, matching a reverse scan of [entries]. */
+    @Transient
+    internal val userEntriesByDate: Map<LocalDate, HolidayCalendarEntry>? = indexHolidayEntries(entries)
+
+    /** Last downloaded year for each year, then the last entry on each date. */
+    @Transient
+    internal val syncedEntriesByYear: Map<Int, Map<LocalDate, HolidayCalendarEntry>>? = indexSyncedHolidayYears(syncedYears)
+}
+
+private fun indexHolidayEntries(entries: List<HolidayCalendarEntry>): Map<LocalDate, HolidayCalendarEntry>? {
+    if (entries.isEmpty()) return null
+    val indexed = HashMap<LocalDate, HolidayCalendarEntry>(entries.size)
+    for (entry in entries) {
+        val date = entry.parsedDate ?: continue
+        indexed[date] = entry
+    }
+    return indexed
+}
+
+private fun indexSyncedHolidayYears(
+    years: List<SyncedHolidayYear>,
+): Map<Int, Map<LocalDate, HolidayCalendarEntry>>? {
+    if (years.isEmpty()) return null
+    val lastByYear = HashMap<Int, SyncedHolidayYear>(years.size)
+    for (year in years) lastByYear[year.year] = year
+    val indexed = HashMap<Int, Map<LocalDate, HolidayCalendarEntry>>(lastByYear.size)
+    for ((year, data) in lastByYear) {
+        indexed[year] = indexHolidayEntries(data.entries) ?: emptyMap()
+    }
+    return indexed
 }
 
 fun HolidayCalendarEntry.localDate(): LocalDate? = parsedDate
 
 fun HolidayCalendarSettings.userEntryOn(date: LocalDate): HolidayCalendarEntry? =
-    entries.lastOrNull { it.localDate() == date }
+    userEntriesByDate?.get(date)
 
 fun HolidayCalendarSettings.syncedEntryOn(date: LocalDate): HolidayCalendarEntry? {
     if (!builtInEnabled) return null
-    val year = syncedYears.lastOrNull { it.year == date.year } ?: return null
-    return year.entries.lastOrNull { it.localDate() == date }
+    return syncedEntriesByYear?.get(date.year)?.get(date)
 }
 
 /** Whether downloaded data covers this year. */

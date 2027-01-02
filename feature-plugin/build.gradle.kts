@@ -1,3 +1,4 @@
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile
 
@@ -40,6 +41,31 @@ tasks.withType<KotlinJvmCompile>().configureEach {
     }
 }
 
+// Extract the official paths on the build JVM. Keep the extended library off both APK classpaths.
+abstract class GenerateMaterialIcons : JavaExec() {
+    @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
+}
+
+androidComponents.onVariants { variant ->
+    val variantName = variant.name.replaceFirstChar { it.uppercaseChar() }
+    val generate = tasks.register<GenerateMaterialIcons>("generate${variantName}MaterialIcons") {
+        val generator = rootProject.file("scripts/GenerateMaterialIcons.java")
+        val sources = listOf("app", "feature-plugin", "feature-schedule").map { rootProject.file("$it/src") }
+        val groups = setOf("androidx.compose.material", "androidx.compose.ui", "androidx.compose.runtime",
+            "androidx.collection", "org.jetbrains.kotlin")
+        val libraries = configurations.getByName("${variant.name}UnitTestRuntimeClasspath").incoming.artifactView {
+            attributes.attribute(Attribute.of("artifactType", String::class.java), "android-classes-jar")
+            componentFilter { it is ModuleComponentIdentifier && it.group in groups }
+        }.files
+        inputs.file(generator)
+        inputs.files(sources.map { fileTree(it) { include("**/*.kt") } }).withPathSensitivity(PathSensitivity.RELATIVE)
+        classpath(libraries)
+        mainClass.set(generator.absolutePath)
+        argumentProviders.add(CommandLineArgumentProvider { listOf(outputDirectory.get().asFile.path) + sources.map { it.path } })
+    }
+    variant.sources.java?.addGeneratedSourceDirectory(generate, GenerateMaterialIcons::outputDirectory)
+}
+
 dependencies {
     coreLibraryDesugaring(libs.desugar.jdk.libs)
 
@@ -62,7 +88,8 @@ dependencies {
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.compose.material3)
-    implementation(libs.androidx.compose.material.icons.extended)
+    api(libs.androidx.compose.material.icons.core)
+    testRuntimeOnly(libs.androidx.compose.material.icons.extended)
 
     testImplementation(libs.junit4)
     testImplementation("com.squareup.okhttp3:mockwebserver:${libs.versions.okhttp.get()}")

@@ -372,50 +372,28 @@ const val MIN_TIME_COLUMN_WIDTH_DP = 20
 const val MAX_TIME_COLUMN_WIDTH_DP = 72
 
 fun adaptScheduleForegroundColorArgb(argb: Long, darkTheme: Boolean, enabled: Boolean): Long =
-    adaptScheduleCustomColorArgb(
-        argb = argb,
-        shouldInvert = enabled && if (darkTheme) {
-            argbLuminance(argb) < COLOR_POLARITY_THRESHOLD
-        } else {
-            argbLuminance(argb) >= COLOR_POLARITY_THRESHOLD
-        },
-    )
+    adaptScheduleCustomColorArgb(argb, enabled && (argbLuminance(argb) < COLOR_POLARITY_THRESHOLD) == darkTheme)
 
 fun adaptScheduleBackgroundColorArgb(argb: Long, darkTheme: Boolean, enabled: Boolean): Long =
-    adaptScheduleCustomColorArgb(
-        argb = argb,
-        shouldInvert = enabled && if (darkTheme) {
-            argbLuminance(argb) >= COLOR_POLARITY_THRESHOLD
-        } else {
-            argbLuminance(argb) < COLOR_POLARITY_THRESHOLD
-        },
-    )
+    adaptScheduleCustomColorArgb(argb, enabled && (argbLuminance(argb) >= COLOR_POLARITY_THRESHOLD) == darkTheme)
 
 private const val COLOR_POLARITY_THRESHOLD = 0.5
 
 private fun adaptScheduleCustomColorArgb(argb: Long, shouldInvert: Boolean): Long {
     val normalized = argb and 0xFFFF_FFFFL
-    if (!shouldInvert) return normalized
-    val alpha = normalized and 0xFF00_0000L
-    val invertedRgb = (normalized xor 0x00FF_FFFFL) and 0x00FF_FFFFL
-    return alpha or invertedRgb
+    return if (!shouldInvert) normalized else (normalized and 0xFF00_0000L) or ((normalized xor 0x00FF_FFFFL) and 0x00FF_FFFFL)
 }
 
 private fun argbLuminance(argb: Long): Double {
-    val normalized = argb and 0xFFFF_FFFFL
-    val red = srgbChannelToLinear(((normalized ushr 16) and 0xFF).toInt())
-    val green = srgbChannelToLinear(((normalized ushr 8) and 0xFF).toInt())
-    val blue = srgbChannelToLinear((normalized and 0xFF).toInt())
+    val red = srgbChannelToLinear(((argb ushr 16) and 0xFF).toInt())
+    val green = srgbChannelToLinear(((argb ushr 8) and 0xFF).toInt())
+    val blue = srgbChannelToLinear((argb and 0xFF).toInt())
     return 0.2126 * red + 0.7152 * green + 0.0722 * blue
 }
 
 private fun srgbChannelToLinear(channelByte: Int): Double {
-    val channel = channelByte.coerceIn(0, 255) / 255.0
-    return if (channel <= 0.03928) {
-        channel / 12.92
-    } else {
-        ((channel + 0.055) / 1.055).pow(2.4)
-    }
+    val channel = channelByte / 255.0
+    return if (channel <= 0.03928) channel / 12.92 else ((channel + 0.055) / 1.055).pow(2.4)
 }
 
 /**
@@ -898,80 +876,25 @@ fun shouldReleasePersistedUriPermission(previousUri: String?, restoredUri: Strin
     !previousUri.isNullOrBlank() && previousUri != restoredUri
 
 private fun Any.toBackupEntry(name: String): PreferencesBackupEntry? = when (this) {
-    is String -> PreferencesBackupEntry(
-        name = name,
-        type = PreferencesBackupValueType.String,
-        stringValue = this,
-    )
-
-    is Set<*> -> PreferencesBackupEntry(
-        name = name,
-        type = PreferencesBackupValueType.StringSet,
-        stringSetValue = filterIsInstance<String>().toSet(),
-    )
-
-    is Int -> PreferencesBackupEntry(
-        name = name,
-        type = PreferencesBackupValueType.Int,
-        intValue = this,
-    )
-
-    is Long -> PreferencesBackupEntry(
-        name = name,
-        type = PreferencesBackupValueType.Long,
-        longValue = this,
-    )
-
-    is Float -> PreferencesBackupEntry(
-        name = name,
-        type = PreferencesBackupValueType.Float,
-        floatValue = this,
-    )
-
-    is Double -> PreferencesBackupEntry(
-        name = name,
-        type = PreferencesBackupValueType.Double,
-        doubleValue = this,
-    )
-
-    is Boolean -> PreferencesBackupEntry(
-        name = name,
-        type = PreferencesBackupValueType.Boolean,
-        booleanValue = this,
-    )
-
+    is String -> PreferencesBackupEntry(name, PreferencesBackupValueType.String, stringValue = this)
+    is Set<*> -> PreferencesBackupEntry(name, PreferencesBackupValueType.StringSet, stringSetValue = filterIsInstance<String>().toSet())
+    is Int -> PreferencesBackupEntry(name, PreferencesBackupValueType.Int, intValue = this)
+    is Long -> PreferencesBackupEntry(name, PreferencesBackupValueType.Long, longValue = this)
+    is Float -> PreferencesBackupEntry(name, PreferencesBackupValueType.Float, floatValue = this)
+    is Double -> PreferencesBackupEntry(name, PreferencesBackupValueType.Double, doubleValue = this)
+    is Boolean -> PreferencesBackupEntry(name, PreferencesBackupValueType.Boolean, booleanValue = this)
     else -> null
 }
 
 private fun MutablePreferences.restoreEntry(entry: PreferencesBackupEntry) {
     when (entry.type) {
-        PreferencesBackupValueType.String -> entry.stringValue?.let {
-            this[stringPreferencesKey(entry.name)] = it
-        }
-
-        PreferencesBackupValueType.StringSet -> {
-            this[stringSetPreferencesKey(entry.name)] = entry.stringSetValue.orEmpty()
-        }
-
-        PreferencesBackupValueType.Int -> entry.intValue?.let {
-            this[intPreferencesKey(entry.name)] = it
-        }
-
-        PreferencesBackupValueType.Long -> entry.longValue?.let {
-            this[longPreferencesKey(entry.name)] = it
-        }
-
-        PreferencesBackupValueType.Float -> entry.floatValue?.let {
-            this[floatPreferencesKey(entry.name)] = it
-        }
-
-        PreferencesBackupValueType.Double -> entry.doubleValue?.let {
-            this[doublePreferencesKey(entry.name)] = it
-        }
-
-        PreferencesBackupValueType.Boolean -> entry.booleanValue?.let {
-            this[booleanPreferencesKey(entry.name)] = it
-        }
+        PreferencesBackupValueType.String -> entry.stringValue?.let { this[stringPreferencesKey(entry.name)] = it }
+        PreferencesBackupValueType.StringSet -> this[stringSetPreferencesKey(entry.name)] = entry.stringSetValue.orEmpty()
+        PreferencesBackupValueType.Int -> entry.intValue?.let { this[intPreferencesKey(entry.name)] = it }
+        PreferencesBackupValueType.Long -> entry.longValue?.let { this[longPreferencesKey(entry.name)] = it }
+        PreferencesBackupValueType.Float -> entry.floatValue?.let { this[floatPreferencesKey(entry.name)] = it }
+        PreferencesBackupValueType.Double -> entry.doubleValue?.let { this[doublePreferencesKey(entry.name)] = it }
+        PreferencesBackupValueType.Boolean -> entry.booleanValue?.let { this[booleanPreferencesKey(entry.name)] = it }
     }
 }
 

@@ -177,7 +177,7 @@ class AnnouncementCaptureTest {
                         overflow = NavDestination.entries.filterNot {
                             it in listOf(NavDestination.Schedule, NavDestination.Memos, NavDestination.Components)
                         },
-                        weekLabel = "第 6 周", termLabel = "2026-2027 第1学期", versionName = BuildConfig.VERSION_NAME,
+                        weekLabel = "第 6 周", termLabel = "2026-2027 第1学期", examPrep = false, versionName = BuildConfig.VERSION_NAME,
                         updateBadge = true, badgeFor = { it == NavDestination.Settings },
                         onOpen = {}, onShortcut = {}, onOpenUpdate = {},
                         modifier = Modifier.weight(1f),
@@ -257,6 +257,8 @@ class AnnouncementCaptureTest {
         compose.waitForIdle()
         hideIme()
         capture("course-detail-edit")
+        compose.onNodeWithTag("course-schedule-preview").performScrollTo().assertIsDisplayed()
+        capture("course-edit-preview")
     }
 
     @Test fun courseDetailOverrideView() {

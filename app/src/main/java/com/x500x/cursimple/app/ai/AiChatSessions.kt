@@ -5,6 +5,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.AndroidViewModel
@@ -17,7 +18,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -51,9 +51,22 @@ internal data class ReviewedImport(
 internal class AiChatSession(
     initial: AiChatRecord = AiChatRecord(),
     private val store: AiChatStore? = null,
+    private var onChange: ((AiChatSession) -> Unit)? = null,
 ) {
-    var record by mutableStateOf(initial)
-        private set
+    private var current by mutableStateOf(initial, referentialEqualityPolicy())
+    var record: AiChatRecord
+        get() = current
+        private set(value) {
+            if (current == value) return
+            current = value
+            onChange?.invoke(this)
+        }
+
+    fun detach() {
+        onChange = null
+        request?.cancel()
+    }
+
     val id = initial.id
     val title get() = record.name.ifBlank {
         (history.firstOrNull()?.prompt ?: pending?.prompt ?: message).trim().lineSequence().first().take(60)
@@ -188,7 +201,30 @@ internal class AiChatSessions(
     private val store: AiChatStore? = null,
     private val scope: CoroutineScope? = null,
 ) {
-    var active by mutableStateOf(AiChatSession(store = store))
+    // Session mutations and this queue are owned by the UI scope. Only disk operations switch to IO.
+    private var pending = linkedMapOf<String, AiChatSession?>()
+    private var revision by mutableIntStateOf(0)
+
+    private fun session(record: AiChatRecord = AiChatRecord()) =
+        AiChatSession(record, store, if (store == null) null else ::changed)
+
+    private fun changed(chat: AiChatSession) {
+        pending[chat.id] = chat
+        revision++
+    }
+
+    private fun discard(chat: AiChatSession) {
+        chat.detach()
+        forget(chat.id)
+    }
+
+    private fun forget(id: String) {
+        if (store == null) return
+        pending[id] = null
+        revision++
+    }
+
+    var active by mutableStateOf(session())
         private set
     var all by mutableStateOf(listOf(active))
         private set
@@ -219,37 +255,36 @@ internal class AiChatSessions(
             unavailable = saved.filterValues { it == null }.keys
             val restored = saved.values.filterNotNull()
             if (restored.isNotEmpty()) {
-                all = restored.map { AiChatSession(it, disk) }
+                all = restored.map(::session)
                 active = all.maxBy { it.record.opened }
             }
             loading = false
             var lastRetry = retry
-            snapshotFlow { retry to all.map { it.record } }.conflate().collect {
-                val attempt = retry
-                val records = all.filter { it.record.hasContent }.associateWith { it.record }
+            snapshotFlow { retry to revision }.collect { (attempt, _) ->
+                // New edits (including deletes) must survive suspension of an older write.
+                val batch = pending
+                pending = linkedMapOf()
                 var failedWrite = false
-                suspend fun persist(operation: suspend () -> Unit) {
+                for ((id, chat) in batch) {
                     try {
-                        operation()
+                        if (id in pending) continue
+                        if (chat == null || !chat.record.hasContent) {
+                            if (id in saved) {
+                                disk.remove(id)
+                                saved.remove(id)
+                            }
+                        } else {
+                            val record = chat.record
+                            if (saved[id] == record) continue
+                            saved.putIfAbsent(id, null)
+                            chat.save(record, saved[id])
+                            saved[id] = record
+                        }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
                         failedWrite = true
-                    }
-                }
-                val ids = records.values.mapTo(hashSetOf()) { it.id }
-                for (id in saved.keys - ids - unavailable) {
-                    persist {
-                        disk.remove(id)
-                        saved.remove(id)
-                    }
-                }
-                for ((chat, record) in records) {
-                    if (saved[chat.id] == record) continue
-                    saved.putIfAbsent(chat.id, null)
-                    persist {
-                        chat.save(record, saved[chat.id])
-                        saved[chat.id] = record
+                        if (id !in pending) pending[id] = chat
                     }
                 }
                 storageFailed = failedWrite
@@ -264,7 +299,7 @@ internal class AiChatSessions(
                     if (recovered.isNotEmpty()) {
                         recovered.forEach { saved[it.id] = it }
                         unavailable = unavailable - recovered.map { it.id }.toSet()
-                        all = all + recovered.map { AiChatSession(it, disk) }
+                        all = all + recovered.map(::session)
                     }
                 }
                 lastRetry = attempt
@@ -281,13 +316,17 @@ internal class AiChatSessions(
         if (chat !in all) return
         active = chat
         chat.select()
-        all = all.filter { it === chat || !it.empty }
+        all = all.filter { other ->
+            val keep = other === chat || !other.empty
+            if (!keep) discard(other)
+            keep
+        }
         showingHistory = false
     }
 
     fun create() {
         if (!active.empty) {
-            val chat = AiChatSession(store = store)
+            val chat = session()
             all = all + chat
             open(chat)
         }
@@ -296,12 +335,12 @@ internal class AiChatSessions(
 
     fun remove(chat: AiChatSession?) {
         if (chat == null && unavailable.isNotEmpty()) {
+            unavailable.forEach(::forget)
             unavailable = emptySet()
-            retry++
         }
         val removed = all.filter { chat == null || it === chat }
-        removed.forEach { it.request?.cancel() }
-        all = (all - removed.toSet()).ifEmpty { listOf(AiChatSession(store = store)) }
+        removed.forEach(::discard)
+        all = (all - removed.toSet()).ifEmpty { listOf(session()) }
         if (active in removed) {
             active = all.maxBy { it.record.opened }
             active.select()

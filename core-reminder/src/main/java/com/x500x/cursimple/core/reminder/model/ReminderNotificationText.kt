@@ -3,6 +3,7 @@ package com.x500x.cursimple.core.reminder.model
 import android.content.Context
 import com.x500x.cursimple.core.kernel.model.ClassSlotTime
 import com.x500x.cursimple.core.kernel.model.formatScheduleNumberRange
+import com.x500x.cursimple.core.kernel.model.weekdayLabel
 import com.x500x.cursimple.core.kernel.model.weekdayNameRes
 import com.x500x.cursimple.core.reminder.R
 import kotlinx.serialization.SerialName
@@ -105,12 +106,12 @@ fun ReminderNotificationTitle.stableText(): String {
         null -> ""
     }
     val advance = if (advanceMinutes > 0) "（提前${advanceMinutes}分钟）" else ""
-    return "${stableWeekdayName(dayOfWeek)} $startTime $prefix$course$advance"
+    return "${weekdayLabel(dayOfWeek)} $startTime $prefix$course$advance"
 }
 
 fun ReminderNotificationMessage.stableText(): String {
     val date = "${month}月${dayOfMonth}日"
-    val weekday = stableWeekdayName(dayOfWeek)
+    val weekday = weekdayLabel(dayOfWeek)
     val timeRange = "$startTime-$endTime"
     val nodes = "第${formatScheduleNumberRange(startNode, endNode)}节"
     return "$date $weekday $timeRange $nodes ${location.ifBlank { "待定教室" }}"
@@ -122,17 +123,6 @@ private fun Context.weekdayText(dayOfWeek: Int): String =
     } else {
         getString(R.string.reminder_weekday_other, dayOfWeek)
     }
-
-private fun stableWeekdayName(dayOfWeek: Int): String = when (dayOfWeek) {
-    1 -> "周一"
-    2 -> "周二"
-    3 -> "周三"
-    4 -> "周四"
-    5 -> "周五"
-    6 -> "周六"
-    7 -> "周日"
-    else -> "周$dayOfWeek"
-}
 
 /** Use a slot name only when it fully contains the course. */
 fun ClassSlotTime.notificationLabelFor(startNode: Int, endNode: Int): String =

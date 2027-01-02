@@ -2,6 +2,7 @@ package com.x500x.cursimple.core.kernel.model
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 @Serializable
 data class CourseTimeSlot(
@@ -67,7 +68,12 @@ data class CourseItem(
     @SerialName("aiRecognized") val aiRecognized: Boolean = false,
     /** Original course name when the user edited one slot independently, even after a rename. */
     @SerialName("variantOf") val variantOf: String? = null,
-)
+) {
+    @Transient internal val parsedClock = parseCourseClock(reminderStartTime, reminderEndTime)
+
+    /** Short week lists stay a linear scan. [copy] rebuilds this, so a set is only cheaper once the list grows. */
+    @Transient internal val activeWeekSet: Set<Int>? = if (weeks.size < 6) null else weeks.toHashSet()
+}
 
 @Serializable
 data class CourseDetailField(
@@ -125,17 +131,27 @@ fun mergeCourseSources(
     manualCourses: List<CourseItem>,
 ): List<CourseItem> {
     if (manualCourses.isEmpty()) return pluginCourses
-    val overriddenIds = manualCourses.mapTo(mutableSetOf()) { it.id }
-    return (pluginCourses.filterNot { it.id in overriddenIds } + manualCourses)
-        .filterNot { it.hidden }
+    val overriddenIds = manualCourses.mapTo(HashSet(manualCourses.size)) { it.id }
+    return buildList(pluginCourses.size + manualCourses.size) {
+        for (course in pluginCourses) if (!course.hidden && course.id !in overriddenIds) add(course)
+        for (course in manualCourses) if (!course.hidden) add(course)
+    }
 }
 
 /** Retain deleted-course tombstones for restoration UI. */
 fun List<CourseItem>.hiddenCourses(): List<CourseItem> = filter { it.hidden && !it.purged }
 
 /** Nullable-schedule convenience for [mergeCourseSources]. */
-fun TermSchedule?.allCoursesWith(manualCourses: List<CourseItem>): List<CourseItem> =
-    mergeCourseSources(this?.dailySchedules.orEmpty().flatMap { it.courses }, manualCourses)
+fun TermSchedule?.allCoursesWith(manualCourses: List<CourseItem>): List<CourseItem> {
+    val days = this?.dailySchedules
+    if (days.isNullOrEmpty()) return if (manualCourses.isEmpty()) emptyList() else manualCourses.filterNot { it.hidden }
+    if (manualCourses.isEmpty()) return days.flatMap { it.courses }
+    val overriddenIds = manualCourses.mapTo(HashSet(manualCourses.size)) { it.id }
+    return buildList {
+        for (day in days) for (course in day.courses) if (!course.hidden && course.id !in overriddenIds) add(course)
+        for (course in manualCourses) if (!course.hidden) add(course)
+    }
+}
 
 private val coursePeriodOrder = compareBy<CourseItem> { it.time.startNode }
     .thenBy { it.time.endNode }

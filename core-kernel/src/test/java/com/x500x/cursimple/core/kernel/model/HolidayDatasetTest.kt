@@ -92,6 +92,29 @@ class HolidayDatasetTest {
     }
 
     @Test
+    fun `a later synced year replaces an earlier copy and an empty later year hides it`() {
+        val date = LocalDate.of(2026, 10, 6)
+        val replaced = HolidayCalendarSettings(
+            syncedYears = listOf(
+                SyncedHolidayYear(2026, listOf(HolidayCalendarEntry(date.toString(), HolidayEntryKind.Holiday, "先"))),
+                SyncedHolidayYear(2026, listOf(HolidayCalendarEntry(date.toString(), HolidayEntryKind.Workday, "后"))),
+            ),
+        )
+        assertEquals("后", replaced.syncedEntryOn(date)?.name)
+        assertEquals(HolidayEntryKind.Workday, replaced.entryOn(date)?.kind)
+
+        val hidden = HolidayCalendarSettings(
+            syncedYears = listOf(
+                SyncedHolidayYear(2026, listOf(HolidayCalendarEntry("2026-10-01", HolidayEntryKind.Holiday, "国庆节"))),
+                SyncedHolidayYear(2026, emptyList()),
+            ),
+        )
+        assertTrue(hidden.hasSyncedYear(2026))
+        assertNull(hidden.syncedEntryOn(LocalDate.of(2026, 10, 1)))
+        assertNull(hidden.entryOn(LocalDate.of(2026, 10, 1)))
+    }
+
+    @Test
     fun `a user entry still wins over synced data`() {
         val date = LocalDate.of(2026, 10, 6)
         val settings = HolidayCalendarSettings(

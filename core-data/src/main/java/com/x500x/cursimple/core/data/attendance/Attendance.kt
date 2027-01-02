@@ -32,13 +32,18 @@ data class AttendanceData(
     }
 
     fun summaryOf(courseKey: String): AttendanceSummary {
-        val mine = records.filter { it.courseKey == courseKey }
-        return AttendanceSummary(
-            present = mine.count { it.status == AttendanceStatus.Present },
-            absent = mine.count { it.status == AttendanceStatus.Absent },
-            leave = mine.count { it.status == AttendanceStatus.Leave },
-            allowance = allowances[courseKey],
-        )
+        var present = 0
+        var absent = 0
+        var leave = 0
+        for (record in records) {
+            if (record.courseKey != courseKey) continue
+            when (record.status) {
+                AttendanceStatus.Present -> present++
+                AttendanceStatus.Absent -> absent++
+                AttendanceStatus.Leave -> leave++
+            }
+        }
+        return AttendanceSummary(present, absent, leave, allowances[courseKey])
     }
 }
 

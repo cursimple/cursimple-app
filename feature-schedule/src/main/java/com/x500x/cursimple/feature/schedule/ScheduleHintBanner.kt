@@ -33,15 +33,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Eco
 import androidx.compose.material.icons.rounded.EventRepeat
 import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -77,7 +74,6 @@ import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.x500x.cursimple.core.data.ScheduleDisplayPreferences
-import com.x500x.cursimple.core.kernel.calendar.SolarSeason
 import com.x500x.cursimple.core.kernel.model.CourseItem
 import com.x500x.cursimple.feature.plugin.ui.AppCircleIconButton
 import com.x500x.cursimple.feature.plugin.ui.AppMotion
@@ -88,7 +84,7 @@ import kotlin.math.abs
 import kotlinx.coroutines.launch
 
 private data class BannerVisualStyle(
-    val icon: ImageVector,
+    val icon: ImageVector?,
     val containerColor: Color,
     val borderColor: Color,
     val iconBgColor: Color,
@@ -253,7 +249,15 @@ private fun ScheduleHintBannerCard(
     val colors = MaterialTheme.colorScheme
     // Composite tinted container over opaque surface so floating banner stays crisp over timetable cards.
     fun opaqueTint(tint: Color, alpha: Float): Color = tint.copy(alpha = alpha).compositeOver(colors.surface)
-    val style = when (val c = tip.content) {
+    val art = remember(tip.content) {
+        when (val content = tip.content) {
+            is ScheduleBannerContent.SolarTermBanner -> content.term.art()
+            is ScheduleBannerContent.Festival -> content.festival.art()
+            else -> null
+        }
+    }
+    val scene = rememberSeasonalScene(tip.id, art)
+    val style = when (tip.content) {
         is ScheduleBannerContent.UpcomingClass -> BannerVisualStyle(
             icon = Icons.Rounded.NotificationsActive,
             containerColor = opaqueTint(colors.primaryContainer, 0.88f),
@@ -272,9 +276,7 @@ private fun ScheduleHintBannerCard(
             titleColor = colors.onTertiaryContainer,
             bodyColor = colors.onTertiaryContainer.copy(alpha = 0.86f),
         )
-        is ScheduleBannerContent.Festival,
-        is ScheduleBannerContent.ConfiguredHoliday,
-        -> BannerVisualStyle(
+        is ScheduleBannerContent.ConfiguredHoliday -> BannerVisualStyle(
             icon = Icons.Rounded.Celebration,
             containerColor = opaqueTint(colors.secondaryContainer, 0.90f),
             borderColor = colors.secondary.copy(alpha = 0.30f),
@@ -283,21 +285,16 @@ private fun ScheduleHintBannerCard(
             titleColor = colors.onSecondaryContainer,
             bodyColor = colors.onSecondaryContainer.copy(alpha = 0.86f),
         )
-        is ScheduleBannerContent.SolarTermBanner -> {
-            val icon = when (c.term.season) {
-                SolarSeason.Spring -> Icons.Rounded.Eco
-                SolarSeason.Summer -> Icons.Rounded.WbSunny
-                SolarSeason.Autumn -> Icons.Rounded.Eco
-                SolarSeason.Winter -> Icons.Rounded.AcUnit
-            }
+        is ScheduleBannerContent.Festival, is ScheduleBannerContent.SolarTermBanner -> {
+            val tint = checkNotNull(scene).ink
             BannerVisualStyle(
-                icon = icon,
-                containerColor = opaqueTint(colors.tertiaryContainer, 0.84f),
-                borderColor = colors.tertiary.copy(alpha = 0.30f),
-                iconBgColor = colors.tertiary.copy(alpha = 0.15f),
-                iconTint = colors.tertiary,
-                titleColor = colors.onTertiaryContainer,
-                bodyColor = colors.onTertiaryContainer.copy(alpha = 0.86f),
+                icon = null,
+                containerColor = opaqueTint(tint, 0.055f),
+                borderColor = tint.copy(alpha = 0.12f),
+                iconBgColor = colors.surface,
+                iconTint = tint,
+                titleColor = colors.onSurface,
+                bodyColor = colors.onSurfaceVariant,
             )
         }
         is ScheduleBannerContent.EarlyClassTomorrow,
@@ -482,6 +479,7 @@ private fun ScheduleHintBannerCard(
                     }
                     transformOrigin = TransformOrigin(0.5f, 0.5f)
                 }
+                .seasonalBorder(scene, 18.dp)
                 .semantics {
                     dismiss(label = dismissLabel) {
                         if (swipeDismissed) false else {
@@ -523,12 +521,16 @@ private fun ScheduleHintBannerCard(
                     .background(style.iconBgColor, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = style.icon,
-                    contentDescription = null,
-                    tint = style.iconTint,
-                    modifier = Modifier.size(20.dp),
-                )
+                if (scene != null) {
+                    SeasonalIllustration(scene, Modifier.size(30.dp))
+                } else if (style.icon != null) {
+                    Icon(
+                        imageVector = style.icon,
+                        contentDescription = null,
+                        tint = style.iconTint,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
             Column(
                 modifier = Modifier.weight(1f),
@@ -559,7 +561,7 @@ private fun ScheduleHintBannerCard(
                 enabled = !swipeDismissed,
                 size = 28.dp,
                 contentColor = style.bodyColor,
-                containerColor = style.iconBgColor.copy(alpha = 0.09f),
+                containerColor = (scene?.ink ?: style.iconBgColor).copy(alpha = 0.09f),
                 borderColor = Color.Transparent,
             ) {
                 Icon(

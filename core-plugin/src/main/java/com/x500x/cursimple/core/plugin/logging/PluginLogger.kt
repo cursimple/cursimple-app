@@ -120,11 +120,14 @@ object PluginLogger {
         error: Throwable?,
     ) {
         val timestamp = System.currentTimeMillis()
-        val mergedFields = fields + errorFields(error)
+        val mergedFields = if (error == null) fields else fields + mapOf(
+            "errorType" to error.javaClass.simpleName,
+            "errorMessage" to error.message.orEmpty(),
+        )
         val renderedFields = runCatching { buildFieldStrings(mergedFields) }
             .getOrDefault(emptyMap())
         val correlation = extractCorrelation(renderedFields)
-        val payloadFields = renderedFields - reservedKeys
+        val payloadFields = if (reservedKeys.any(renderedFields::containsKey)) renderedFields - reservedKeys else renderedFields
         val stack = error?.toStackTraceText()
         val entry = PluginLogEntry(
             sequence = buffer.nextSequence(),
@@ -153,10 +156,11 @@ object PluginLogger {
     }
 
     private fun buildFieldStrings(fields: Map<String, Any?>): Map<String, String> {
+        if (fields.isEmpty()) return emptyMap()
         val rendered = LinkedHashMap<String, String>(fields.size)
         fields.forEach { (rawKey, rawValue) ->
             if (rawValue == null) return@forEach
-            val key = rawKey.sanitizeKey()
+            val key = DiagnosticRedaction.fieldName(rawKey)
             val value = if (isSensitiveKey(rawKey)) "***" else rawValue.toSafeValue()
             rendered[key] = value
         }
@@ -208,34 +212,12 @@ object PluginLogger {
         return builder.toString()
     }
 
-    private fun errorFields(error: Throwable?): Map<String, Any?> {
-        return if (error == null) {
-            emptyMap()
-        } else {
-            mapOf(
-                "errorType" to error::class.java.simpleName,
-                "errorMessage" to redactInlineSensitiveValues(error.message.orEmpty()),
-            )
-        }
-    }
-
-    private fun String.sanitizeKey(): String {
-        return replace(Regex("[^A-Za-z0-9_.-]"), "_")
-    }
-
     private fun Any?.toSafeValue(): String {
         return when (this) {
             null -> ""
             is Boolean, is Number -> toString()
             is Enum<*> -> name
-            else -> limit(
-                redactInlineSensitiveValues(
-                    toString()
-                        .replace(Regex("\\s+"), " ")
-                        .replace(Regex("[\\r\\n\\t]"), " ")
-                        .trim(),
-                ),
-            )
+            else -> limit(redactInlineSensitiveValues(DiagnosticRedaction.singleLine(toString())))
         }
     }
 
@@ -249,6 +231,7 @@ object PluginLogger {
 
     private fun redactInlineSensitiveValues(value: String): String {
         var redacted = DiagnosticRedaction.text(value)
+        if (':' !in redacted && '=' !in redacted) return redacted
         inlineSensitiveFields.forEach { field ->
             redacted = redacted.replace(field, "$1***")
         }
@@ -256,13 +239,11 @@ object PluginLogger {
     }
 
     private fun isSensitiveKey(key: String): Boolean {
-        val normalized = runCatching {
-            java.net.URLDecoder.decode(key, Charsets.UTF_8.name())
-        }.getOrDefault(key).lowercase()
-        if (reservedKeys.any { it.equals(key, ignoreCase = true) }) {
-            return false
-        }
-        return sensitiveKeys.any { sensitive -> normalized == sensitive || normalized.contains(sensitive) }
+        if (reservedKeys.any { it.equals(key, ignoreCase = true) }) return false
+        val normalized = if ('%' in key || '+' in key) {
+            runCatching { java.net.URLDecoder.decode(key, Charsets.UTF_8.name()) }.getOrDefault(key).lowercase()
+        } else key.lowercase()
+        return DiagnosticRedaction.sensitiveKey(normalized) || sensitiveKeys.any(normalized::contains)
     }
 
     private fun Throwable.toStackTraceText(): String {

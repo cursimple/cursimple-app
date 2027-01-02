@@ -45,6 +45,7 @@ import com.x500x.cursimple.feature.plugin.ui.AppAtomicText
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,6 +69,7 @@ import com.x500x.cursimple.core.data.ClassNoticeAnimation
 import com.x500x.cursimple.core.data.ClassNoticePreferences
 import com.x500x.cursimple.core.data.ClassNoticeSkin
 import com.x500x.cursimple.core.data.ScheduleBannerPreferences
+import com.x500x.cursimple.feature.schedule.ReminderExpandableSection
 import com.x500x.cursimple.feature.plugin.ui.AppMotion
 import com.x500x.cursimple.feature.plugin.ui.AppMotion.sharedAxisX
 import com.x500x.cursimple.feature.plugin.ui.pressFeedback
@@ -126,7 +128,7 @@ internal fun RemindersScreen(
             color = MaterialTheme.colorScheme.surfaceVariant,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = 8.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
         ) {
             Row(
                 modifier = Modifier
@@ -178,23 +180,9 @@ internal fun RemindersScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    ScheduleBannerSettingsCard(
-                        preferences = scheduleBanner,
-                        onEnabledChange = onScheduleBannerEnabledChange,
-                        onUpcomingClassEnabledChange = onScheduleBannerUpcomingClassEnabledChange,
-                        onUpcomingClassMinutesChange = onScheduleBannerUpcomingClassMinutesChange,
-                        onFestivalsEnabledChange = onScheduleBannerFestivalsEnabledChange,
-                        onSolarTermsEnabledChange = onScheduleBannerSolarTermsEnabledChange,
-                        onDailyTipsEnabledChange = onScheduleBannerDailyTipsEnabledChange,
-                    )
-                    EventReminderSettingsInline(
-                        preferences = scheduleEventReminder,
-                        onEnabledChange = onScheduleEventReminderEnabledChange,
-                        onAdvanceMinutesChange = onScheduleEventReminderAdvanceMinutesChange,
-                    )
                     ClassNoticeSettingsSection(
                         preferences = classNotice,
                         onEnabledChange = onClassNoticeEnabledChange,
@@ -211,6 +199,21 @@ internal fun RemindersScreen(
                         onEveningBriefingChange = onClassNoticeEveningBriefingChange,
                         onTransitReminderChange = onClassNoticeTransitReminderChange,
                         onExamAlertChange = onClassNoticeExamAlertChange,
+                        compact = true,
+                    )
+                    EventReminderSettingsInline(
+                        preferences = scheduleEventReminder,
+                        onEnabledChange = onScheduleEventReminderEnabledChange,
+                        onAdvanceMinutesChange = onScheduleEventReminderAdvanceMinutesChange,
+                    )
+                    ScheduleBannerSettingsCard(
+                        preferences = scheduleBanner,
+                        onEnabledChange = onScheduleBannerEnabledChange,
+                        onUpcomingClassEnabledChange = onScheduleBannerUpcomingClassEnabledChange,
+                        onUpcomingClassMinutesChange = onScheduleBannerUpcomingClassMinutesChange,
+                        onFestivalsEnabledChange = onScheduleBannerFestivalsEnabledChange,
+                        onSolarTermsEnabledChange = onScheduleBannerSolarTermsEnabledChange,
+                        onDailyTipsEnabledChange = onScheduleBannerDailyTipsEnabledChange,
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                 }
@@ -232,6 +235,7 @@ private fun ScheduleBannerSettingsCard(
 ) {
     val motionEnabled = AppMotion.isMotionEnabled(LocalContext.current)
     val haptics = rememberAppHaptics()
+    var bannerDetailsExpanded by rememberSaveable { mutableStateOf(false) }
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -338,30 +342,35 @@ private fun ScheduleBannerSettingsCard(
                             }
                         }
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                    BannerSettingToggleRow(
-                        title = stringResource(R.string.reminders_banner_festivals_title),
-                        subtitle = stringResource(R.string.reminders_banner_festivals_subtitle),
-                        checked = preferences.festivalsEnabled,
-                        onCheckedChange = onFestivalsEnabledChange,
-                        switchTag = "reminders-banner-festivals-switch",
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                    BannerSettingToggleRow(
-                        title = stringResource(R.string.reminders_banner_solar_terms_title),
-                        subtitle = stringResource(R.string.reminders_banner_solar_terms_subtitle),
-                        checked = preferences.solarTermsEnabled,
-                        onCheckedChange = onSolarTermsEnabledChange,
-                        switchTag = "reminders-banner-solar-terms-switch",
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                    BannerSettingToggleRow(
-                        title = stringResource(R.string.reminders_banner_daily_tips_title),
-                        subtitle = stringResource(R.string.reminders_banner_daily_tips_subtitle),
-                        checked = preferences.dailyTipsEnabled,
-                        onCheckedChange = onDailyTipsEnabledChange,
-                        switchTag = "reminders-banner-daily-tips-switch",
-                    )
+                    ReminderExpandableSection(
+                        title = stringResource(R.string.reminders_banner_more_title),
+                        summary = stringResource(R.string.reminders_banner_more_summary),
+                        expanded = bannerDetailsExpanded,
+                        onExpandedChange = { bannerDetailsExpanded = it },
+                        modifier = Modifier.testTag("reminders-banner-more"),
+                    ) {
+                        BannerSettingToggleRow(
+                            title = stringResource(R.string.reminders_banner_festivals_title),
+                            subtitle = stringResource(R.string.reminders_banner_festivals_subtitle),
+                            checked = preferences.festivalsEnabled,
+                            onCheckedChange = onFestivalsEnabledChange,
+                            switchTag = "reminders-banner-festivals-switch",
+                        )
+                        BannerSettingToggleRow(
+                            title = stringResource(R.string.reminders_banner_solar_terms_title),
+                            subtitle = stringResource(R.string.reminders_banner_solar_terms_subtitle),
+                            checked = preferences.solarTermsEnabled,
+                            onCheckedChange = onSolarTermsEnabledChange,
+                            switchTag = "reminders-banner-solar-terms-switch",
+                        )
+                        BannerSettingToggleRow(
+                            title = stringResource(R.string.reminders_banner_daily_tips_title),
+                            subtitle = stringResource(R.string.reminders_banner_daily_tips_subtitle),
+                            checked = preferences.dailyTipsEnabled,
+                            onCheckedChange = onDailyTipsEnabledChange,
+                            switchTag = "reminders-banner-daily-tips-switch",
+                        )
+                    }
                 }
             }
         }
@@ -412,6 +421,7 @@ private fun EventReminderSettingsInline(
 ) {
     val motionEnabled = AppMotion.isMotionEnabled(LocalContext.current)
     val haptics = rememberAppHaptics()
+    var eventDetailsExpanded by rememberSaveable { mutableStateOf(false) }
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -440,8 +450,22 @@ private fun EventReminderSettingsInline(
                 exit = if (motionEnabled) AppMotion.revealExit else ExitTransition.None,
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(stringResource(R.string.settings_event_reminder_advance_title), style = MaterialTheme.typography.titleSmall)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = if (preferences.advanceMinutes == 0) {
+                            stringResource(R.string.schedule_event_reminder_on_time)
+                        } else {
+                            stringResource(R.string.schedule_event_reminder_summary_minutes, preferences.advanceMinutes)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    ReminderExpandableSection(
+                        title = stringResource(R.string.settings_event_reminder_advance_title),
+                        summary = stringResource(R.string.settings_event_reminder_choose_summary),
+                        expanded = eventDetailsExpanded,
+                        onExpandedChange = { eventDetailsExpanded = it },
+                    ) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         com.x500x.cursimple.core.data.EventReminderPreferences.SUPPORTED_ADVANCE_MINUTES.forEach { minutes ->
                             val selected = preferences.advanceMinutes == minutes
                             val press = remember { MutableInteractionSource() }
@@ -491,6 +515,7 @@ private fun EventReminderSettingsInline(
             }
         }
     }
+}
 }
 
 private enum class RemindersTab(val labelRes: Int, val icon: ImageVector) {
