@@ -1,39 +1,39 @@
 {
   "schemaVersion": 1,
-  "versionCode": 49,
-  "versionName": "1.0.3-beta.1",
-  "tagName": "v1.0.3-beta.1",
-  "prerelease": true,
+  "versionCode": 50,
+  "versionName": "1.0.3",
+  "tagName": "v1.0.3",
+  "prerelease": false,
   "assets": [
     {
       "abi": "arm64-v8a",
       "fileName": "CurSimple-arm64-v8a.apk",
-      "sha256": "2b2c3f2e837a816c4a4ea8d11140408d822f0967a58dcaef6940d7c77c4e6ce0",
-      "downloadUrl": "https://github.com/cursimple/cursimple-app/releases/download/v1.0.3-beta.1/CurSimple-arm64-v8a.apk"
+      "sha256": "467bfdaee59973e0b23fd5e469a6b179b7c627d7f84b113a3de88eb32bc7036c",
+      "downloadUrl": "https://github.com/cursimple/cursimple-app/releases/download/v1.0.3/CurSimple-arm64-v8a.apk"
     },
     {
       "abi": "armeabi-v7a",
       "fileName": "CurSimple-armeabi-v7a.apk",
-      "sha256": "0af329d16559cbe57083f958f487fb4c64c77c837e1f8df68ea9fd9a370bbb1a",
-      "downloadUrl": "https://github.com/cursimple/cursimple-app/releases/download/v1.0.3-beta.1/CurSimple-armeabi-v7a.apk"
+      "sha256": "5ad2194f83a100021f7fe200324afaad8cd00d70a576df8c0b9fc0b02d4cad55",
+      "downloadUrl": "https://github.com/cursimple/cursimple-app/releases/download/v1.0.3/CurSimple-armeabi-v7a.apk"
     },
     {
       "abi": "universal",
       "fileName": "CurSimple-universal.apk",
-      "sha256": "b9a8de562d1a7884fef4b46af4bf630e1d19f08cb17a98b0602b4dc276e08e22",
-      "downloadUrl": "https://github.com/cursimple/cursimple-app/releases/download/v1.0.3-beta.1/CurSimple-universal.apk"
+      "sha256": "bd9944ce03773752770d68ba104ee7004f22c776c7d6f1f05d4d66406ac3ef5c",
+      "downloadUrl": "https://github.com/cursimple/cursimple-app/releases/download/v1.0.3/CurSimple-universal.apk"
     },
     {
       "abi": "x86",
       "fileName": "CurSimple-x86.apk",
-      "sha256": "f11ff189411d7d22d5c7939c1286bd906a78011b8c3ed77f75e6ff251de2ec68",
-      "downloadUrl": "https://github.com/cursimple/cursimple-app/releases/download/v1.0.3-beta.1/CurSimple-x86.apk"
+      "sha256": "36f19fff64c03e637a2b53ea2f79b3d54dd115dba20017e1f236111618dc3a0b",
+      "downloadUrl": "https://github.com/cursimple/cursimple-app/releases/download/v1.0.3/CurSimple-x86.apk"
     },
     {
       "abi": "x86_64",
       "fileName": "CurSimple-x86_64.apk",
-      "sha256": "da8c6b689be5fff11fe53e0a6fbf0b6bdc143154cd1f6a29387caf6b557ee4ff",
-      "downloadUrl": "https://github.com/cursimple/cursimple-app/releases/download/v1.0.3-beta.1/CurSimple-x86_64.apk"
+      "sha256": "9c05f4c35534874f49d0b4816306495b6df93b8aa8fb0592b28e4e79fd9166ad",
+      "downloadUrl": "https://github.com/cursimple/cursimple-app/releases/download/v1.0.3/CurSimple-x86_64.apk"
     }
   ]
 }
